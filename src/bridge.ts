@@ -24,7 +24,11 @@ export function htmlToText(html: string): string {
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 
 type Query = Record<string, string | number | undefined>;
-export type PostType = "pages" | "posts";
+/**
+ * A post type's REST base: "pages", "posts", or a custom post type's own base (e.g. "cc_case_study").
+ * Kept as a string so Custom Post Types work; what a site really has comes from contentTypes().
+ */
+export type PostType = string;
 
 /**
  * Talks to ONE WordPress site through the Livecrafts plugin REST API (and core REST for media / page lists),
@@ -139,7 +143,7 @@ export class Bridge {
   }
   revert(id: number, ref?: string) { return this.request<any>("POST", `livecrafts/v1/changes/${id}/revert`, { json: { ref, source: "assistant" } }); }
   /** Blog posts can also carry featured_media, categories / tags (names or ids) and meta_description (plugin 0.15+). */
-  createPage(p: { title: string; content?: string; type?: "page" | "post"; slug?: string; parent?: number; template?: string; excerpt?: string; ref?: string;
+  createPage(p: { title: string; content?: string; type?: string; slug?: string; parent?: number; template?: string; excerpt?: string; ref?: string;
     featured_media?: number; categories?: (string | number)[]; tags?: (string | number)[]; meta_description?: string; create_terms?: string[] }) {
     return this.request<any>("POST", "livecrafts/v1/pages", { json: { source: "assistant", ...p } });
   }
@@ -184,7 +188,26 @@ export class Bridge {
   menus() { return this.request<any[]>("GET", "wp/v2/menus", { query: { per_page: 100, context: "edit" } }); }
   menuItems(menuId: number) { return this.request<any[]>("GET", "wp/v2/menu-items", { query: { menus: menuId, per_page: 100, context: "edit" } }); }
   /** Blog categories or tags, most used first. */
-  terms(taxonomy: "categories" | "tags", search?: string) {
+  /**
+   * The post types this site exposes to the REST API, with the base to use in wp/v2/<base>.
+   * A Custom Post Type only appears here when it was registered with show_in_rest.
+   */
+  async contentTypes() {
+    const all = await this.request<Record<string, any>>("GET", "wp/v2/types", { query: { context: "edit" } });
+    return Object.entries(all ?? {})
+      .map(([name, t]: [string, any]) => ({ name, base: t?.rest_base || name, label: t?.name || name, hierarchical: !!t?.hierarchical, taxonomies: t?.taxonomies ?? [] }))
+      .filter((t) => !["attachment", "nav_menu_item", "wp_block", "wp_template", "wp_template_part", "wp_navigation", "wp_font_family", "wp_font_face", "revision"].includes(t.name));
+  }
+
+  /** The taxonomies this site exposes to REST, with the base to use in wp/v2/<base>. */
+  async contentTaxonomies() {
+    const all = await this.request<Record<string, any>>("GET", "wp/v2/taxonomies", { query: { context: "edit" } });
+    return Object.entries(all ?? {})
+      .map(([name, t]: [string, any]) => ({ name, base: t?.rest_base || name, label: t?.name || name, types: t?.types ?? [] }));
+  }
+
+  /** Terms of ANY taxonomy. Pass its REST base ("categories", "tags", "case_study_category", ...). */
+  terms(taxonomy: string, search?: string) {
     return this.request<any[]>("GET", `wp/v2/${taxonomy}`, { query: { per_page: 100, search, orderby: "count", order: "desc", hide_empty: "false", _fields: "id,name,slug,count,parent" } });
   }
   /** Images in the Media Library, newest first. */

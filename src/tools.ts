@@ -112,7 +112,12 @@ export interface ToolExtras {
 
 const deviceSchema = z.enum(["desktop", "tablet", "mobile"]).optional().describe("Screen size (default desktop)");
 const viewSchema = z.enum(["draft", "live"]).optional().describe("draft = with the unpublished changes, as editors see it (default); live = what visitors see now");
-const postTypeSchema = z.enum(["pages", "posts"]).describe("pages or posts");
+const postTypeSchema = z
+  .string()
+  .min(1)
+  .max(40)
+  .default("pages")
+  .describe("A post type's REST base: \"pages\", \"posts\", or a Custom Post Type's base from list_content_types (e.g. \"cc_case_study\"). Call list_content_types first when the person names something that is not a page or a blog post.");
 const reasonSchema = z.string().max(300).describe("One short sentence for the person approving: what changes and why");
 
 export const CHANGE_KINDS = [
@@ -224,8 +229,26 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       inputSchema: z.object({}),
       execute: async () => safe(async () => ({ ok: true, pages: (await bridge.listPages()).map((p) => ({ id: p.id, title: p.title?.rendered, url: p.link, status: p.status })) })),
     }),
+    list_content_types: tool({
+      description:
+        "What kinds of content this site has: pages, blog posts AND its Custom Post Types (Case Studies, Projects, Team, ...), plus the taxonomies that classify them. " +
+        "Call this FIRST whenever the person names something that is not a plain page or blog post. Use the returned `base` as the `type` for find_posts / create_page, and a taxonomy's `base` for list_terms / set_post_terms. " +
+        "A type missing from this list was registered without show_in_rest and cannot be reached at all - say so instead of creating a page in its place.",
+      inputSchema: z.object({}),
+      execute: async () => safe(async () => {
+        const [types, taxonomies] = await Promise.all([bridge.contentTypes(), bridge.contentTaxonomies()]);
+        return {
+          ok: true,
+          types: types.map((t) => ({ base: t.base, label: t.label, taxonomies: t.taxonomies })),
+          taxonomies: taxonomies.map((t) => ({ base: t.base, label: t.label, usedBy: t.types })),
+          note: "Use `base` wherever a type or taxonomy is asked for. Anything not listed here is not exposed to the REST API.",
+        };
+      }),
+    }),
     find_posts: tool({
-      description: "Search pages or blog posts (published, drafts, private) by title/text. Returns id, title, status, url, template.",
+      description:
+        "Search content by title/text (published, drafts, private). Returns id, title, status, url, template. " +
+        "type = a REST base: \"pages\", \"posts\", or a Custom Post Type's base from list_content_types.",
       inputSchema: z.object({ type: postTypeSchema, search: z.string().optional() }),
       execute: async ({ type, search }) => safe(async () => ({ ok: true, items: (await bridge.listPosts(type as PostType, search)).map((p: any) => ({ id: p.id, title: p.title?.raw ?? p.title?.rendered, status: p.status, url: p.link, template: p.template || "default" })) })),
     }),
@@ -273,11 +296,18 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       }),
     }),
     list_terms: tool({
-      description: "The blog's categories and tags with how many posts use each (most used first). Call it before create_blog_post and reuse existing names; only suggest a new one when nothing fits.",
-      inputSchema: z.object({ search: z.string().optional() }),
-      execute: async ({ search }) => safe(async () => {
-        const [cats, tags] = await Promise.all([bridge.terms("categories", search), bridge.terms("tags", search)]);
+      description:
+        "Terms of a taxonomy with how many items use each (most used first). Without `taxonomy` it returns the blog's categories and tags. " +
+        "Pass a taxonomy base from list_content_types (e.g. \"case_study_category\") for a Custom Post Type's own taxonomy. " +
+        "Call it before create_blog_post and reuse existing names; only suggest a new one when nothing fits.",
+      inputSchema: z.object({
+        search: z.string().optional(),
+        taxonomy: z.string().max(40).optional().describe("A taxonomy's REST base from list_content_types. Omit for the blog's categories + tags."),
+      }),
+      execute: async ({ search, taxonomy }) => safe(async () => {
         const view = (t: any) => ({ id: t.id, name: t.name, posts: t.count });
+        if (taxonomy) return { ok: true, taxonomy, terms: (await bridge.terms(taxonomy, search)).map(view) };
+        const [cats, tags] = await Promise.all([bridge.terms("categories", search), bridge.terms("tags", search)]);
         return { ok: true, categories: cats.map(view), tags: tags.slice(0, 60).map(view) };
       }),
     }),
@@ -333,9 +363,12 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       }),
     }),
     create_page: tool({
-      description: "Create a NEW page or blog post. It is created as a WordPress draft (visitors cannot see it) and is published when a person deploys. content = block markup (core blocks, responsive). Returns its id and preview link.",
+      description:
+        "Create NEW content as a WordPress draft (visitors cannot see it; published when a person deploys). content = block markup (core blocks, responsive). Returns its id and preview link. " +
+        "type = \"page\", \"post\", or a Custom Post Type's base from list_content_types (e.g. \"cc_case_study\"). " +
+        "Call list_content_types first when the person asks for anything that is not a plain page or blog post - never create a page as a stand-in for a Custom Post Type, it lands outside that type's archive.",
       inputSchema: z.object({
-        title: z.string().min(1).max(200), content: z.string().max(200_000).default(""), type: z.enum(["page", "post"]).default("page"),
+        title: z.string().min(1).max(200), content: z.string().max(200_000).default(""), type: z.string().min(1).max(40).default("page").describe("\"page\", \"post\", or a Custom Post Type base from list_content_types"),
         slug: z.string().max(100).optional(), parent: z.number().int().optional(), template: z.string().max(200).optional(), excerpt: z.string().max(1000).optional(), reason: reasonSchema,
       }),
       execute: async (a) => safe(async () => {
