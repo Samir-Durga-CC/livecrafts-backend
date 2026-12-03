@@ -29,7 +29,7 @@ export const jiraOwner = (c: Caller) => (c.via === "account" ? c.account.id : "_
  * CI/admin calls, widget tokens) is touched. Revert this block once LC_API_TOKEN is in hand, or once an owner
  * has been created (whichever first) - set back to false then.
  */
-const SKIP_ROOT_KEY_FOR_FIRST_OWNER = true;
+const SKIP_ROOT_KEY_FOR_FIRST_OWNER = false;
 
 /**
  * Accounts (/auth/*) and the developer's admin panel (/admin/*).
