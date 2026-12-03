@@ -369,10 +369,13 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         "Call list_content_types first when the person asks for anything that is not a plain page or blog post - never create a page as a stand-in for a Custom Post Type, it lands outside that type's archive.",
       inputSchema: z.object({
         title: z.string().min(1).max(200), content: z.string().max(200_000).default(""), type: z.string().min(1).max(40).default("page").describe("\"page\", \"post\", or a Custom Post Type base from list_content_types"),
-        slug: z.string().max(100).optional(), parent: z.number().int().optional(), template: z.string().max(200).optional(), excerpt: z.string().max(1000).optional(), reason: reasonSchema,
+        slug: z.string().max(100).optional(), parent: z.number().int().optional(), template: z.string().max(200).optional(), excerpt: z.string().max(1000).optional(),
+        terms: z.record(z.string().max(40), z.array(z.string().max(80)).max(20)).optional().describe("Taxonomy terms to set as it is created, by taxonomy slug from list_content_types: { \"case_study_category\": [\"Hackathon Products\"] }"),
+        approvedNewTerms: z.array(z.string().max(80)).max(10).default([]).describe("New term names the PERSON agreed to add. Never fill this on your own."),
+        reason: reasonSchema,
       }),
       execute: async (a) => safe(async () => {
-        const r = await checkedNew(await bridge.createPage({ title: a.title, content: a.content, type: a.type, slug: a.slug, parent: a.parent, template: a.template, excerpt: a.excerpt, ref: ref() }), { title: a.title, content: a.content });
+        const r = await checkedNew(await bridge.createPage({ title: a.title, content: a.content, type: a.type, slug: a.slug, parent: a.parent, template: a.template, excerpt: a.excerpt, terms: a.terms, create_terms: a.approvedNewTerms, ref: ref() }), { title: a.title, content: a.content });
         return { ...r, change: changeView(r.change), changeId: r.change?.id, note: "Draft page. Preview it with the preview link; it goes live when a person deploys." + failedNote(r) };
       }),
     }),
@@ -418,15 +421,20 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       }),
     }),
     set_post_terms: tool({
-      description: "Change the categories / tags of a NEW blog post that was not deployed yet (e.g. after the person agreed to the suggested new ones). The lists REPLACE the current ones, so include the ones to keep. Needs approval.",
+      description:
+        "Set the terms of NEW content that was not deployed yet - a blog post's categories/tags, or ANY taxonomy of a Custom Post Type (e.g. a Case Study's case_study_category). " +
+        "Use `terms` with the taxonomy's slug from list_content_types; `categories`/`tags` remain for blog posts. The lists REPLACE the current ones, so include the ones to keep. " +
+        "A name that does not exist yet is only created when it is also in approvedNewTerms. Needs approval.",
       inputSchema: z.object({
-        post: z.number().int().describe("The post id from create_blog_post"),
-        categories: z.array(z.string().max(80)).max(3).optional(),
-        tags: z.array(z.string().max(60)).max(10).optional(),
-        approvedNewTerms: z.array(z.string().max(80)).max(10).default([]).describe("New names the PERSON agreed to add"),
+        post: z.number().int().describe("The id from create_page / create_blog_post"),
+        categories: z.array(z.string().max(80)).max(3).optional().describe("Blog categories (the built-in 'category' taxonomy)"),
+        tags: z.array(z.string().max(60)).max(10).optional().describe("Blog tags (the built-in 'post_tag' taxonomy)"),
+        terms: z.record(z.string().max(40), z.array(z.string().max(80)).max(20)).optional()
+          .describe("Any taxonomy, by slug: { \"case_study_category\": [\"Hackathon Products\"] }. The taxonomy must belong to that item's post type."),
+        approvedNewTerms: z.array(z.string().max(80)).max(10).default([]).describe("New names the PERSON agreed to add. Never fill this on your own."),
         reason: reasonSchema,
       }),
-      execute: async ({ post, categories, tags, approvedNewTerms }) => safe(() => bridge.postTerms({ post, categories, tags, create_terms: approvedNewTerms })),
+      execute: async ({ post, categories, tags, terms, approvedNewTerms }) => safe(() => bridge.postTerms({ post, categories, tags, terms, create_terms: approvedNewTerms })),
     }),
     revert_change: tool({
       description: "Revert ONE change by its id (from site_status / site_history). Only when the person asks to undo / revert / restore a specific change - NOT to \"add\" or \"create\" a section (that is place_component with a template). A draft change is dropped from the draft; a live change gets a new draft change that puts the old value back (live after deploy). Needs approval.",
