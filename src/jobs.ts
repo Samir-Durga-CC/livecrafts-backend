@@ -2,6 +2,7 @@ import { friendlyAiError } from "./aiErrors.js";
 import type { ModelMessage } from "ai";
 import { config } from "./config.js";
 import { JsonStore, newId } from "./store.js";
+import { files } from "./files.js";
 import type { AgentFactory, JobContext } from "./agent.js";
 import { quickCommand, undoReply } from "./quick.js";
 import { blockingChange, reconcile, recordsFor, revertChange, type ChangeRecord } from "./changes.js";
@@ -610,7 +611,17 @@ function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | 
 /** A user message; attached images travel as small markers and are turned into real pictures right before each model call. */
 function userMessage(text: string, fileIds: string[]): ModelMessage {
   if (!fileIds.length) return { role: "user", content: text };
-  return { role: "user", content: [{ type: "text", text }, ...fileIds.map((id) => ({ type: "text" as const, text: imageMarker(id) }))] };
+  const parts = fileIds.map((id) => {
+    // A document was already read when it was uploaded: hand over its text, not a marker to look at.
+    const meta = files.metaOf(id);
+    if (meta?.kind === "document") {
+      const body = files.textOf(id);
+      const head = `--- Attached document: ${meta.filename} (${meta.chars ?? body.length} characters${meta.truncated ? ", CUT SHORT - the file was longer" : ""}) ---`;
+      return { type: "text" as const, text: `${head}\n${body}\n--- end of ${meta.filename} ---` };
+    }
+    return { type: "text" as const, text: imageMarker(id) };
+  });
+  return { role: "user", content: [{ type: "text", text }, ...parts] };
 }
 
 /** The text of the person's latest message (for grouping changes per request). */

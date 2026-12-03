@@ -35,16 +35,20 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
   const [sending, setSending] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const docPicker = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => { if (ta.current) { ta.current.style.height = "auto"; ta.current.style.height = Math.min(ta.current.scrollHeight, 180) + "px"; } }, [text]);
   useEffect(() => { if (draft) { setText(draft.text); ta.current?.focus(); } }, [draft?.n]); // "Edit" on a past message loads it back here
 
   function add(list: FileList | File[]) {
     for (const f of Array.from(list)) {
-      if (!f.type.startsWith("image/")) continue;
+      const isImage = f.type.startsWith("image/");
+      // Documents are read on the backend; anything else is refused there, so do not queue it at all.
+      const isDoc = /\.(pdf|docx|txt|md|csv)$/i.test(f.name || "") || /^(application\/pdf|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|text\/(plain|markdown|csv))$/.test(f.type);
+      if (!isImage && !isDoc) continue;
       const key = Math.random().toString(36).slice(2);
-      const name = f.name || "pasted-image.png";
-      setFiles((a) => [...a, { key, name, preview: URL.createObjectURL(f), state: "uploading" }]);
+      const name = f.name || (isImage ? "pasted-image.png" : "document");
+      setFiles((a) => [...a, { key, name, preview: isImage ? URL.createObjectURL(f) : "", state: "uploading" }]);
       api.uploadFile(f.name ? f : new File([f], name, { type: f.type }))
         .then((file) => setFiles((a) => a.map((x) => (x.key === key ? { ...x, state: "ready", file } : x))))
         .catch((e) => setFiles((a) => a.map((x) => (x.key === key ? { ...x, state: "error", error: e.message } : x))));
@@ -58,7 +62,8 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
   async function submit() {
     if (!canSend) return;
     setSending(true);
-    try { await onSend(text.trim() || "Use the attached image(s).", ready.map((f) => f.file!.id), ready.map((f) => f.file!)); setText(""); setFiles([]); }
+    const fallback = ready.every((f) => !f.preview) ? "Read the attached document(s)." : "Use the attached file(s).";
+    try { await onSend(text.trim() || fallback, ready.map((f) => f.file!.id), ready.map((f) => f.file!)); setText(""); setFiles([]); }
     finally { setSending(false); }
   }
 
@@ -77,8 +82,10 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
       {files.length > 0 && (
         <div className="attachments">
           {files.map((f) => (
-            <div key={f.key} className={`att ${f.state}`} title={f.error ?? f.name}>
-              <img src={f.preview} alt={f.name} />
+            <div key={f.key} className={`att ${f.state} ${f.preview ? "" : "att-doc"}`} title={f.error ?? f.name}>
+              {f.preview
+                ? <img src={f.preview} alt={f.name} />
+                : <span className="att-file"><Icon.Clip size={14} /><small>{f.name.length > 18 ? f.name.slice(0, 15) + "…" : f.name}</small></span>}
               {f.state === "uploading" && <span className="att-badge"><span className="spin" /></span>}
               {f.state === "error" && <span className="att-badge err">!</span>}
               <button className="att-x" aria-label="remove" onClick={() => setFiles((a) => a.filter((x) => x.key !== f.key))}><Icon.Close size={11} /></button>
@@ -116,14 +123,15 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
               <span className="grow"><b>Section</b><small>a ready-made hero, features or call to action, added as a draft</small></span>
             </button>
           )}
-          {/* Honest rather than broken: the backend accepts images only (files.ts), and the assistant has no way
-              to read a document yet, so a working-looking entry here would just fail on upload. */}
-          <button className="menu-item" disabled>
+          {/* The backend reads a document's text when it is uploaded (files.ts + documents.ts) and hands that text
+              to the assistant with the message, so there is nothing to click afterwards. */}
+          <button className="menu-item" onClick={() => { setAddOpen(false); docPicker.current?.click(); }}>
             <Icon.Clip size={16} />
-            <span className="grow"><b>File</b><small>not yet — images are the only attachment the assistant can read</small></span>
+            <span className="grow"><b>File</b><small>pdf, docx, txt, md or csv — its text is read and sent with your message</small></span>
           </button>
         </FloatingMenu>
         <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
+        <input ref={docPicker} type="file" accept=".pdf,.docx,.txt,.md,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/csv" multiple hidden onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
         {voice}
         {tools}
         <span className="c-hint">Enter to send · Shift+Enter for a new line</span>

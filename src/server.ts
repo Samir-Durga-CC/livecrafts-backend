@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { JsonStore, newId } from "./store.js";
-import { FileStore } from "./files.js";
+import { FileStore, attachmentKind } from "./files.js";
 import { Bridge, BridgeError } from "./bridge.js";
 import { pluginJobs } from "./pluginJobs.js";
 import { readSectionUses, recordSectionUse, sectionUsageReport } from "./sections/usage.js";
@@ -38,7 +38,7 @@ import { accounts, overLimit } from "./accounts.js";
 import { AUTH_PUBLIC_ROUTES, CLIENT_EXTRA_ROUTES, handleAccountRoutes } from "./adminRoutes.js";
 import { handleProjectRoutes } from "./projectRoutes.js";
 import { handleDocumentRoutes } from "./documentRoutes.js";
-import { documents } from "./documents.js";
+import { documents, extractText } from "./documents.js";
 import { defaultProjectId, projects } from "./projects.js";
 import { diffOf } from "./changes.js";
 import { canUseSite, verifyWidgetToken, type Caller } from "./auth.js";
@@ -670,7 +670,21 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // ---- files (images from the user's computer)
       if (route === "POST /files") {
         const buf = await readBody(req, 15_000_000);
-        const meta = files.save(buf, path.basename(String(req.headers["x-filename"] ?? "image")), String(req.headers["content-type"] ?? ""));
+        const name = path.basename(String(req.headers["x-filename"] ?? "image"));
+        const mime = String(req.headers["content-type"] ?? "");
+        const what = attachmentKind(mime, name);
+        if (!what) return send(res, 415, { error: "That file cannot be attached. Images (png, jpg, gif, webp, avif, svg) and documents (pdf, docx, txt, md, csv) can." });
+        // A document is read ONCE, here: the chat message is built synchronously later and cannot await.
+        let text: string | undefined;
+        if (what.kind === "document") {
+          try {
+            text = await extractText(buf, what.ext ?? ".txt");
+          } catch (e: any) {
+            return send(res, 422, { error: `That ${what.ext?.replace(".", "") ?? "document"} could not be read (${e?.message ?? "unreadable"}). A scanned PDF has no text in it - attach it as images instead.` });
+          }
+          if (!String(text).trim()) return send(res, 422, { error: "No text could be read from that file. If it is a scan or a picture of a document, attach it as an image instead." });
+        }
+        const meta = files.save(buf, name, mime, text);
         return send(res, 201, meta);
       }
       const fileMatch = url.pathname.match(/^\/files\/(file_[a-f0-9]+)$/);
