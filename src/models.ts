@@ -19,7 +19,7 @@ export const PROVIDERS: { id: ProviderId; name: string; needsBaseUrl?: boolean; 
   { id: "claudecli", name: "Claude CLI (your Claude subscription)", needsNoKey: true, examples: CLAUDE_CLI_MODELS, keyHelp: 'No API key: Claude Code answers, signed in with "claude auth login" - on your own computer through the connector, or on the backend machine.' },
   { id: "openrouter", name: "OpenRouter", examples: ["anthropic/claude-sonnet-5.5", "openai/gpt-5.5", "google/gemini-3-pro"], keyHelp: "openrouter.ai → Keys" },
   { id: "groq", name: "Groq", examples: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"], keyHelp: "console.groq.com → API Keys" },
-  { id: "google", name: "Google (Gemini)", examples: ["gemini-3-pro", "gemini-2.5-flash"], keyHelp: "aistudio.google.com → Get API key. The same key also generates and EDITS images (image-to-image)." },
+  { id: "google", name: "Google (Gemini)", examples: ["gemini-flash-latest", "gemini-pro-latest", "gemini-2.5-flash"], keyHelp: "aistudio.google.com → Get API key. The same key also generates and EDITS images (image-to-image)." },
   { id: "gateway", name: "Vercel AI Gateway", examples: ["anthropic/claude-sonnet-5.5", "openai/gpt-5.5"], keyHelp: "vercel.com/dashboard → AI Gateway → API keys" },
   { id: "custom", name: "Custom (OpenAI-compatible)", needsBaseUrl: true, examples: ["your-model-name"], keyHelp: "Any server with an OpenAI-compatible /v1/chat/completions API (LM Studio, vLLM, Together, Fireworks …)" },
 ];

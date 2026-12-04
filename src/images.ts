@@ -88,7 +88,35 @@ export async function generateImage(prompt: string, shape: ImageShape = "landsca
  *   LC_GEMINI_IMAGE_MODEL  override the model
  */
 const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
-const GEMINI_IMAGE_MODELS = ["gemini-3-pro-image-preview", "gemini-2.5-flash-image"];
+/**
+ * Image models, best first. Stable names before preview ones: a preview is withdrawn without notice, which is how
+ * gpt-image-1 took image generation down for a day. The account's own list decides which of these actually exists
+ * (geminiImageModel), so a retired name is skipped instead of failing the step.
+ */
+const GEMINI_IMAGE_MODELS = ["gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image", "gemini-3-pro-image-preview"];
+let chosenGemini: { model: string; at: number } | null = null;
+
+/** The image models this key can actually serve, newest-preferred first. Asked at most every six hours. */
+async function geminiImageModel(key: string, fetchImpl: typeof fetch): Promise<string> {
+  if (process.env.LC_GEMINI_IMAGE_MODEL) return process.env.LC_GEMINI_IMAGE_MODEL;
+  if (chosenGemini && Date.now() - chosenGemini.at < 6 * 3600_000) return chosenGemini.model;
+  let model = GEMINI_IMAGE_MODELS[0];
+  try {
+    const res = await fetchImpl(`${GEMINI_API}/models`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(15_000) });
+    if (res.ok) {
+      const names: string[] = ((await res.json())?.models ?? []).map((m: any) => String(m.name ?? "").replace(/^models\//, ""));
+      const found = GEMINI_IMAGE_MODELS.find((m) => names.includes(m));
+      if (found) model = found;
+      else {
+        // Nothing preferred is served any more: take any image model the account has rather than giving up.
+        const any = names.find((n) => /-image(-preview)?$/.test(n));
+        if (any) { log("info", "gemini image: using an unlisted image model", { model: any }); model = any; }
+      }
+    }
+  } catch { /* the list is a convenience; fall back to the first preferred name */ }
+  chosenGemini = { model, at: Date.now() };
+  return model;
+}
 
 export function imageEditAvailable() { return !!secrets.providerKey("google"); }
 
@@ -105,7 +133,7 @@ export async function geminiImage(
 ): Promise<{ buf: Buffer; mime: string; model: string; text?: string }> {
   const key = secrets.providerKey("google");
   if (!key) throw new Error("This needs a Google (Gemini) API key: Integrations → AI models → Google, or GEMINI_API_KEY on the backend.");
-  const model = process.env.LC_GEMINI_IMAGE_MODEL || GEMINI_IMAGE_MODELS[0];
+  const model = await geminiImageModel(key, fetchImpl);
 
   const parts: any[] = [{ text: prompt }];
   for (const im of inputs.slice(0, 4)) {
@@ -122,10 +150,14 @@ export async function geminiImage(
   let used = model;
   let res = await call(used);
   // A preview model comes and goes; fall back to the stable one rather than failing the whole step.
-  if (!res.ok && res.status === 404 && used !== GEMINI_IMAGE_MODELS[1]) {
-    log("info", "gemini image: model not found, falling back", { from: used, to: GEMINI_IMAGE_MODELS[1] });
-    used = GEMINI_IMAGE_MODELS[1];
-    res = await call(used);
+  if (!res.ok && res.status === 404) {
+    chosenGemini = null; // the list is stale: ask again next time
+    const alt = GEMINI_IMAGE_MODELS.find((m) => m !== used);
+    if (alt) {
+      log("info", "gemini image: model not found, falling back", { from: used, to: alt });
+      used = alt;
+      res = await call(used);
+    }
   }
 
   const text = await res.text();
