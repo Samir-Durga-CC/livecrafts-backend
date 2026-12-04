@@ -19,7 +19,7 @@ export const PROVIDERS: { id: ProviderId; name: string; needsBaseUrl?: boolean; 
   { id: "claudecli", name: "Claude CLI (your Claude subscription)", needsNoKey: true, examples: CLAUDE_CLI_MODELS, keyHelp: 'No API key: Claude Code answers, signed in with "claude auth login" - on your own computer through the connector, or on the backend machine.' },
   { id: "openrouter", name: "OpenRouter", examples: ["anthropic/claude-sonnet-5.5", "openai/gpt-5.5", "google/gemini-3-pro"], keyHelp: "openrouter.ai → Keys" },
   { id: "groq", name: "Groq", examples: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"], keyHelp: "console.groq.com → API Keys" },
-  { id: "google", name: "Google (Gemini)", examples: ["gemini-flash-latest", "gemini-pro-latest", "gemini-2.5-flash"], keyHelp: "aistudio.google.com → Get API key. The same key also generates and EDITS images (image-to-image)." },
+  { id: "google", name: "Google (Gemini)", examples: ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-pro"], keyHelp: "aistudio.google.com → Get API key. The same key also generates and EDITS images (image-to-image)." },
   { id: "gateway", name: "Vercel AI Gateway", examples: ["anthropic/claude-sonnet-5.5", "openai/gpt-5.5"], keyHelp: "vercel.com/dashboard → AI Gateway → API keys" },
   { id: "custom", name: "Custom (OpenAI-compatible)", needsBaseUrl: true, examples: ["your-model-name"], keyHelp: "Any server with an OpenAI-compatible /v1/chat/completions API (LM Studio, vLLM, Together, Fireworks …)" },
 ];
@@ -111,6 +111,31 @@ export async function providerStatus() {
 /** A tiny real request, so "Save & test" proves the key and model work. */
 export async function testModel(spec: string): Promise<{ ok: boolean; reply?: string; error?: string; ms: number }> {
   const t = Date.now();
+  // Google is checked against its own model listing, not by generating text.
+  //
+  // WHY: this key is wanted mainly for image-to-image (images.ts calls generateContent directly, not the chat
+  // endpoint), yet a chat probe failed for three reasons that say nothing about the key - a 3.x model thinking for
+  // longer than the timeout, an image model answering 429, and the OpenAI-compatible layer serving a smaller set of
+  // names than /v1beta/models. Listing the models proves the key works, costs no quota and takes about a second.
+  if (parseModelSpec(spec).provider === "google") {
+    const key = secrets.providerKey("google");
+    if (!key) return { ok: false, error: "No API key for Google (Gemini).", ms: Date.now() - t };
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+        headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(20_000),
+      });
+      const data: any = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = String(data?.error?.message ?? `HTTP ${res.status}`);
+        return { ok: false, error: res.status === 401 || res.status === 403 ? "Google rejected the API key." : msg.slice(0, 300), ms: Date.now() - t };
+      }
+      const names: string[] = (data?.models ?? []).map((m: any) => String(m.name ?? "").replace(/^models\//, ""));
+      const images = names.filter((n) => /-image(-preview)?$/.test(n));
+      return { ok: true, reply: `${names.length} models, ${images.length} of them image models`, ms: Date.now() - t };
+    } catch (e) {
+      return { ok: false, error: String((e as Error).message ?? e).slice(0, 300), ms: Date.now() - t };
+    }
+  }
   try {
     const r = await generateText({ model: resolveModel(spec), prompt: "Reply with exactly: OK", maxRetries: 0, abortSignal: AbortSignal.timeout(30_000) } as any);
     return { ok: true, reply: r.text.trim().slice(0, 40), ms: Date.now() - t };

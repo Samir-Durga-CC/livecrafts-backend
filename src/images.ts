@@ -93,7 +93,9 @@ const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
  * gpt-image-1 took image generation down for a day. The account's own list decides which of these actually exists
  * (geminiImageModel), so a retired name is skipped instead of failing the step.
  */
-const GEMINI_IMAGE_MODELS = ["gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image", "gemini-3-pro-image-preview"];
+// Flash image models FIRST: the Pro ones answered 429 on a real key, because Pro-tier image generation has little
+// or no free quota. A picture that arrives beats a better picture that is refused. LC_GEMINI_IMAGE_MODEL overrides.
+const GEMINI_IMAGE_MODELS = ["gemini-2.5-flash-image", "gemini-3.1-flash-image", "gemini-3-pro-image", "gemini-3-pro-image-preview"];
 let chosenGemini: { model: string; at: number } | null = null;
 
 /** The image models this key can actually serve, newest-preferred first. Asked at most every six hours. */
@@ -150,8 +152,8 @@ export async function geminiImage(
   let used = model;
   let res = await call(used);
   // A preview model comes and goes; fall back to the stable one rather than failing the whole step.
-  if (!res.ok && res.status === 404) {
-    chosenGemini = null; // the list is stale: ask again next time
+  if (!res.ok && (res.status === 404 || res.status === 429)) {
+    chosenGemini = null; // stale list, or this model has no quota on this key: choose again next time
     const alt = GEMINI_IMAGE_MODELS.find((m) => m !== used);
     if (alt) {
       log("info", "gemini image: model not found, falling back", { from: used, to: alt });
