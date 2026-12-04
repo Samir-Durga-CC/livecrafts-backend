@@ -76,3 +76,70 @@ export async function generateImage(prompt: string, shape: ImageShape = "landsca
   if (!b64) throw new Error("Image generation returned no image.");
   return { buf: Buffer.from(b64, "base64"), mime: "image/png", model, revisedPrompt: data.data[0].revised_prompt };
 }
+
+/* ------------------------------------------------------------------ Gemini: generate AND edit ----------------- */
+
+/**
+ * Google's image models take INPUT IMAGES as well as a prompt, which OpenAI's images/generations endpoint here does
+ * not. That is the whole reason this path exists: "put this screenshot into a laptop frame" needs the screenshot
+ * itself. With no input images it is an ordinary text-to-image call, so one backend serves both.
+ *
+ *   GEMINI_API_KEY      the key (or Integrations → AI models → Google)
+ *   LC_GEMINI_IMAGE_MODEL  override the model
+ */
+const GEMINI_API = "https://generativelanguage.googleapis.com/v1beta";
+const GEMINI_IMAGE_MODELS = ["gemini-3-pro-image-preview", "gemini-2.5-flash-image"];
+
+export function imageEditAvailable() { return !!secrets.providerKey("google"); }
+
+export interface InputImage { buf: Buffer; mime: string }
+
+/**
+ * Generate or EDIT an image with Gemini. `inputs` are the pictures to work from (a screenshot, a style reference);
+ * an empty list makes it a plain text-to-image call. Returns the first image in the answer.
+ */
+export async function geminiImage(
+  prompt: string,
+  inputs: InputImage[] = [],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ buf: Buffer; mime: string; model: string; text?: string }> {
+  const key = secrets.providerKey("google");
+  if (!key) throw new Error("This needs a Google (Gemini) API key: Integrations → AI models → Google, or GEMINI_API_KEY on the backend.");
+  const model = process.env.LC_GEMINI_IMAGE_MODEL || GEMINI_IMAGE_MODELS[0];
+
+  const parts: any[] = [{ text: prompt }];
+  for (const im of inputs.slice(0, 4)) {
+    parts.push({ inline_data: { mime_type: im.mime || "image/png", data: im.buf.toString("base64") } });
+  }
+
+  const call = async (m: string) => fetchImpl(`${GEMINI_API}/models/${m}:generateContent`, {
+    method: "POST",
+    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({ contents: [{ parts }] }),
+    signal: AbortSignal.timeout(180_000),
+  });
+
+  let used = model;
+  let res = await call(used);
+  // A preview model comes and goes; fall back to the stable one rather than failing the whole step.
+  if (!res.ok && res.status === 404 && used !== GEMINI_IMAGE_MODELS[1]) {
+    log("info", "gemini image: model not found, falling back", { from: used, to: GEMINI_IMAGE_MODELS[1] });
+    used = GEMINI_IMAGE_MODELS[1];
+    res = await call(used);
+  }
+
+  const text = await res.text();
+  let data: any;
+  try { data = JSON.parse(text); } catch { data = undefined; }
+  if (!res.ok) throw new Error(`Gemini image failed (${res.status}) with ${used}: ${data?.error?.message ?? text.slice(0, 300)}`);
+
+  const out: any[] = data?.candidates?.[0]?.content?.parts ?? [];
+  const img = out.find((p) => p?.inlineData?.data || p?.inline_data?.data);
+  const said = out.map((p) => p?.text).filter(Boolean).join(" ").slice(0, 500);
+  if (!img) {
+    const why = data?.candidates?.[0]?.finishReason ? ` (${data.candidates[0].finishReason})` : "";
+    throw new Error(`Gemini returned no image${why}.${said ? " It said: " + said : ""}`);
+  }
+  const inline = img.inlineData ?? img.inline_data;
+  return { buf: Buffer.from(inline.data, "base64"), mime: inline.mimeType ?? inline.mime_type ?? "image/png", model: used, text: said || undefined };
+}

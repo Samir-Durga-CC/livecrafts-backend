@@ -9,7 +9,7 @@ import type { Verifier } from "./verify.js";
 import { downloadImage } from "./net.js";
 import type { Skills } from "./skills.js";
 import { makeComponentTools } from "./componentTools.js";
-import { generateImage, type ImageShape } from "./images.js";
+import { generateImage, geminiImage, imageEditAvailable, type ImageShape, type InputImage } from "./images.js";
 import { chooseTerms } from "./terms.js";
 import { sameHost, summarize, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 import { pluginJobs } from "./pluginJobs.js";
@@ -478,6 +478,44 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         images: (await bridge.mediaList(search)).map((m: any) => ({ id: m.id, url: m.source_url, alt: m.alt_text, title: m.title?.rendered, width: m.media_details?.width, height: m.media_details?.height })),
       })),
     }),
+    edit_image: tool({
+      description:
+        "Change EXISTING pictures with AI and put the result in the Media Library: put a screenshot into a laptop or phone frame, change a background, combine two pictures, restyle one to match another. " +
+        "Unlike generate_image this WORKS FROM THE REAL PICTURES, so a screenshot stays the real screen instead of being redrawn (redrawn UI text comes out garbled). " +
+        "Sources: fileIds for pictures attached in the chat, mediaIds for pictures already in the Media Library - up to 4 in total, and the FIRST one is the picture being changed. " +
+        "Needs a Google (Gemini) key and approval. Costs money per image: make ONE and let the person look at it.",
+      inputSchema: z.object({
+        prompt: z.string().min(10).max(2000).describe("What to do with the picture(s), e.g. \"Place this screenshot on the screen of a modern laptop standing on a clean desk, soft daylight, keep the screenshot sharp and unchanged\". Say explicitly what must NOT change."),
+        fileIds: z.array(z.string()).max(4).default([]).describe("Pictures attached in the chat (file_...)"),
+        mediaIds: z.array(z.number().int()).max(4).default([]).describe("Media Library attachment ids (from find_media / generate_image)"),
+        alt: z.string().min(3).max(200).describe("Alt text for the result"),
+        title: z.string().max(120).optional(),
+        reason: reasonSchema,
+      }),
+      execute: async ({ prompt, fileIds, mediaIds, alt, title }) => safe(async () => {
+        if (!imageEditAvailable()) return { ok: false, error: "Changing a picture needs a Google (Gemini) API key: Integrations → AI models → Google. generate_image (OpenAI) can only draw a NEW picture from words." };
+        const inputs: InputImage[] = [];
+        for (const id of fileIds) {
+          const f = files.read(id);
+          if (f.meta.kind !== "image") return { ok: false, error: `${f.meta.filename} is a document, not a picture.` };
+          inputs.push({ buf: f.buf, mime: f.meta.mime });
+        }
+        for (const id of mediaIds) {
+          const m = await bridge.mediaInfo(id);
+          if (!m?.source_url) return { ok: false, error: `Media Library item ${id} was not found.` };
+          const got = await downloadImage(m.source_url, { fetchImpl: extras.fetchImpl, skipHostCheck: extras.allowPrivateImageHosts });
+          inputs.push({ buf: got.buf, mime: got.mime });
+        }
+        if (!inputs.length) return { ok: false, error: "Give at least one picture to work from: fileIds (attached in the chat) or mediaIds (Media Library)." };
+
+        const img = await geminiImage(prompt, inputs, extras.fetchImpl);
+        const name = (title || alt).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "edited-image";
+        const ext = img.mime.includes("jpeg") ? ".jpg" : ".png";
+        const saved = files.save(img.buf, name + ext, img.mime);
+        const up = await bridge.uploadMedia(img.buf, name + ext, img.mime, title ?? alt, alt);
+        return { ok: true, ...up, fileId: saved.id, model: img.model, note: img.text, imageForModel: saved.id, imageCaption: "The edited image (now in the Media Library). Look at it before telling the person it is right." };
+      }),
+    }),
     upload_media_from_chat: tool({
       description: "Upload an image the person attached in the chat to the Media Library. Returns the attachment id (use it in make_change: block.image, acf image fields, el.setting image controls, _thumbnail_id). Needs approval.",
       inputSchema: z.object({ fileId: z.string().describe("The id of the attached file (file_...)"), title: z.string().max(120).optional(), alt: z.string().max(200).optional() }),
@@ -761,7 +799,7 @@ export function inOrder<T extends Record<string, any>>(tools: T): T {
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file", "update_plugin", "rollback_plugin",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file", "update_plugin", "rollback_plugin",
 ] as const;
 
 /** Tools that change the site (they create history entries). */
