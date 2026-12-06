@@ -15,6 +15,8 @@ export const config = {
   voiceModel: process.env.LC_VOICE_MODEL ?? "",
   apiToken: process.env.LC_API_TOKEN ?? "",
   maxSteps: Number(process.env.LC_MAX_STEPS ?? 30),
+  /** The task board: how many of its sessions may work at the same time, across all sites (one per site at most). */
+  boardParallel: Math.max(1, Math.min(20, Number(process.env.LC_BOARD_PARALLEL ?? 3) || 3)),
   jobTimeoutMs: Number(process.env.LC_JOB_TIMEOUT_MS ?? 5 * 60_000),
   bridgeTimeoutMs: Number(process.env.LC_BRIDGE_TIMEOUT_MS ?? 30_000),
   /** Theme file writes go LIVE at once (they cannot be drafts), so the assistant gets them only when this is "1". */
