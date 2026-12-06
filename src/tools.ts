@@ -126,6 +126,7 @@ export const CHANGE_KINDS = [
   "block.text", "block.link", "block.image", "block.class", "block.replace", "block.insert", "block.remove", "block.move", "block.duplicate",
   "divi.text", "divi.link",
   "css.rule", "css.block",
+  "meta.set", "meta.patch", "content.replace",
 ] as const;
 
 /** Values that are objects/lists travel as JSON text (works with every model provider). */
@@ -264,6 +265,18 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         return compactMap(await once(`map:${u}:${v}`, () => bridge.map({ url: u, view: v })));
       }),
     }),
+    read_meta: tool({
+      description:
+        "The content meta of a page or post (custom fields, SEO fields, builder data such as _elementor_data, gallery lists, anything a plugin stores): without key, every key with a short preview; " +
+        "with key, that value in full (JSON decoded, so you can read the exact paths for a meta.patch). view draft (default) includes unpublished changes.",
+      inputSchema: z.object({ id: z.number().int().optional(), url: z.string().optional(), key: z.string().max(255).optional(), view: viewSchema }),
+      execute: async ({ id, url, key, view }) => safe(async () => {
+        const r = await bridge.meta(await postIdOf(url, id), key, view ?? "draft");
+        if (!key) return r;
+        const text = JSON.stringify(r.value ?? null);
+        return text.length > 60_000 ? { ...r, value: undefined, valueText: text.slice(0, 60_000), truncated: true, note: "Large value: patch by exact path; the beginning is shown." } : r;
+      }),
+    }),
     read_post: tool({
       description: "The title, status, template and RAW content (block markup) of a page/post as editors see it now (draft view), or as visitors do (live). Use it before changing blocks or content.",
       inputSchema: z.object({ id: z.number().int().optional(), url: z.string().optional(), view: viewSchema }),
@@ -342,7 +355,12 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         "Field \"text\" is the module's own content (a Text module's rich text, so pass its whole HTML); any other field is one of the module's attributes. get_page_map lists every editable Divi field with its exact kind and target - take them from there, never guess a path.\n" +
         "- css.rule (site-wide styles, no target): JSON {\"selector\":\"…\",\"media\":\"\"|\"desktop\"|\"tablet\"|\"mobile\",\"declarations\":{\"color\":\"#0b3d91\"}} - values merge per selector+screen, \"\" removes one. " +
         "Never !important: make the selector more specific than the winning rule (inspect_element shows it). animation-name: lc-fade-in|lc-fade-up|lc-zoom-in|lc-slide-in-left|lc-slide-in-right.\n" +
-        "- css.block: block name / raw CSS (for keyframes or several rules that belong together).",
+        "- css.block: block name / raw CSS (for keyframes or several rules that belong together).\n" +
+        "GENERAL KINDS - they reach any WordPress data, so use them whenever no kind above fits (any builder, any field plugin, custom post types, galleries):\n" +
+        "- meta.set: <meta key> / the new value (text, number, or JSON object/list); JSON null deletes it. Any custom field, SEO field, builder setting stored as meta. read_meta shows what is there.\n" +
+        "- meta.patch: <meta key holding JSON> / JSON Patch list, e.g. [{\"op\":\"test\",\"path\":\"/0/elements/1/settings/title\",\"value\":\"Old\"},{\"op\":\"replace\",\"path\":\"/0/elements/1/settings/title\",\"value\":\"New\"}]. " +
+        "Ops: add (path ending /- appends to a list), remove, replace, move, copy, test. Changes one thing deep inside _elementor_data, Divi 5 / Bricks JSON, a gallery's image list - nothing else. Read the value with read_meta first and copy the path exactly; start with a test op on the old value.\n" +
+        "- content.replace: target \"content\" / JSON {\"find\":\"exact old text\",\"replace\":\"new text\",\"all\":false} on the raw post content (read_post) - Divi 4 shortcodes, the classic editor, WPBakery, any shortcode attribute. find must appear exactly once (add surrounding text) unless all is true.",
       inputSchema: z.object({
         kind: z.enum(CHANGE_KINDS),
         url: z.string().optional().describe("Page the change is on (default: the page the person is on). Not needed for css.*"),

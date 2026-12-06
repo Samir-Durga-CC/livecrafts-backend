@@ -41,6 +41,7 @@ export function expectationOf(change: any): { text?: string; selector?: string; 
   const textual = (v: unknown) => (typeof v === "string" && norm(v).length >= 3 ? norm(v).slice(0, 80) : undefined);
   switch (kind) {
     case "post.field": return change.target === "title" ? { text: textual(after) } : {};
+    case "content.replace": return { text: textual(p.replace) };
     case "acf.field": case "acf.value": return p.type === "image" ? {} : { text: textual(after) };
     case "block.text": return { text: textual(after), selector: `[data-lc-block="${change.object?.id}:${change.target}"]` };
     case "block.link": case "block.image": case "block.class": return { selector: `[data-lc-block="${change.object?.id}:${change.target}"]` };

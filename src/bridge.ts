@@ -154,6 +154,8 @@ export class Bridge {
   }
   /** Title / content / excerpt / status of a page as editors see it (draft) or as visitors do (live). */
   post(id: number, view: "draft" | "live" = "draft") { return this.request<any>("GET", "livecrafts/v1/post", { query: { id, view } }); }
+  /** Every content meta key of a post (with a preview), or one key in full (JSON decoded) - plugin 1.3+. */
+  meta(post: number, key?: string, view: "draft" | "live" = "draft") { return this.request<any>("GET", "livecrafts/v1/meta", { query: { post, key, view } }); }
   releases(limit = 20) { return this.request<{ ok: boolean; releases: any[] }>("GET", "livecrafts/v1/releases", { query: { limit } }); }
   notes(post?: number) { return this.request<{ ok: boolean; site: any; page: any }>("GET", "livecrafts/v1/notes", { query: { post } }); }
   setNotes(post: number | undefined, text: string) { return this.request<any>("POST", "livecrafts/v1/notes", { json: { post: post ?? 0, text } }); }
