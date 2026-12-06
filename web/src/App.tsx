@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { PausedBar, type PauseKind } from "./components/PausedBar";
 import { ApiError, api, buildTimeline, followJob, getToken, lastStatus, ledgerFrom, setToken } from "./api";
 import { SignIn } from "./components/SignIn";
@@ -16,6 +17,7 @@ import { SitesDialog } from "./components/SitesDialog";
 import { ApprovalModePicker } from "./components/RequestChanges";
 import { ModelPicker, shortLabel } from "./components/ModelPicker";
 import { Icon } from "./icons";
+import { Modal, UiRoot, toast } from "./components/ui";
 import type { AccountInfo, Project, ApprovalMode, ChangeRecord, JobEvent, JobSummary, Site } from "./types";
 import { WRITE_TOOLS, groupRequests, prefs, titleOf, writeCount, type RequestGroup } from "./util";
 
@@ -62,15 +64,13 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(window.innerWidth >= 1600);
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
-  const [toast, setToast] = useState("");
-  const [kebab, setKebab] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState<{ text: string; n: number } | undefined>();
   const [titles, setTitles] = useState(prefs.titles());
   const [pinned, setPinned] = useState(prefs.pins());
   const [ctx, setCtx] = useState<Context>({ pageUrl: params.get("page") ?? undefined, selectedTarget: params.get("target") ?? undefined });
-  const kebabRef = useRef<HTMLDivElement>(null);
 
-  const say = useCallback((t: string) => { setToast(t); setTimeout(() => setToast(""), 1800); }, []);
+  const say = useCallback((t: string) => { toast(t); }, []);
   const guard = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) { const had = !!getToken(); setToken(""); setSignIn(had ? "Your sign-in has ended. Sign in again." : ""); }
     else setProblem((e as Error).message);
@@ -121,13 +121,6 @@ export default function App() {
       }
     }, setLive);
   }, [jobId, refreshJobs]);
-
-  useEffect(() => {
-    if (!kebab) return;
-    const close = (e: MouseEvent) => { if (!kebabRef.current?.contains(e.target as Node)) setKebab(false); };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [kebab]);
 
   const site = sites.find((s) => s.id === siteId);
   const project = projects.find((p) => p.id === projectId);
@@ -244,16 +237,14 @@ export default function App() {
             <button className={`pillbtn ${panelOpen && panelTab === "preview" ? "on" : ""}`} disabled={!site} onClick={() => togglePanel("preview")} title="Live preview of the site"><Icon.Eye size={15} /> <span className="lbl">Preview</span></button>
             <button className="pillbtn" disabled={!jobId} onClick={() => { copy(`${location.origin}${location.pathname}?site=${siteId}&job=${jobId}`); }}><Icon.Share size={15} /> <span className="lbl">Share</span></button>
             <button className={`pillbtn ${panelOpen && panelTab === "changes" ? "on" : ""}`} onClick={() => togglePanel("changes")} title="Changes made in this chat"><Icon.List size={15} /> <span className="lbl">Changes</span>{changeCount > 0 && <span className="count">{changeCount}</span>}</button>
-            <div className="kebab-wrap" ref={kebabRef}>
-              <button className="ghost-icon" onClick={() => setKebab(!kebab)} aria-label="More" disabled={!jobId}><Icon.More size={18} /></button>
-              {kebab && job && (
-                <div className="menu down">
-                  <button className="menu-item" onClick={() => { setKebab(false); setPinned(prefs.togglePin(jobId)); }}><Icon.Pin size={15} /> {pinned.includes(jobId) ? "Unpin chat" : "Pin chat"}</button>
-                  <button className="menu-item" onClick={() => { setKebab(false); const t = window.prompt("Rename chat", title); if (t !== null) setTitles(prefs.setTitle(jobId, t)); }}><Icon.Edit size={15} /> Rename</button>
-                  <button className="menu-item" onClick={() => { setKebab(false); copy(`${location.origin}${location.pathname}?site=${siteId}&job=${jobId}`); }}><Icon.Share size={15} /> Copy link</button>
-                </div>
-              )}
-            </div>
+            <Menu>
+              <MenuTrigger className="ghost-icon" aria-label="Chat actions" disabled={!jobId || !job}><Icon.More size={18} /></MenuTrigger>
+              <MenuContent side="bottom" align="end" sideOffset={4}>
+                <MenuItem onSelect={() => setPinned(prefs.togglePin(jobId))}><Icon.Pin size={15} />{pinned.includes(jobId) ? "Unpin chat" : "Pin chat"}</MenuItem>
+                <MenuItem onSelect={() => setRenaming(true)}><Icon.Edit size={15} />Rename…</MenuItem>
+                <MenuItem onSelect={() => copy(`${location.origin}${location.pathname}?site=${siteId}&job=${jobId}`)}><Icon.Share size={15} />Copy link</MenuItem>
+              </MenuContent>
+            </Menu>
           </header>
 
           <section className="chat-card">
@@ -278,7 +269,9 @@ export default function App() {
           onRevert={revert} onOpen={openInPreview} onClose={() => setPanelOpen(false)} />}
       </div>
 
-      {toast && <div className="toast">{toast}</div>}
+      <UiRoot />
+      {renaming && jobId && <RenameDialog current={title} onClose={() => setRenaming(false)}
+        onSave={(t) => { setTitles(prefs.setTitle(jobId, t)); setRenaming(false); say(t.trim() ? "Chat renamed" : "Name reset"); }} />}
       {dialog === "site" && <SiteDialog onClose={() => setDialog("")} onAdded={(s) => { refreshSites(); setSiteId(s.id); setJobId(""); say((s as any).reconnected ? "Site reconnected" : "Site connected"); }} />}
       {dialog === "sites" && <SitesDialog sites={sites} currentId={siteId} onClose={() => setDialog("")} onChanged={refreshSites}
         onSelect={(id) => { setSiteId(id); setJobId(""); }} onAdd={() => setDialog("site")} />}
@@ -303,5 +296,20 @@ export default function App() {
           if (projectDialog === "new") { setProjectId(p.id); setSiteId(p.siteId); setJobId(""); say(`Project "${p.name}" made`); } else say(p.archived ? "Project archived" : "Project saved"); }} />}
       {blogOpen && siteId && <BlogDialog siteId={siteId} onClose={() => setBlogOpen(false)} onSubmit={startBlog} />}
     </div>
+  );
+}
+
+/** Rename a chat (kept in this browser). An empty name goes back to the first words of the chat. */
+function RenameDialog({ current, onClose, onSave }: { current: string; onClose: () => void; onSave: (title: string) => void }) {
+  const [t, setT] = useState(current);
+  return (
+    <Modal size="sm" title="Rename chat" description="Only in this browser. Leave it empty to use the first words of the chat." onClose={onClose}
+      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" form="rename-chat" className="btn primary">Save</button></>}>
+      <form id="rename-chat" onSubmit={(e) => { e.preventDefault(); onSave(t); }}>
+        <label className="field"><span className="sr-only">Name</span>
+          <input className="input" data-autofocus value={t} onChange={(e) => setT(e.target.value)} maxLength={120} onFocus={(e) => e.currentTarget.select()} />
+        </label>
+      </form>
+    </Modal>
   );
 }

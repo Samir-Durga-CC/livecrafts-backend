@@ -346,3 +346,15 @@
 
 /* A result that is being replaced: kept on screen, faded, until the new one lands. */
 .stale { opacity: .55; transition: opacity var(--dur) var(--ease-out); }
+
+/* The older dialogs inside DialogFrame (a fit-content box): their cards size themselves against the viewport, since a
+   percentage of a box that sizes to its content resolves to nothing useful. */
+.dialog-frame > .dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
+.dialog-frame > .dialog.wide { width: min(640px, calc(100vw - 32px)); }
+.dialog-frame > .dialog.xl { width: min(1120px, calc(100vw - 32px)); overflow: hidden; }
+.dialog-frame > .diff-modal { width: min(980px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+/* Integrations: the tabs and Close stay put; only the open tab's content scrolls. */
+.dialog-frame > .dialog.int-dialog { overflow: hidden; }
+.int-dialog [data-slot="tabs"] { flex: 1; min-height: 0; gap: 14px; }
+.int-dialog .dialog-tabs[data-slot="tabs-list"] { flex: none; margin: -4px -4px 0; }
+.int-panel { flex: 1; min-height: 0; overflow: auto; position: relative; display: flex; flex-direction: column; gap: 12px; padding-right: 2px; outline: none; }

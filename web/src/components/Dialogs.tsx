@@ -3,6 +3,8 @@ import { api, setToken, getToken } from "../api";
 import { Icon } from "../icons";
 import type { HostingerHealth, Site } from "../types";
 import { ConnectionsSection } from "./Connections";
+import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { DialogFrame, confirmAction } from "./ui";
 
 export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Site) => void }) {
   const [f, setF] = useState({ name: "", url: "", username: "", appPassword: "" });
@@ -19,8 +21,8 @@ export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded:
   }
 
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <form className="dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+    <DialogFrame onClose={onClose} label="Connect a WordPress site">
+      <form className="dialog" onSubmit={submit}>
         <h2>Connect a WordPress site</h2>
         <p className="muted">The site needs the Livecrafts plugin (0.6+). We check the login before saving.</p>
         <label>Site name <input value={f.name} onChange={set("name")} placeholder="Aeromatic (optional)" /></label>
@@ -34,7 +36,7 @@ export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded:
           <button className="btn primary" disabled={busy}>{busy ? "Checking…" : "Connect"}</button>
         </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }
 
@@ -45,17 +47,22 @@ export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded:
 export function IntegrationsDialog({ sites, onClose, onSites, initialTab = "models" }: { sites: Site[]; onClose: () => void; onSites: () => void; initialTab?: "models" | "hostinger" | "pagespeed" }) {
   const [tab, setTab] = useState<"models" | "hostinger" | "pagespeed">(initialTab);
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <div className="dialog wide" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="rtabs dialog-tabs" role="tablist">
-          <button role="tab" className={tab === "models" ? "on" : ""} onClick={() => setTab("models")}><Icon.Sparkle size={15} /> AI connections</button>
-          <button role="tab" className={tab === "hostinger" ? "on" : ""} onClick={() => setTab("hostinger")}><Icon.Plug size={15} /> Hostinger</button>
-          <button role="tab" className={tab === "pagespeed" ? "on" : ""} onClick={() => setTab("pagespeed")}><Icon.Gauge size={15} /> PageSpeed</button>
-        </div>
-        {tab === "models" ? <ConnectionsSection /> : tab === "hostinger" ? <HostingerSection sites={sites} onSites={onSites} /> : <PagespeedSection />}
-        <div className="dialog-actions"><button className="btn" onClick={onClose}>Close</button></div>
+    <DialogFrame onClose={onClose} label="Integrations">
+      <div className="dialog wide int-dialog">
+        <Tabs value={tab} onValueChange={(v) => { if (v) setTab(v as typeof tab); }}>
+          <TabsList className="dialog-tabs" aria-label="Integrations">
+            <TabsTab value="models"><Icon.Sparkle size={15} /> AI connections</TabsTab>
+            <TabsTab value="hostinger"><Icon.Plug size={15} /> Hostinger</TabsTab>
+            <TabsTab value="pagespeed"><Icon.Gauge size={15} /> PageSpeed</TabsTab>
+            <TabsIndicator />
+          </TabsList>
+          <TabsPanel value="models" className="int-panel"><ConnectionsSection /></TabsPanel>
+          <TabsPanel value="hostinger" className="int-panel"><HostingerSection sites={sites} onSites={onSites} /></TabsPanel>
+          <TabsPanel value="pagespeed" className="int-panel"><PagespeedSection /></TabsPanel>
+        </Tabs>
+        <div className="dialog-actions"><button type="button" className="btn" onClick={onClose}>Close</button></div>
       </div>
-    </div>
+    </DialogFrame>
   );
 }
 
@@ -158,7 +165,7 @@ function HostingerSection({ sites, onSites }: { sites: Site[]; onSites: () => vo
             <div className="dialog-actions left">
               <button className="btn primary" disabled={!token.trim() || !!busy}>{busy === "save" ? "Connecting…" : "Save & test"}</button>
               {h?.configured && <button type="button" className="btn" disabled={!!busy} onClick={() => void run("test", api.testHostinger)}>{busy === "test" ? "Testing…" : "Test connection"}</button>}
-              {h?.tokenSource === "saved" && <button type="button" className="btn ghost danger" disabled={!!busy} onClick={() => { if (confirm("Remove the Hostinger token from the backend? File editing will stop working.")) void run("remove", api.removeHostinger); }}>Remove</button>}
+              {h?.tokenSource === "saved" && <button type="button" className="btn ghost danger" disabled={!!busy} onClick={async () => { if (await confirmAction({ title: "Remove the Hostinger token?", description: "It is deleted from the backend. Editing theme files (CSS / JS) stops until you add a token again.", confirmLabel: "Remove token", destructive: true })) void run("remove", api.removeHostinger); }}>Remove</button>}
             </div>
           </form>
         )}
@@ -189,8 +196,8 @@ function HostingerSection({ sites, onSites }: { sites: Site[]; onSites: () => vo
 export function TokenDialog({ onClose, reason }: { onClose: () => void; reason?: string }) {
   const [t, setT] = useState(getToken());
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <form className="dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); setToken(t.trim()); onClose(); location.reload(); }}>
+    <DialogFrame onClose={onClose} label="Backend access token">
+      <form className="dialog" onSubmit={(e) => { e.preventDefault(); setToken(t.trim()); onClose(); location.reload(); }}>
         <h2>Backend access token</h2>
         <p className="muted">{reason ?? "This backend asks for a token (LC_API_TOKEN in its .env). It is stored only in this browser."}</p>
         <label>Token <input type="password" value={t} onChange={(e) => setT(e.target.value)} autoComplete="off" /></label>
@@ -199,6 +206,6 @@ export function TokenDialog({ onClose, reason }: { onClose: () => void; reason?:
           <button className="btn primary">Save</button>
         </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }
