@@ -7,5 +7,8 @@
   open only the component pages you need. Import each component from its own entry (`@ui-sdk/react/select`).
 - Don't hand-roll a `role="listbox|menu|dialog|tablist|switch|tree…"` element: use the ui-sdk component.
 - Components are unstyled: style them with the app's CSS tokens via `data-slot` / state attributes
-  (`data-open`, `data-pressed`). `@ui-sdk/core/layer.css` is imported first in `src/styles.css`.
+  (`data-open`, `data-pressed`). `@ui-sdk/core/layer.css` is imported first in `src/theme.css`, the first stylesheet
+  `src/main.tsx` loads.
+- The design system (graphite tokens, the shared parts in `src/components/ui`, overlays, the widget's rules) is in
+  `web/CLAUDE.md`. Read it before changing any screen.
 - Design rules for Livecrafts screens: `../../context/skill.md` (workspace `context/` folder).

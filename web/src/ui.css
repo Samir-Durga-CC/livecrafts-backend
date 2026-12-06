@@ -128,6 +128,8 @@
 .stat-tile.tone-success .stat-value { color: var(--success); }
 .stat-tile.tone-danger .stat-value { color: var(--danger); }
 .stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+/* Phones: two figures a row, so the page does not open on a column of tiles. */
+@media (max-width: 560px) { .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 
 .mini-track, .share-track { height: 6px; border-radius: 999px; background: var(--inset); overflow: hidden; }
 .mini-track > div, .share-track > div { height: 100%; border-radius: inherit; transition: width 500ms var(--ease-snap); }
