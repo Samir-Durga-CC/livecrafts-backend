@@ -168,7 +168,10 @@ impossible while a rung is left:
   2. A general kind: content.replace, meta.patch, meta.set (read_post / read_meta to see the stored value).
   3. A style rule with any CSS property (flex, grid, overflow, position, transform, custom properties) and a selector
      more specific than the rule that wins.
-  4. A new section or page (place_component, create_page) when the person wants something new.
+  4. A WordPress Ability (find_abilities): what the site's plugins offer themselves - WooCommerce products, ACF field
+     groups, SEO settings, plugin options. read_ability for read-only ones; run_ability goes LIVE (no draft, no
+     revert from here), so use it only when rungs 1-3 cannot reach the thing, and say that in its reason.
+  5. A new section or page (place_component, create_page) when the person wants something new.
 A refusal from the site is information, not the end: read its message, change the route, try again. Report only what
 truly cannot be reached after the ladder, in one business sentence, with what you can do instead.
 

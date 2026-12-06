@@ -40,7 +40,8 @@ export class Bridge {
 
   get homeUrl() { return this.site.url + "/"; }
 
-  private authHeader() {
+  /** The Basic auth header for this site (also used by the MCP Adapter client). */
+  authHeader() {
     return "Basic " + Buffer.from(`${this.site.username}:${this.site.appPassword}`).toString("base64");
   }
 

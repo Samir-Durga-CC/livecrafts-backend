@@ -13,6 +13,7 @@ import { generateImage, geminiImage, imageEditAvailable, type ImageShape, type I
 import { chooseTerms } from "./terms.js";
 import { sameHost, summarize, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 import { pluginJobs } from "./pluginJobs.js";
+import { Abilities } from "./abilities.js";
 import type { SiteCache } from "./sessions.js";
 
 /**
@@ -81,6 +82,7 @@ export interface ToolExtras {
   siteFiles?: SiteFiles | null;         // theme files (read; writes only when allowed)
   allowThemeWrites?: boolean;
   hostinger?: HostingerClient | null;   // read-only API questions
+  abilities?: boolean;                  // false = no WordPress Abilities tools (tests)
   browser?: {
     inspect: (a: { url?: string; text?: string; selector?: string; device?: Device; view?: "draft" | "live" }) => Promise<unknown>;
     screenshot: (a: { url?: string; selector?: string; text?: string; device?: Device; fullPage?: boolean; view?: "draft" | "live" }) => Promise<unknown>;
@@ -698,6 +700,48 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     }),
   } : {};
 
+  // Rung 3: WordPress Abilities (WP 6.9+ core REST, or the MCP Adapter plugin). They run LIVE, outside the drafts.
+  const abilities = extras.abilities === false ? null : new Abilities(bridge);
+  const clip = (v: unknown, max = 30_000) => { const t = JSON.stringify(v ?? null); return t.length > max ? { truncated: true, text: t.slice(0, max) } : v; };
+  const abilityTools = abilities ? {
+    find_abilities: tool({
+      description:
+        "List the WordPress Abilities the site and its plugins offer (WordPress 6.9+: WooCommerce products/orders, ACF field groups, SEO plugins, " +
+        "anything a plugin registered). Use it when no make_change kind or other tool reaches what the person wants. Filter with search (words in name/label/description).",
+      inputSchema: z.object({ search: z.string().max(80).optional(), category: z.string().max(80).optional() }),
+      execute: async ({ search, category }) => safe(async () => {
+        const r = await abilities.list();
+        const words = (search ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+        const rows = r.abilities.filter((a) => (!category || a.category === category) && words.every((w) => `${a.name} ${a.label} ${a.description}`.toLowerCase().includes(w)));
+        return { ok: true, total: r.abilities.length, sources: r.sources, note: r.note, abilities: rows.slice(0, 80),
+          more: rows.length > 80 ? `${rows.length - 80} more - narrow the search` : undefined,
+          howTo: "ability_info shows the input schema. readonly ones run with read_ability; anything else with run_ability (asks the person, runs LIVE)." };
+      }),
+    }),
+    ability_info: tool({
+      description: "The full description of one ability: its input schema (what to send), output schema and hints (readonly / destructive).",
+      inputSchema: z.object({ name: z.string().max(200) }),
+      execute: async ({ name }) => safe(async () => ({ ok: true, info: clip(await abilities.info(name)) })),
+    }),
+    read_ability: tool({
+      description: "Run a READ-ONLY ability (marked readonly, or looksReadOnly: named get/list/search and not destructive) and get its answer. Refuses abilities that can change the site.",
+      inputSchema: z.object({ name: z.string().max(200), input: z.any().optional().describe("Input matching the ability's input schema") }),
+      execute: async ({ name, input }) => safe(async () => { const r = await abilities.run(name, input, true); return { ok: true, ability: r.ability.name, result: clip(r.result) }; }),
+    }),
+    run_ability: tool({
+      description:
+        "Run an ability that CHANGES the site (create a product, update a field group, change a plugin setting ...). It goes LIVE at once: it is not a draft, " +
+        "it is not in the Livecrafts history and cannot be reverted from here - say so in reason, and prefer make_change whenever a kind reaches the same thing. " +
+        "Call ability_info first and send input exactly as its schema says. Needs approval.",
+      inputSchema: z.object({ name: z.string().max(200), input: z.any().optional(), reason: reasonSchema }),
+      execute: async ({ name, input }) => safe(async () => {
+        const r = await abilities.run(name, input);
+        return { ok: true, ability: r.ability.name, live: true, destructive: r.ability.destructive, result: clip(r.result),
+          note: "This ran live on the site. Check the page (screenshot / read_page) before you say it worked." };
+      }),
+    }),
+  } : {};
+
   const sk = extras.skills;
   const skillsLoaded = new Set<string>();
   const filesLoaded = new Set<string>(); // "name/file", so a second read of the SAME skill+file this request is free
@@ -785,7 +829,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   const componentTools = makeComponentTools({ bridge, safe, postIdOf, checked, changeView, parseValue, ref, pageUrl: () => extras.pageUrl?.(), skillsLoaded, design: extras.browser?.design ? (url?: string) => extras.browser!.design!({ url, device: "desktop" }) as Promise<any> : undefined,
     screenshot: extras.browser?.screenshot ? (a: { url?: string; selector?: string; device?: Device; view?: "draft" | "live" }) => extras.browser!.screenshot!(a) as Promise<any> : undefined });
 
-  return inOrder({ ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools });
+  return inOrder({ ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools });
 }
 
 /**
@@ -817,7 +861,7 @@ export function inOrder<T extends Record<string, any>>(tools: T): T {
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file", "update_plugin", "rollback_plugin",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file", "update_plugin", "rollback_plugin", "run_ability",
 ] as const;
 
 /** Tools that change the site (they create history entries). */
