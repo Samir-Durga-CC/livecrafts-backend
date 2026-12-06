@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { api, ApiError, getToken } from "./api";
+import { Icon } from "./icons";
 import { SignIn } from "./components/SignIn";
+import { AppShell } from "./components/shell/AppShell";
+import { Checkbox, EmptyState, PageHeader, Skeleton, StatTile, confirmAction, cx, toast } from "./components/ui";
 import type { AccountInfo, AdminJobRow, AdminOverview, LogRow, Role, Site } from "./types";
 
 /**
@@ -22,7 +26,8 @@ const n = (v: number | undefined) => nf.format(Math.round(v ?? 0));
 const short = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : n(v));
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "-");
 const ago = (s: number) => (s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}m ${s % 60}s`);
-const copy = (text: string) => { void navigator.clipboard.writeText(text).catch(() => {}); };
+const copy = (text: string, what = "Copied") => { navigator.clipboard.writeText(text).then(() => toast.success(what), () => toast.error("The browser did not allow copying.")); };
+const Loading = ({ label = "Loading…" }: { label?: string }) => <p className="muted ad-loading"><span className="spin" /> {label}</p>;
 
 export default function AdminPage() {
   const [me, setMe] = useState<{ root: boolean; account: AccountInfo | null } | null>(null);
@@ -31,38 +36,40 @@ export default function AdminPage() {
   const [sites, setSites] = useState<Site[]>([]);
 
   useEffect(() => {
+    api.sites().then(setSites).catch(() => {});
     if (!getToken()) { api.health().then((h) => { if (!h.authRequired) setMe({ root: true, account: null }); else setErr("signin"); }).catch((e) => setErr((e as Error).message)); return; }
     api.me().then(setMe).catch((e) => setErr(e instanceof ApiError && e.status === 401 ? "signin" : (e as Error).message));
-    api.sites().then(setSites).catch(() => {});
   }, []);
   useEffect(() => { const u = new URL(location.href); u.searchParams.set("tab", tab); history.replaceState(null, "", u); }, [tab]);
 
   if (err === "signin") return <SignIn reason="Sign in to open the admin panel." />;
-  if (err) return <div className="us-page"><div className="banner error">{err}</div></div>;
-  if (!me) return <div className="us-page"><p className="muted"><span className="spin" /> Loading…</p></div>;
-  const role: Role | "root" = me.root ? "root" : me.account!.role;
-  if (role === "client") return <div className="us-page"><h1>Admin panel</h1><p className="muted">The admin panel is for owners and developers. <a href="/">Back to the chat</a></p></div>;
+  const role: Role | "root" | null = me ? (me.root ? "root" : me.account!.role) : null;
   const owner = role === "root" || role === "owner";
 
   return (
-    <div className="us-page ad-page">
-      <header className="us-head">
-        <div>
-          <h1>Admin panel</h1>
-          <p className="muted">{me.account ? <>Signed in as <b>{me.account.name}</b> ({me.account.role})</> : "Root key"} · <a href="/">Back to the chat</a> · <a href="/model-usage">Model usage</a></p>
-        </div>
-      </header>
-      <nav className="ad-tabs" role="tablist">
-        {TABS.filter((t) => !t.owner || owner).map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={`pillbtn${tab === t.id ? " on" : ""}`} onClick={() => setTab(t.id)}>{t.label}</button>
-        ))}
-      </nav>
-      {tab === "overview" && <Overview />}
-      {tab === "accounts" && owner && <Accounts sites={sites} />}
-      {tab === "jobs" && <Jobs sites={sites} />}
-      {tab === "logs" && <Logs />}
-      {tab === "prompt" && <Prompt sites={sites} />}
-    </div>
+    <AppShell active="admin">
+      <div className="page ad-page route-enter">
+        <PageHeader title="Admin" eyebrow="Livecrafts backend"
+          description={me?.account ? <>Signed in as <b>{me.account.name}</b> ({me.account.role}). What this backend is doing, who may use it, every chat and the log, without a terminal on the server.</>
+            : "What this backend is doing, who may use it, every chat and the log, without a terminal on the server."} />
+        {err ? <div className="banner error">{err}</div>
+          : !role ? <Loading />
+          : role === "client" ? <EmptyState icon={<Icon.Shield size={22} />} title="The admin panel is for owners and developers" description="Your account opens the chat for your sites." action={<a className="btn" href="/">Back to the chat</a>} />
+          : (
+            <Tabs value={TABS.some((t) => t.id === tab && (!t.owner || owner)) ? tab : "overview"} onValueChange={(v) => { if (v) setTab(v as Tab); }}>
+              <TabsList aria-label="Admin sections" className="ad-tabs">
+                {TABS.filter((t) => !t.owner || owner).map((t) => <TabsTab key={t.id} value={t.id}>{t.label}</TabsTab>)}
+                <TabsIndicator />
+              </TabsList>
+              <TabsPanel value="overview" className="ad-panel"><Overview /></TabsPanel>
+              {owner && <TabsPanel value="accounts" className="ad-panel"><Accounts sites={sites} /></TabsPanel>}
+              <TabsPanel value="jobs" className="ad-panel"><Jobs sites={sites} /></TabsPanel>
+              <TabsPanel value="logs" className="ad-panel"><Logs /></TabsPanel>
+              <TabsPanel value="prompt" className="ad-panel"><Prompt sites={sites} /></TabsPanel>
+            </Tabs>
+          )}
+      </div>
+    </AppShell>
   );
 }
 
@@ -75,15 +82,19 @@ function Overview() {
   const load = () => api.adminOverview().then((x) => { setO(x); setErr(""); }).catch((e) => setErr((e as Error).message));
   useEffect(() => { void load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
   if (err) return <div className="banner error">{err}</div>;
-  if (!o) return <p className="muted"><span className="spin" /> Loading…</p>;
+  if (!o) return (
+    <div className="stats-row" aria-busy="true">
+      {[0, 1, 2, 3].map((i) => <div key={i} className="stat-tile"><Skeleton style={{ width: 80 }} /><Skeleton style={{ width: 64, height: 26, marginTop: 16 }} /></div>)}
+    </div>
+  );
   const c = o.connector;
   return (
     <>
-      <div className="us-tiles">
-        <Tile label="Up for" value={ago(o.process.uptimeS)} foot={`pid ${o.process.pid} · ${o.process.node}`} />
-        <Tile label="Memory" value={`${o.process.rssMb} MB`} foot={`${o.process.heapMb} MB heap`} />
-        <Tile label="Errors today" value={n(o.today.errors)} foot={`${n(o.today.warnings)} warnings`} tone={o.today.errors ? "bad" : undefined} />
-        <Tile label="Tokens today" value={short(o.today.tokens)} foot={`${o.counts.jobs} chats · ${o.counts.sites} sites · ${o.counts.accounts} accounts`} />
+      <div className="stats-row">
+        <StatTile label="Up for" value={ago(o.process.uptimeS)} hint={`pid ${o.process.pid} · ${o.process.node}`} />
+        <StatTile label="Memory" value={`${o.process.rssMb} MB`} hint={`${o.process.heapMb} MB heap`} />
+        <StatTile label="Errors today" value={n(o.today.errors)} hint={`${n(o.today.warnings)} warnings`} tone={o.today.errors ? "danger" : undefined} />
+        <StatTile label="Tokens today" value={short(o.today.tokens)} hint={`${o.counts.jobs} chats · ${o.counts.sites} sites · ${o.counts.accounts} accounts`} />
       </div>
       <section className="us-block">
         <h2>Running now</h2>
@@ -116,10 +127,6 @@ function Overview() {
   );
 }
 
-function Tile({ label, value, foot, tone }: { label: string; value: string; foot?: string; tone?: "bad" }) {
-  return <div className={`us-tile${tone ? " " + tone : ""}`}><span className="us-tile-label">{label}</span><strong className="us-tile-value">{value}</strong>{foot && <span className="us-tile-foot">{foot}</span>}</div>;
-}
-
 /* ------------------------------------------------------------------ accounts */
 
 const ROLE_NOTE: Record<Role, string> = { owner: "everything, and accounts", developer: "everything but accounts", client: "only their sites, chat only" };
@@ -127,12 +134,11 @@ const ROLE_NOTE: Record<Role, string> = { owner: "everything, and accounts", dev
 function Accounts({ sites }: { sites: Site[] }) {
   const [list, setList] = useState<AccountInfo[] | null>(null);
   const [err, setErr] = useState("");
-  const [msg, setMsg] = useState("");
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState("");
-  const load = () => api.adminAccounts().then((r) => setList(r.accounts)).catch((e) => setErr((e as Error).message));
+  const load = () => api.adminAccounts().then((r) => { setList(r.accounts); setErr(""); }).catch((e) => setErr((e as Error).message));
   useEffect(() => { void load(); }, []);
-  const act = async (fn: () => Promise<unknown>, ok?: string) => { setErr(""); setMsg(""); try { await fn(); if (ok) setMsg(ok); await load(); } catch (e) { setErr((e as Error).message); } };
+  const act = async (fn: () => Promise<unknown>, ok?: string) => { try { await fn(); if (ok) toast.success(ok); await load(); } catch (e) { toast.error((e as Error).message); } };
 
   return (
     <>
@@ -142,16 +148,19 @@ function Accounts({ sites }: { sites: Site[] }) {
       </div>
       {adding && <NewAccount sites={sites} onDone={(ok) => { setAdding(false); void act(async () => {}, ok); }} />}
       {err && <div className="banner error">{err}</div>}
-      {msg && <div className="banner ok">{msg}</div>}
-      {!list ? <p className="muted"><span className="spin" /> Loading…</p> : (
-        <table className="us-table ad-acc">
+      {!list ? <Loading /> : list.length === 0 ? (
+        !adding && <EmptyState icon={<Icon.Users size={22} />} title="No accounts yet"
+          description="Only the root key can sign in. Add an account to give a developer or a client their own sign-in, sites and limits."
+          action={<button className="btn primary sm" onClick={() => setAdding(true)}>New account</button>} />
+      ) : (
+        <div className="table-wrap"><table className="table-v ad-acc">
           <thead><tr><th>Account</th><th>Role</th><th>Sites</th><th className="num">Today</th><th className="num">This month</th><th>Last sign-in</th><th /></tr></thead>
           <tbody>
             {list.map((a) => (
               <AccountRow key={a.id} a={a} sites={sites} open={open === a.id} onToggle={() => setOpen(open === a.id ? "" : a.id)} act={act} />
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </>
   );
@@ -180,7 +189,7 @@ function AccountRow({ a, sites, open, onToggle, act }: { a: AccountInfo; sites: 
         <td className="num"><Spend used={a.spend.today} limit={a.limits?.dailyTokens} /></td>
         <td className="num"><Spend used={a.spend.month} limit={a.limits?.monthlyTokens} /></td>
         <td className="dim">{when(a.lastLoginAt)}{a.sessions ? ` · ${a.sessions} session${a.sessions > 1 ? "s" : ""}` : ""}</td>
-        <td><button className="rbtn" onClick={onToggle}>{open ? "Close" : "Edit"}</button></td>
+        <td><button className="btn sm ghost" onClick={onToggle} aria-expanded={open}>{open ? "Close" : "Edit"}</button></td>
       </tr>
       {open && (
         <tr className="ad-edit"><td colSpan={7}>
@@ -192,7 +201,7 @@ function AccountRow({ a, sites, open, onToggle, act }: { a: AccountInfo; sites: 
             <label>Monthly token limit <input inputMode="numeric" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="no limit" /></label>
             {role === "client" && (
               <fieldset className="ad-sites"><legend>Sites this client may use</legend>
-                {sites.map((s) => <label key={s.id} className="ad-check"><input type="checkbox" checked={siteIds.includes(s.id)} onChange={(e) => setSiteIds(e.target.checked ? [...siteIds, s.id] : siteIds.filter((x) => x !== s.id))} /> {s.name} <small className="muted">{s.url.replace(/^https?:\/\//, "")}</small></label>)}
+                {sites.map((s) => <label key={s.id} className="check-row ad-check"><Checkbox checked={siteIds.includes(s.id)} onCheckedChange={(c) => setSiteIds(c ? [...siteIds, s.id] : siteIds.filter((x) => x !== s.id))} /> {s.name} <small className="muted">{s.url.replace(/^https?:\/\//, "")}</small></label>)}
                 {!sites.length && <p className="muted small">No sites connected yet.</p>}
               </fieldset>
             )}
@@ -206,7 +215,7 @@ function AccountRow({ a, sites, open, onToggle, act }: { a: AccountInfo; sites: 
             <span className="grow" />
             <input type="password" className="ad-pw" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="new password (10+)" autoComplete="new-password" />
             <button className="btn sm" disabled={pw.length < 10} onClick={() => void act(() => api.updateAccount(a.id, { password: pw }).then(() => setPw("")), `${a.name}'s password is changed; their sessions ended.`)}>Set password</button>
-            <button className="btn ghost danger sm" onClick={() => { if (confirm(`Delete ${a.email}? Their chats stay; the account cannot sign in again.`)) void act(() => api.deleteAccount(a.id), `${a.email} deleted.`); }}>Delete</button>
+            <button className="btn ghost danger sm" onClick={async () => { if (await confirmAction({ title: `Delete ${a.email}?`, description: "Their chats stay; the account cannot sign in again.", confirmLabel: "Delete account", destructive: true })) void act(() => api.deleteAccount(a.id), `${a.email} deleted.`); }}>Delete</button>
           </div>
           {a.instructions && <details className="small"><summary>Their instructions</summary><pre className="ad-pre">{a.instructions}</pre></details>}
         </td></tr>
@@ -240,7 +249,7 @@ function NewAccount({ sites, onDone }: { sites: Site[]; onDone: (ok: string) => 
       </div>
       {f.role === "client" && (
         <fieldset className="ad-sites"><legend>Sites this client may use</legend>
-          {sites.map((s) => <label key={s.id} className="ad-check"><input type="checkbox" checked={siteIds.includes(s.id)} onChange={(e) => setSiteIds(e.target.checked ? [...siteIds, s.id] : siteIds.filter((x) => x !== s.id))} /> {s.name}</label>)}
+          {sites.map((s) => <label key={s.id} className="check-row ad-check"><Checkbox checked={siteIds.includes(s.id)} onCheckedChange={(c) => setSiteIds(c ? [...siteIds, s.id] : siteIds.filter((x) => x !== s.id))} /> {s.name}</label>)}
         </fieldset>
       )}
       {err && <div className="banner error">{err}</div>}
@@ -263,20 +272,22 @@ function Jobs({ sites }: { sites: Site[] }) {
   return (
     <>
       <div className="us-filters ad-bar">
-        <label>Status <select value={q.status} onChange={(e) => setQ({ ...q, status: e.target.value })}>{["", "running", "queued", "paused", "completed", "failed", "interrupted"].map((s) => <option key={s} value={s}>{s || "any"}</option>)}</select></label>
-        <label>Site <select value={q.site} onChange={(e) => setQ({ ...q, site: e.target.value })}><option value="">any</option>{sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-        <label className="grow">Search <input value={q.q} onChange={(e) => setQ({ ...q, q: e.target.value })} placeholder="job id, words of the request, error…" /></label>
+        <label>Status <select value={q.status} onChange={(e) => setQ({ ...q, status: e.target.value })}>{["", "running", "queued", "paused", "completed", "failed", "interrupted"].map((s) => <option key={s} value={s}>{s ? s[0].toUpperCase() + s.slice(1) : "Any"}</option>)}</select></label>
+        <label>Site <select value={q.site} onChange={(e) => setQ({ ...q, site: e.target.value })}><option value="">Any</option>{sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        <label className="grow">Search <input value={q.q} onChange={(e) => setQ({ ...q, q: e.target.value })} placeholder="Job id, words of the request, error…" /></label>
       </div>
       {err && <div className="banner error">{err}</div>}
-      {!rows ? <p className="muted"><span className="spin" /> Loading…</p> : rows.length === 0 ? <p className="muted">No chats match.</p> : (
-        <table className="us-table ad-jobs">
+      {!rows ? <Loading /> : rows.length === 0 ? (q.status || q.site || q.q
+        ? <EmptyState compact icon={<Icon.Search size={20} />} title="No chats match" description="Try another status, site or search." action={<button className="btn sm" onClick={() => setQ({ status: "", site: "", q: "" })}>Clear filters</button>} />
+        : <EmptyState compact icon={<Icon.Chat size={20} />} title="No chats yet" description="Every chat from the app and the WordPress widget shows here, with its steps, tokens and errors." />) : (
+        <div className="table-wrap"><table className="table-v ad-jobs">
           <thead><tr><th>Chat</th><th>Status</th><th>Site</th><th>Who</th><th className="num">Steps</th><th className="num">Tokens</th><th>Last change</th></tr></thead>
           <tbody>
             {rows.map((j) => (
               <JobRow key={j.id} j={j} open={open === j.id} onToggle={() => setOpen(open === j.id ? "" : j.id)} />
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </>
   );
@@ -307,7 +318,7 @@ function JobTrace({ id }: { id: string }) {
   useEffect(() => { api.adminJob(id).then(setD).catch((e) => setErr((e as Error).message)); }, [id]);
   const kinds = useMemo(() => [...new Set((d?.events ?? []).map((e) => e.type))], [d]);
   if (err) return <div className="banner error">{err}</div>;
-  if (!d) return <p className="muted"><span className="spin" /> Reading the chat…</p>;
+  if (!d) return <Loading label="Reading the chat…" />;
   const j = d.job;
   return (
     <div className="ad-trace">
@@ -317,8 +328,8 @@ function JobTrace({ id }: { id: string }) {
       </div>
       {j.error && <div className="banner error">{j.error}</div>}
       <div className="dialog-actions left">
-        <button className="btn sm" onClick={() => copy(JSON.stringify(d, null, 2))}>Copy everything as JSON</button>
-        <button className="btn sm" onClick={() => copy(j.id)}>Copy job id</button>
+        <button className="btn sm" onClick={() => copy(JSON.stringify(d, null, 2), "The chat is copied as JSON")}><Icon.Copy size={14} />Copy everything as JSON</button>
+        <button className="btn sm" onClick={() => copy(j.id, "Job id copied")}><Icon.Copy size={14} />Copy job id</button>
       </div>
       {d.steps.length > 0 && (
         <>
@@ -378,10 +389,10 @@ function Logs() {
     <>
       <div className="us-filters ad-bar">
         <label>Day <input type="date" value={day} disabled={live} onChange={(e) => setDay(e.target.value)} /></label>
-        <label>Level <select value={level} onChange={(e) => setLevel(e.target.value)}><option value="">all</option><option value="error">errors</option><option value="warn">warnings</option><option value="info">info</option></select></label>
+        <label>Level <select value={level} onChange={(e) => setLevel(e.target.value)}><option value="">All</option><option value="error">Errors</option><option value="warn">Warnings</option><option value="info">Info</option></select></label>
         <label className="grow">Search <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="job id, site, words…" /></label>
-        <button className={`btn sm${live ? " primary" : ""}`} onClick={() => setLive(!live)}>{live ? "● Live - stop" : "Follow live"}</button>
-        <button className="btn sm" onClick={() => copy(shown.map((r) => JSON.stringify(r)).join("\n"))}>Copy</button>
+        <button className={`btn sm${live ? " primary" : ""}`} onClick={() => setLive(!live)} aria-pressed={live}>{live ? <><span className="live-dot" aria-hidden="true" />Live · stop</> : "Follow live"}</button>
+        <button className="btn sm" onClick={() => copy(shown.map((r) => JSON.stringify(r)).join("\n"), `${shown.length} log lines copied`)}><Icon.Copy size={14} />Copy</button>
       </div>
       {err && <div className="banner error">{err}</div>}
       <div className="ad-log">
@@ -404,18 +415,28 @@ function Prompt({ sites }: { sites: Site[] }) {
   const [accs, setAccs] = useState<AccountInfo[]>([]);
   const [d, setD] = useState<{ text: string; chars: number; note: string; site: { name: string } } | null>(null);
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(true);
   useEffect(() => { api.adminAccounts().then((r) => setAccs(r.accounts)).catch(() => {}); }, []);
-  useEffect(() => { api.adminPrompt(site || undefined, account || undefined).then((x) => { setD(x); setErr(""); }).catch((e) => setErr((e as Error).message)); }, [site, account]);
+  useEffect(() => {
+    let alive = true;
+    setBusy(true);
+    api.adminPrompt(site || undefined, account || undefined)
+      .then((x) => { if (alive) { setD(x); setErr(""); } })
+      .catch((e) => alive && setErr((e as Error).message))
+      .finally(() => alive && setBusy(false));
+    return () => { alive = false; };
+  }, [site, account]);
   return (
     <>
       <div className="us-filters ad-bar">
-        <label>Site <select value={site} onChange={(e) => setSite(e.target.value)}><option value="">{sites[0]?.name ?? "first site"}</option>{sites.slice(1).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-        {accs.length > 0 && <label>As account <select value={account} onChange={(e) => setAccount(e.target.value)}><option value="">me</option>{accs.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.role})</option>)}</select></label>}
-        {d && <span className="muted small grow">{n(d.chars)} characters (~{n(d.chars / 4)} tokens)</span>}
-        {d && <button className="btn sm" onClick={() => copy(d.text)}>Copy</button>}
+        <label>Site <select value={site} onChange={(e) => setSite(e.target.value)}><option value="">{sites[0]?.name ?? "First site"}</option>{sites.slice(1).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        {accs.length > 0 && <label>As account <select value={account} onChange={(e) => setAccount(e.target.value)}><option value="">Me</option>{accs.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.role})</option>)}</select></label>}
+        <span className="muted small grow">{busy ? <><span className="spin xs" /> Building the prompt…</> : d ? `${n(d.chars)} characters (~${n(d.chars / 4)} tokens)` : null}</span>
+        {d && <button className="btn sm" onClick={() => copy(d.text, "Prompt copied")}><Icon.Copy size={14} />Copy</button>}
       </div>
       {err && <div className="banner error">{err}</div>}
-      {d && <><p className="muted small">{d.note}</p><pre className="ad-pre ad-prompt">{d.text}</pre></>}
+      {d ? <><p className="muted small">{d.note}</p><pre className={cx("ad-pre ad-prompt", busy && "stale")}>{d.text}</pre></>
+        : busy && <Skeleton style={{ height: 240 }} />}
     </>
   );
 }

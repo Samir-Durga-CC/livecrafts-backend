@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "../icons";
+import { EmptyState, Skeleton, Switch, Tip } from "../components/ui";
 import type { SiteChange } from "../types";
 import { tell, wp } from "./parent";
 
@@ -66,12 +67,15 @@ export function SiteChanges({ postId, reloadKey, canDeploy, onChanged }: { postI
 
       <div className="sc-head">
         <b className="grow">History</b>
-        {postId > 0 && <label className="w-toggle"><input type="checkbox" checked={onlyPage} onChange={(e) => setOnlyPage(e.target.checked)} /> This page only</label>}
-        <button className="w-icon" title="Refresh" onClick={() => void load()}><Icon.Retry size={15} /></button>
+        {postId > 0 && <label className="w-inline-switch"><Switch checked={onlyPage} onCheckedChange={setOnlyPage} /> This page only</label>}
+        <Tip content="Refresh"><button type="button" className="w-icon sm" aria-label="Refresh the history" onClick={() => void load()}><Icon.Retry size={15} /></button></Tip>
       </div>
       {problem && <div className="banner error">{problem}</div>}
-      {!list && !problem && <div className="qa-empty"><span className="spin" /></div>}
-      {list && list.length === 0 && <p className="muted">Nothing changed yet{onlyPage ? " on this page" : ""}.</p>}
+      {!list && !problem && <div className="sc-skel" aria-busy="true" aria-label="Reading the history">{[0, 1, 2].map((i) => <Skeleton key={i} style={{ height: 52 }} />)}</div>}
+      {list && list.length === 0 && (
+        <EmptyState compact icon={<Icon.List size={20} />} title={onlyPage ? "Nothing changed on this page yet" : "Nothing changed yet"}
+          description={onlyPage ? "Turn off This page only to see the whole site." : "Changes from the assistant, edits on the page, WordPress admin and Elementor all show here."} />
+      )}
       <ul className="sc-list">
         {list?.map((c) => (
           <li key={c.id} className={`sc-item ${c.status}`}>
