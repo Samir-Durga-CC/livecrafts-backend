@@ -160,3 +160,22 @@ export interface DocFull extends Omit<DocBrief, "tasks" | "ticketed" | "sessions
   analysis?: { summary: string; truncated?: boolean; model: string; ms: number;
     contract: { client?: string; provider?: string; period?: string; services: string[]; responseTimes: string[]; exclusions: string[]; reporting?: string } };
 }
+
+/* ---------------------------------------------------------------- the task board (backend board.ts) */
+export type RunState = "todo" | "queued" | "running" | "review" | "done" | "failed" | "stopped";
+export type Priority = "highest" | "high" | "medium" | "low" | "lowest";
+export type TaskStatus = "todo" | "active" | "review" | "done";
+export interface TaskRun {
+  siteId: string; state: RunState; jobId?: string; jobStatus?: string; pending?: number; changes?: number; result?: string; error?: string;
+  stopped?: boolean; attempts: number; queuedAt?: string; startedAt?: string; finishedAt?: string;
+}
+export interface TaskJira { key: string; url: string; summary?: string; status?: string; syncedAt?: string; error?: string }
+export interface BoardTask {
+  id: string; key: string; title: string; detail: string; priority: Priority; labels: string[]; approvalMode: ApprovalMode; model?: string;
+  runs: TaskRun[]; jira?: TaskJira; createdBy: { id: string; name: string }; startedBy?: { id: string; name: string };
+  archived?: boolean; createdAt: string; updatedAt: string; status: TaskStatus;
+}
+export interface BoardSite { id: string; name: string; url: string }
+export interface BoardView { tasks: BoardTask[]; sites: BoardSite[]; parallel: number; jira: { connected: boolean; siteUrl?: string } }
+export interface JiraIssueRow { key: string; summary: string; status: string; type: string; priority: string | null; assignee: string | null; labels: string[]; updated?: string; url: string; task: string | null }
+export interface NewTaskInput { title?: string; detail?: string; priority?: Priority; labels?: string[]; jiraKey?: string }

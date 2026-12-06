@@ -75,6 +75,7 @@ export function Sidebar(p: SidebarProps) {
         <button className="nav-item on"><Icon.Chat size={17} /> Chat</button>
         {!client && <button className="nav-item" onClick={p.onManageSites}><Icon.Globe size={17} /> Sites <span className="count">{p.sites.length}</span></button>}
         {!client && <button className="nav-item" onClick={p.onIntegrations}><Icon.Plug size={17} /> Integrations <span className={`conn-dot ${p.hostingerOk ? "ok" : ""}`} title={p.hostingerOk ? "Hostinger connected" : "Hostinger not connected"} /></button>}
+        {!client && <a className="nav-item" href="/tasks"><Icon.Board size={17} /> Tasks</a>}
         {!client && <a className="nav-item" href="/admin"><Icon.Gauge size={17} /> Admin panel</a>}
         {!client && <>
         <div className="nav-label">Library</div>
