@@ -15,9 +15,13 @@ export const config = {
   voiceModel: process.env.LC_VOICE_MODEL ?? "",
   apiToken: process.env.LC_API_TOKEN ?? "",
   maxSteps: Number(process.env.LC_MAX_STEPS ?? 30),
+  /** Steps for a chat that works in the assistant's own wp-admin browser: building a page by hand takes many clicks. */
+  maxStepsBrowser: Number(process.env.LC_MAX_STEPS_BROWSER ?? 80),
   /** The task board: how many of its sessions may work at the same time, across all sites (one per site at most). */
   boardParallel: Math.max(1, Math.min(20, Number(process.env.LC_BOARD_PARALLEL ?? 3) || 3)),
   jobTimeoutMs: Number(process.env.LC_JOB_TIMEOUT_MS ?? 5 * 60_000),
+  /** The same limit for a chat that may use the wp-admin browser (a whole page, clicked together, takes minutes). */
+  jobTimeoutBrowserMs: Number(process.env.LC_JOB_TIMEOUT_BROWSER_MS ?? 20 * 60_000),
   bridgeTimeoutMs: Number(process.env.LC_BRIDGE_TIMEOUT_MS ?? 30_000),
   /** Theme file writes go LIVE at once (they cannot be drafts), so the assistant gets them only when this is "1". */
   allowThemeWrites: process.env.LC_ALLOW_THEME_FILES === "1",

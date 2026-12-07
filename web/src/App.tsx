@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { PausedBar, type PauseKind } from "./components/PausedBar";
 import { ApiError, api, buildTimeline, followJob, getToken, lastStatus, ledgerFrom, setToken } from "./api";
@@ -7,7 +7,7 @@ import { InstructionsDialog, PasswordDialog } from "./components/AccountDialogs"
 import { ProjectDialog } from "./components/ProjectDialog";
 import { JiraDialog } from "./components/JiraDialog";
 import { DocumentsDialog } from "./components/DocumentsDialog";
-import { ChangesPanel, type PanelTab } from "./components/ChangesPanel";
+import { ChangesPanel, PANEL_TABS, type PanelTab } from "./components/ChangesPanel";
 import { Composer, type Context } from "./components/Composer";
 import { BlogDialog } from "./components/BlogDialog";
 import { IntegrationsDialog, SiteDialog, TokenDialog } from "./components/Dialogs";
@@ -27,6 +27,8 @@ const STATUS_TEXT: Record<string, string> = {
   idle: "Ready", queued: "Starting…", running: "Working…", waiting_approval: "Waiting for your approval", paused: "Paused",
   completed: "Done", failed: "Failed", interrupted: "Interrupted",
 };
+/** What the top bar's status says when it is narrow (a phone): only the labels that would not fit. */
+const STATUS_SHORT: Record<string, string> = { waiting_approval: "Needs you" };
 
 export default function App() {
   const [health, setHealth] = useState<{ model: string; authRequired: boolean } | null>(null);
@@ -54,7 +56,10 @@ export default function App() {
   const neverAskLayout = () => localStorage.setItem("lc_layout_picker", "off");
   // Which model answers: "" = the backend default (or the site's own, set in WordPress). Remembered per browser.
   const [pick, setPick] = useState<string>(() => localStorage.getItem("lc_model") ?? "");
-  const [panelTab, setPanelTab] = useState<PanelTab>(() => (localStorage.getItem("lc_tab") as PanelTab) || "preview");
+  const [panelTab, setPanelTab] = useState<PanelTab>(() => { const t = localStorage.getItem("lc_tab") as PanelTab; return PANEL_TABS.includes(t) ? t : "preview"; });
+  // The browser pane opens by itself once per request, when the assistant starts working in wp-admin. If the person
+  // closes it or looks elsewhere, it stays that way until they send the next message.
+  const autoBrowser = useRef(true);
   const [hostingerOk, setHostingerOk] = useState(false);
   const [baseLedger, setBaseLedger] = useState<ChangeRecord[]>([]);
   const [navigate, setNavigate] = useState<{ url: string; n: number } | undefined>();
@@ -114,10 +119,16 @@ export default function App() {
       setEvents((cur) => [...cur, e]);
       if (e.type === "status") refreshJobs();
       // A change just landed on the live site: show it in the preview (not when an old chat is replayed).
-      if (e.type === "tool_end" && e.data.ok && WRITE_TOOLS.includes(String(e.data.tool)) && Date.now() - Date.parse(e.ts) < 15_000) {
+      // (Not a save in the assistant's own browser: the person is watching that one, and the preview reloads by itself.)
+      if (e.type === "tool_end" && e.data.ok && WRITE_TOOLS.includes(String(e.data.tool)) && e.data.tool !== "wp_admin_save" && Date.now() - Date.parse(e.ts) < 15_000) {
         setPanelTab("preview"); if (window.innerWidth > 1100) setPanelOpen(true);
         // a new page/post: show that page in the preview
         if ((e.data.tool === "create_page" || e.data.tool === "create_post" || e.data.tool === "create_blog_post") && e.data.ui?.link) setNavigate({ url: String(e.data.ui.link), n: Date.now() });
+      }
+      // The assistant started working in its own browser: show it live (a narrow screen only switches the tab).
+      if (e.type === "tool_start" && String(e.data.tool).startsWith("wp_admin_") && autoBrowser.current && Date.now() - Date.parse(e.ts) < 15_000) {
+        autoBrowser.current = false;
+        setPanelTab("browser"); if (window.innerWidth > 1100) setPanelOpen(true);
       }
     }, setLive);
   }, [jobId, refreshJobs]);
@@ -134,6 +145,8 @@ export default function App() {
   const togglePanel = (t: PanelTab) => { if (panelOpen && panelTab === t) setPanelOpen(false); else { setPanelTab(t); setPanelOpen(true); } };
   const working = status === "queued" || status === "running";
   const waiting = status === "waiting_approval";
+  const browserBusy = working && timeline.some((t) => t.kind === "tool" && t.state === "running" && t.tool.startsWith("wp_admin_"));
+  const showBrowser = () => { setPanelTab("browser"); setPanelOpen(true); };
   const paused = status === "paused";
   const [pauseKind, setPauseKind] = useState<PauseKind>("note");
   const [stopping, setStopping] = useState(false);
@@ -146,6 +159,7 @@ export default function App() {
 
   async function send(prompt: string, fileIds: string[]) {
     setProblem("");
+    autoBrowser.current = true;
     if (!siteId) { setDialog("site"); return; }
     try {
       const args = { prompt, fileIds, pageUrl: ctx.pageUrl, selectedTarget: ctx.selectedTarget, approvalMode: mode, ...(layoutPickerOn() ? {} : { layoutPicker: false }), ...(pick ? { model: pick } : {}) };
@@ -215,7 +229,7 @@ export default function App() {
 
   return (
     <div className="shell">
-      <div className={`app ${navOpen ? "nav-open" : ""} ${panelOpen ? "panel-open" : ""} ${panelOpen && panelTab === "preview" ? "panel-wide" : ""}`}>
+      <div className={`app ${navOpen ? "nav-open" : ""} ${panelOpen ? "panel-open" : ""} ${panelOpen && panelTab === "preview" ? "panel-wide" : ""} ${panelOpen && panelTab === "browser" ? "panel-browser" : ""}`}>
         {navOpen && !wide() && <div className="scrim" onClick={() => setNavOpen(false)} />}
         {navOpen && (
           <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}
@@ -230,12 +244,13 @@ export default function App() {
           <header className="topbar">
             {!navOpen && <button className="ghost-icon" onClick={() => setNavOpen(true)} aria-label="Show sidebar"><Icon.Sidebar size={19} /></button>}
             <div className="top-title" title={title}>{title}</div>
-            <span className={`pill ${status}`}>{working && <span className="spin" />}{STATUS_TEXT[status] ?? status}</span>
+            <span className={`pill ${status}`} title={STATUS_TEXT[status] ?? status}>{working && <span className="spin" />}<span className="pill-long">{STATUS_TEXT[status] ?? status}</span>{STATUS_SHORT[status] && <span className="pill-short">{STATUS_SHORT[status]}</span>}</span>
             {!live && jobId && <span className="pill warn">Reconnecting…</span>}
-            {(status === "failed" || status === "interrupted") && <button className="pillbtn" onClick={() => api.resume(jobId).catch(guard)}><Icon.Retry size={15} /> Resume</button>}
+            {(status === "failed" || status === "interrupted") && <button className="pillbtn" title="Resume" onClick={() => api.resume(jobId).catch(guard)}><Icon.Retry size={15} /> <span className="lbl">Resume</span></button>}
             <span className="grow" />
             <button className={`pillbtn ${panelOpen && panelTab === "preview" ? "on" : ""}`} disabled={!site} onClick={() => togglePanel("preview")} title="Live preview of the site"><Icon.Eye size={15} /> <span className="lbl">Preview</span></button>
-            <button className="pillbtn" disabled={!jobId} onClick={() => { copy(`${location.origin}${location.pathname}?site=${siteId}&job=${jobId}`); }}><Icon.Share size={15} /> <span className="lbl">Share</span></button>
+            <button className={`pillbtn ${panelOpen && panelTab === "browser" ? "on" : ""}`} disabled={!site} onClick={() => togglePanel("browser")} title="The assistant's own browser in wp-admin, live"><Icon.Window size={15} /> <span className="lbl">Browser</span>{browserBusy && <span className="live-dot" aria-label="working" />}</button>
+            <button className="pillbtn top-share" disabled={!jobId} title="Copy a link to this chat" onClick={() => { copy(`${location.origin}${location.pathname}?site=${siteId}&job=${jobId}`); }}><Icon.Share size={15} /> <span className="lbl">Share</span></button>
             <button className={`pillbtn ${panelOpen && panelTab === "changes" ? "on" : ""}`} onClick={() => togglePanel("changes")} title="Changes made in this chat"><Icon.List size={15} /> <span className="lbl">Changes</span>{changeCount > 0 && <span className="count">{changeCount}</span>}</button>
             <Menu>
               <MenuTrigger className="ghost-icon" aria-label="Chat actions" disabled={!jobId || !job}><Icon.More size={18} /></MenuTrigger>
@@ -251,7 +266,7 @@ export default function App() {
             {problem && <div className="banner error top"><span>{problem}</span><button onClick={() => setProblem("")}><Icon.Close size={14} /></button></div>}
             <Transcript items={timeline} model={model} busy={answering} working={working} welcome={welcome}
               onAsk={(t) => void send(t, [])}
-              onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={copy} onOpen={openInPreview}
+              onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={copy} onOpen={openInPreview} onBrowser={showBrowser}
               onEdit={(t) => setDraft({ text: t, n: Date.now() })}
               onRetry={(t) => { if (t && (status === "completed" || status === "failed")) void send(t, []); }}
               siteId={siteId} onNeverAskLayout={neverAskLayout} />
@@ -265,7 +280,7 @@ export default function App() {
           </section>
         </main>
 
-        {panelOpen && <ChangesPanel tab={panelTab} onTab={setPanelTab} jobId={jobId} groups={groups} context={ctx} siteUrl={site?.url} siteId={site?.id} reloadKey={reloadKey} navigate={navigate} busy={working}
+        {panelOpen && <ChangesPanel tab={panelTab} onTab={setPanelTab} jobId={jobId} groups={groups} context={ctx} siteUrl={site?.url} siteId={site?.id} reloadKey={reloadKey} navigate={navigate} busy={working} waiting={status === "waiting_approval"} browserBusy={browserBusy}
           onRevert={revert} onOpen={openInPreview} onClose={() => setPanelOpen(false)} />}
       </div>
 

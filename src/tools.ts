@@ -110,6 +110,8 @@ export interface ToolExtras {
    * then answered from here, instead of once per turn. Every write empties it, so a changed page is never read stale.
    */
   cache?: SiteCache | null;
+  /** The assistant has its own wp-admin browser in this chat (wpadminTools.ts): also offer section_markup. */
+  blockMarkup?: boolean;
 }
 
 const deviceSchema = z.enum(["desktop", "tablet", "mobile"]).optional().describe("Screen size (default desktop)");
@@ -827,7 +829,8 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   };
 
   const componentTools = makeComponentTools({ bridge, safe, postIdOf, checked, changeView, parseValue, ref, pageUrl: () => extras.pageUrl?.(), skillsLoaded, design: extras.browser?.design ? (url?: string) => extras.browser!.design!({ url, device: "desktop" }) as Promise<any> : undefined,
-    screenshot: extras.browser?.screenshot ? (a: { url?: string; selector?: string; device?: Device; view?: "draft" | "live" }) => extras.browser!.screenshot!(a) as Promise<any> : undefined });
+    screenshot: extras.browser?.screenshot ? (a: { url?: string; selector?: string; device?: Device; view?: "draft" | "live" }) => extras.browser!.screenshot!(a) as Promise<any> : undefined,
+    blockMarkup: extras.blockMarkup });
 
   return inOrder({ ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools });
 }

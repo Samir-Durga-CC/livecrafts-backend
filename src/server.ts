@@ -48,6 +48,7 @@ import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
 import { analyzeDesign, closeBrowser, screenshotPath } from "./browser.js";
+import { browserState, checkBrowser, scrub, wpAdmin } from "./wpadmin.js";
 import { fitFromDesign } from "./library/templates.js";
 import { speak, siteWordsFromMap, transcribe, voiceInfo } from "./voice.js";
 import { Dictation, DICTATE_RATE, dictateModel } from "./dictation.js";
@@ -81,6 +82,28 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     catch (e) { log("warn", "site secret not available", { site: site.id, error: (e as Error).message }); return `The chat widget cannot sign in people on this site yet: ${(e as Error).message} (connect with an administrator's Application Password and Livecrafts 0.10+).`; }
   };
   const sameSite = (a: string, b: string) => a.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/+$/, "").toLowerCase() === b.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/+$/, "").toLowerCase();
+  /**
+   * Tickets for the browser pane's socket. A WebSocket cannot carry the Authorization header, so the pane first asks
+   * for a ticket over plain HTTP (where the caller is checked), then opens the socket with it: one use, 30 seconds,
+   * for that one chat.
+   */
+  const browserTickets = (() => {
+    const all = new Map<string, { jobId: string; control: boolean; until: number }>();
+    return {
+      issue(jobId: string, control: boolean) {
+        const now = Date.now();
+        for (const [k, t] of all) if (t.until < now) all.delete(k);
+        const id = nodeCrypto.randomBytes(18).toString("base64url");
+        all.set(id, { jobId, control, until: now + 30_000 });
+        return id;
+      },
+      take(id: string, jobId: string) {
+        const t = all.get(id);
+        all.delete(id);
+        return t && t.jobId === jobId && t.until >= Date.now() ? t : null;
+      },
+    };
+  })();
   const requestOpts = (b: any, caller: Caller) => ({
     approvalMode: b.approvalMode, model: typeof b.model === "string" ? b.model.trim() : undefined, kind: ["new", "note", "edit"].includes(b.kind) ? b.kind : undefined,
     layoutPicker: b.layoutPicker === false ? false : undefined,
@@ -89,6 +112,9 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     actor: caller.via === "widget" ? { token: caller.token, name: caller.user.name, login: caller.user.login } : undefined,
     account: caller.via === "account" ? { id: caller.account.id, name: caller.account.name } : undefined,
     projectId: typeof b.projectId === "string" ? b.projectId : undefined,
+    // The assistant's own wp-admin browser acts as the site's Livecrafts administrator, so a widget editor gets it
+    // only when they may deploy (publish) anyway. Staff and client accounts may: every live save still asks them.
+    wpAdmin: caller.via !== "widget" || caller.user.deploy === true,
   });
   // What the chat inside the WordPress widget may call (with its signed per-person token).
   /**
@@ -149,7 +175,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   /** Answered without LC_API_TOKEN: the app asks /health whether it needs a token, and the connector program is only code. */
   const PUBLIC_ROUTES = new Set(["GET /health", "GET /connector.mjs", ...AUTH_PUBLIC_ROUTES]);
   const rootKeyMatches = (t: string) => { const a = Buffer.from(t), b = Buffer.from(config.apiToken); return !!config.apiToken && a.length === b.length && nodeCrypto.timingSafeEqual(a, b); };
-  const WIDGET_ROUTES = /^(GET \/(health|sites|models|models\/usage|voice)|POST \/sites|POST \/voice\/(transcribe|speak|realtime\/session)|GET \/voice\/stream|GET \/sites\/[\w-]+\/(assistant|eyes|media|terms|pagespeed|templates|templates\/render|sections|sections\/preview)|POST \/sites\/[\w-]+\/sections\/(add|site)|(POST \/sites\/[\w-]+\/pagespeed|GET \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+|PUT \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+\/fix|GET \/sites\/[\w-]+\/plugins(\/(history|versions|jobs\/plj_[a-f0-9]+))?|POST \/sites\/[\w-]+\/plugins\/(update|rollback))|POST \/sites\/[\w-]+\/eyes\/eye_[a-f0-9]+|POST \/files|GET \/(files|screens)\/[\w-]+|GET \/jobs|POST \/jobs|(GET|DELETE) \/jobs\/[\w-]+|POST \/jobs\/[\w-]+\/(messages|approvals|stop|resume)|PUT \/jobs\/[\w-]+\/approval-mode|GET \/jobs\/[\w-]+\/(events|changes\/lc_\d+\/diff)|POST \/jobs\/[\w-]+\/(changes\/lc_\d+\/revert|requests\/\d+\/revert))$/;
+  const WIDGET_ROUTES = /^(GET \/(health|sites|models|models\/usage|voice)|POST \/sites|POST \/voice\/(transcribe|speak|realtime\/session)|GET \/voice\/stream|GET \/sites\/[\w-]+\/(assistant|eyes|media|terms|pagespeed|templates|templates\/render|sections|sections\/preview)|POST \/sites\/[\w-]+\/sections\/(add|site)|(POST \/sites\/[\w-]+\/pagespeed|GET \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+|PUT \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+\/fix|GET \/sites\/[\w-]+\/plugins(\/(history|versions|jobs\/plj_[a-f0-9]+))?|POST \/sites\/[\w-]+\/plugins\/(update|rollback))|POST \/sites\/[\w-]+\/eyes\/eye_[a-f0-9]+|POST \/files|GET \/(files|screens)\/[\w-]+|GET \/jobs|POST \/jobs|(GET|DELETE) \/jobs\/[\w-]+|POST \/jobs\/[\w-]+\/(messages|approvals|stop|resume|browser\/(ticket|open))|PUT \/jobs\/[\w-]+\/approval-mode|GET \/jobs\/[\w-]+\/(events|changes\/lc_\d+\/diff)|POST \/jobs\/[\w-]+\/(changes\/lc_\d+\/revert|requests\/\d+\/revert))$/;
 
   async function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer> {
     const chunks: Buffer[] = []; let size = 0;
@@ -255,7 +281,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         }
       }
 
-      if (route === "GET /health") return send(res, 200, { ok: true, model: config.model, authRequired: !!config.apiToken || !accounts.isEmpty(), accounts: !accounts.isEmpty(), instance: process.pid });
+      if (route === "GET /health") return send(res, 200, { ok: true, model: config.model, authRequired: !!config.apiToken || !accounts.isEmpty(), accounts: !accounts.isEmpty(), instance: process.pid, browser: browserState() });
       // The connector program itself: public, it is only code - what it may do is decided by the token it is started with.
       if (route === "GET /connector.mjs") {
         res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Disposition": 'attachment; filename="livecrafts-connector.mjs"' });
@@ -754,6 +780,31 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       }
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/resume$/);
       if (m && req.method === "POST") return send(res, 200, publicJob(runner.resume(m[1])));
+      // ---- the assistant's own browser (wp-admin), watched live in the browser pane: a one-time ticket for the socket
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/ticket$/);
+      if (m && req.method === "POST") {
+        const j = runner.get(m[1]);
+        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        // Taking over = acting in wp-admin as the site's Livecrafts administrator: the same people who get the tools.
+        const control = caller.via !== "widget" || caller.user.deploy === true;
+        return send(res, 200, { ticket: browserTickets.issue(j.id, control), expiresIn: 30, control, available: browserState() !== false, status: await wpAdmin.status(j.id) });
+      }
+      // The pane's "Open wp-admin": the chat's browser on a wp-admin screen (the Dashboard), without asking the model.
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/open$/);
+      if (m && req.method === "POST") {
+        const j = runner.get(m[1]);
+        const s = j ? sites.get(j.siteId) : undefined;
+        if (!j || !s || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        if (caller.via === "widget" && caller.user.deploy !== true) return send(res, 403, { error: "Only people who can deploy changes may use the assistant's browser." });
+        if (browserState() === false) return send(res, 503, { error: "This server has no browser (Chrome or Edge), so the assistant cannot work in wp-admin here." });
+        const b = await readJson(req).catch(() => ({}));
+        const where = typeof b.path === "string" && b.path.length <= 400 ? b.path : "index.php";
+        const who = caller.via === "account" ? caller.account.name : caller.via === "widget" ? caller.user.name : (j.actor?.name ?? j.accountName ?? "");
+        const r = await wpAdmin.open(j.id, s, { bridge: new Bridge(s, j.actorToken), actor: who, path: where })
+          .catch((e) => ({ ok: false as const, error: scrub((e as Error).message.split("\n")[0]) })) as { ok: boolean; error?: string; note?: string; url?: string; title?: string };
+        // Only what the pane shows: never the screen listing (it is the model's), never a sign-in address.
+        return send(res, r.ok ? 200 : 409, { ok: r.ok, error: r.error, note: r.note, url: r.url, title: r.title });
+      }
 
       // ---- live progress (Server-Sent Events). Close the browser any time: the job keeps running; reconnect with ?after=<last seq>.
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/events$/);
@@ -791,12 +842,52 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   // WebSocket upgrades, by path. One router: a WebSocketServer bound to the http server answers 400 to every path that
   // is not its own, so two of them on one server would refuse each other's connections.
   const wss = new WebSocketServer({ noServer: true });
+  const browserWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   server.on("upgrade", (req, socket, head) => {
-    const p = new URL(req.url ?? "/", "http://x").pathname;
+    const u = new URL(req.url ?? "/", "http://x");
+    const p = u.pathname;
     if (p === "/connector") return connector.handleUpgrade(req, socket, head);
     if (p === "/voice/stream") return wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+    const bm = p.match(/^\/jobs\/([\w-]+)\/browser$/);
+    if (bm) {
+      // The ticket (one use, 30 seconds) came from POST /jobs/:id/browser/ticket, which checked who is asking.
+      const t = browserTickets.take(String(u.searchParams.get("ticket") ?? ""), bm[1]);
+      if (!t || !runner.get(bm[1])) { socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); return socket.destroy(); }
+      return browserWss.handleUpgrade(req, socket, head, (ws) => watchBrowser(ws, bm[1], t.control));
+    }
     socket.destroy();
   });
+
+  /** One browser pane: frames (binary JPEG) and events (JSON) out; take over, tabs and the person's input in. */
+  const watchBrowser = (ws: WebSocket, jobId: string, control: boolean) => {
+    let off: (() => void) | null = null;
+    let closed = false;
+    ws.on("close", () => { closed = true; off?.(); });
+    void wpAdmin.watch(jobId, (m) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (m.type === "frame") {
+        if (ws.bufferedAmount > 1_500_000) return; // a slow connection skips frames instead of falling behind
+        ws.send(m.data, { binary: true });
+      } else ws.send(JSON.stringify(m));
+    }).then((stop) => { if (closed) stop(); else off = stop; });
+    // One at a time, in the order they came: a key's down and up, or a click's press and release, must not overtake
+    // each other. Pointer moves that pile up behind a slow step are dropped (only the newest one matters).
+    let chain: Promise<unknown> = Promise.resolve();
+    let queued = 0;
+    ws.on("message", (raw, isBinary) => {
+      if (isBinary || !control) return;
+      let m: any;
+      try { m = JSON.parse(String(raw)); } catch { return; }
+      if (!m || typeof m !== "object") return;
+      if (m.type === "mouse" && m.action === "move" && queued > 2) return;
+      queued++;
+      chain = chain.then(() => {
+        if (m.type === "control") return wpAdmin.takeOver(jobId, m.on === true);
+        if (m.type === "tab") return wpAdmin.showTab(jobId, m.tab === "preview" ? "preview" : "admin");
+        return wpAdmin.input(jobId, m);
+      }).catch(() => {}).finally(() => { queued--; });
+    });
+  };
   wss.on("connection", async (client, req) => {
     const q = new URL(req.url ?? "/", "http://x").searchParams;
     const site = sites.get(String(q.get("siteId") ?? ""));
@@ -886,8 +977,11 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
     }
     throw e;
   });
-  const shutdown = async () => { await closeBrowser(); await hostinger.reset(); process.exit(0); };
+  const shutdown = async () => { await wpAdmin.closeAll(); await closeBrowser(); await hostinger.reset(); process.exit(0); };
   process.on("SIGINT", shutdown);
+  // Can this machine run a browser at all? (The Hostinger-hosted backend cannot: the assistant then gets no wp-admin
+  // browser tools.) Checked once, a moment after start, so starting is not slowed down.
+  setTimeout(() => { void checkBrowser().then((ok) => log(ok ? "info" : "warn", ok ? "browser ready" : "no browser on this server: wp-admin browser, screenshots and visual checks are off", {})); }, 3000).unref();
   // A crash is written to data/backend-errors.log (the window may be closed before anyone reads it). A failed promise
   // nobody waited for (e.g. a browser that could not be cleaned up) is logged but does not stop the backend.
   const crashLog = (kind: string, e: unknown) => {

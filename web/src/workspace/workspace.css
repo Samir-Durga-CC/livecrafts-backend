@@ -1,0 +1,119 @@
+/* =====================================================================================================================
+   The workspace: the chat page's right panel (Preview · Browser · Changes) and the assistant's own browser.
+   Loaded last (main.tsx), so it settles the panel's older rules in styles.css / phase2.css / ui.css.
+   ===================================================================================================================== */
+
+/* ---------------------------------------------------------------- the panel: ui-sdk Tabs on top, the view below */
+.rpanel { padding: 0; gap: 0; overflow: hidden; }
+.rp-tabs[data-slot="tabs"] { flex: 1; min-height: 0; }
+.rpanel .rpanel-head { flex: none; gap: 4px; padding: 0 6px 0 6px; border-bottom: 1px solid var(--line); }
+.rp-tablist[data-slot="tabs-list"] { flex: 1; min-width: 0; border-bottom: 0; }
+.rp-tablist [data-slot="tabs-tab"] { height: 44px; padding: 0 10px; }
+.rp-tablist [data-slot="tabs-tab"] svg { color: var(--fg-4); transition: color var(--dur-fast) var(--ease-out); }
+.rp-tablist [data-slot="tabs-tab"]:is(:hover, [data-selected]) svg { color: currentColor; }
+.rp-tablist .count { margin-left: 2px; font-size: 11.5px; color: var(--fg-3); }
+.rp-tablist .live-dot { margin-left: 3px; }
+.rp-panel[data-slot="tabs-panel"][data-selected] {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; overflow: auto;
+}
+.rp-panel.fill[data-slot="tabs-panel"][data-selected] { overflow: hidden; }
+
+/* the browser needs room: wp-admin is a 1280px-wide screen */
+@media (min-width: 1101px) {
+  .app.panel-open.panel-browser { grid-template-columns: minmax(0, 1fr) clamp(440px, 46vw, 900px); }
+  .app.nav-open.panel-open.panel-browser { grid-template-columns: 264px minmax(0, 1fr) clamp(440px, 42vw, 860px); }
+}
+@media (max-width: 1100px) {
+  /* the panel floats over the chat here: the grid keeps no empty column for it */
+  .app.panel-open, .app.panel-open.panel-wide, .app.panel-open.panel-browser { grid-template-columns: minmax(0, 1fr); }
+  .app.nav-open.panel-open, .app.nav-open.panel-open.panel-wide, .app.nav-open.panel-open.panel-browser { grid-template-columns: 264px minmax(0, 1fr); }
+  .rpanel.is-browser { width: min(760px, calc(100% - 24px)); }
+  .app.nav-open .rpanel.is-browser { width: min(760px, calc(100% - 264px - 24px)); } /* over the chat, never the sidebar */
+}
+@media (max-width: 800px) {
+  .app.panel-open, .app.nav-open.panel-open, .app.panel-open.panel-browser, .app.nav-open.panel-open.panel-browser { grid-template-columns: minmax(0, 1fr); }
+  .rpanel.is-browser, .app.nav-open .rpanel.is-browser { inset: 0; width: 100%; }
+}
+
+/* ---------------------------------------------------------------- the assistant's own browser */
+.bp { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.bp-tabs { display: flex; align-items: center; gap: 8px; flex: none; }
+.bp-bar { display: flex; align-items: center; gap: 6px; flex: none; }
+.bp-nav { display: inline-flex; gap: 1px; flex: none; }
+.bp-addr {
+  flex: 1; min-width: 0; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--inset);
+  font-size: 12.5px; white-space: nowrap; overflow: hidden;
+}
+.bp-addr svg { color: var(--fg-4); flex: none; }
+.bp-host { color: var(--fg-3); flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.bp-path { color: var(--fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bp-banner {
+  display: flex; align-items: flex-start; gap: 8px; flex: none; padding: 9px 11px;
+  border: 1px solid var(--warning-line); border-radius: var(--r-md); background: var(--warning-bg);
+  color: var(--fg-2); font-size: 12.5px; line-height: 1.5;
+}
+.bp-banner svg { flex: none; margin-top: 2px; color: var(--warning); }
+.bp-banner b { color: var(--fg); font-weight: 600; }
+
+/* the live screen, fitted into the stage and never larger than life */
+.bp-stage { flex: 1; min-height: 180px; position: relative; display: grid; place-items: center; overflow: hidden; border-radius: var(--r-lg); background: var(--inset); }
+.bp-screen { position: relative; overflow: hidden; border-radius: var(--r-sm); background: #fff; box-shadow: 0 0 0 1px var(--line); outline: none; user-select: none; }
+.bp-screen canvas { display: block; width: 100%; height: 100%; }
+.bp-screen.is-mine { box-shadow: 0 0 0 2px var(--warning); cursor: default; touch-action: none; }
+.bp-screen.is-mine:has(.bp-keys:focus-visible) { box-shadow: 0 0 0 2px var(--warning), 0 0 0 5px var(--ring); }
+/* the person's typing lands here first (it never shows): 16px so phones do not zoom when it takes focus */
+.bp-keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; font-size: 16px; pointer-events: none; }
+.bp-wait { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--inset); color: var(--fg-3); font-size: 13px; }
+.bp-empty { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; overflow: auto; background: var(--inset); }
+.bp-empty .empty-state { max-width: 400px; padding: 28px 18px; }
+.bp-empty .empty-desc { text-wrap: pretty; }
+.bp-skeleton { width: calc(100% - 16px); height: calc(100% - 16px); border-radius: var(--r-md); }
+
+/* the assistant's cursor glides to the control it is about to use; the ring marks it, the label says what it does */
+.bp-cursor {
+  position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; opacity: 0;
+  transition: transform 240ms var(--ease-snap), opacity var(--dur) var(--ease-out);
+}
+.bp-cursor.on { opacity: 1; }
+.bp-cursor svg { display: block; margin: -2px 0 0 -2px; filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / .3)); }
+.bp-label {
+  position: absolute; left: 14px; top: 20px; max-width: 220px; padding: 3px 8px; border-radius: var(--r-sm);
+  background: var(--info); color: light-dark(#fff, #0b1524); font-size: 11.5px; font-weight: 550; line-height: 1.45;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: var(--shadow-pop);
+  opacity: 0; transition: opacity var(--dur) var(--ease-out);
+}
+.bp-label.on { opacity: 1; }
+.bp-cursor.flip .bp-label { left: auto; right: 4px; }
+.bp-ring {
+  position: absolute; z-index: 1; pointer-events: none; border: 2px solid var(--info); border-radius: 5px;
+  background: color-mix(in srgb, var(--info) 8%, transparent); opacity: 0; transition: opacity var(--dur-slow) var(--ease-out);
+}
+.bp-ring.on { opacity: 1; }
+
+/* under the screen: what is happening, and Take over / Give back */
+.bp-foot { display: flex; align-items: center; gap: 8px; flex: none; min-height: 30px; }
+.bp-status { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.bp-status .badge { flex: none; }
+.bp-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--fg-3); }
+
+/* in the chat: "Watch it work in the browser" */
+.act-watch { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; margin: 2px 0 0 2px; }
+.pillbtn .live-dot { margin-left: 2px; }
+
+/* ---------------------------------------------------------------- the chat's top bar, narrow (a phone): one line that fits */
+.pill-short { display: none; }
+@media (max-width: 560px) {
+  .topbar { gap: 2px; padding: 0 6px 0 8px; }
+}
+@container (max-width: 560px) {
+  .topbar .top-share { display: none; }                  /* the chat's menu has Copy link */
+  .topbar .pillbtn { padding: 0 7px; gap: 4px; }
+  .topbar .top-title { min-width: 56px; }
+  .topbar > .pill { flex: 0 1 auto; min-width: 0; }
+  .topbar > .pill::before { flex: none; }
+  .topbar > .pill .pill-long { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .topbar > .pill:has(.pill-short) { flex: none; }      /* the short label always fits: the title gives way */
+  .topbar > .pill:has(.pill-short) .pill-long { display: none; }
+  .topbar > .pill .pill-short { display: inline; }
+}

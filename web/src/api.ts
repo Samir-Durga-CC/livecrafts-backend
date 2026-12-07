@@ -30,6 +30,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** The chat's own browser (wp-admin and a preview tab), as the browser pane sees it. */
+export type BrowserTab = "admin" | "preview";
+export interface BrowserStatus { open: boolean; tab?: BrowserTab; tabs?: BrowserTab[]; url?: string; title?: string; control?: "assistant" | "person"; width?: number; height?: number }
+/** control = this person may take over; available = the server has a browser at all. */
+export interface BrowserTicket { ticket: string; expiresIn: number; control: boolean; available: boolean; status: BrowserStatus }
+
 export interface TermItem { id: number; name: string; count: number }
 export interface MediaItem { id: number; url: string; full: string; alt: string; title: string }
 export interface SendArgs { prompt: string; fileIds: string[]; /** The project a new session starts in. */ projectId?: string; pageUrl?: string; selectedTarget?: string; approvalMode?: ApprovalMode; model?: string; extraContext?: string; kind?: "new" | "note" | "edit"; /** The person spoke this request: the backend runs it as a voice job. */ voice?: boolean; /** false = the assistant is not offered the layout picker in this conversation. */ layoutPicker?: boolean }
@@ -160,6 +166,10 @@ export const api = {
   approve: (jobId: string, approvalId: string, approved: boolean, reason?: string) => request<JobSummary>("POST", `/jobs/${jobId}/approvals`, { approvalId, approved, reason }),
   stop: (jobId: string) => request<JobSummary>("POST", `/jobs/${jobId}/stop`),
   resume: (jobId: string) => request<JobSummary>("POST", `/jobs/${jobId}/resume`),
+  /** A one-time ticket (30 seconds) for the live view of the chat's own browser in wp-admin, and how that browser is now. */
+  browserTicket: (jobId: string) => request<BrowserTicket>("POST", `/jobs/${jobId}/browser/ticket`, {}),
+  /** Open a wp-admin screen (the Dashboard by default) in the chat's browser, without asking the assistant. */
+  openBrowser: (jobId: string, path?: string) => request<{ ok: boolean; error?: string; url?: string; title?: string }>("POST", `/jobs/${jobId}/browser/open`, path ? { path } : {}),
   revertChange: (jobId: string, changeId: string) => request<Record<string, unknown>>("POST", `/jobs/${jobId}/changes/${changeId}/revert`),
   linkHosting: (siteId: string) => request<Site>("POST", `/sites/${siteId}/link-hosting`),
 

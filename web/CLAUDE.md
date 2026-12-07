@@ -121,7 +121,12 @@ menu opened inside a dialog lands on top of it, and its Cancel doesn't close the
 
 `theme.css` (tokens, the ui-sdk layer import, ui-sdk part styles) → `styles.css`, `phase2.css` (older screens,
 bridged) → `ui.css` (shared parts, and overrides that bring the older screens in line) → `tasks.css` (the task
-board). Imported in that order in `main.tsx`. New shared rules go in `ui.css`; a feature's own rules in its own file.
+board) → `workspace/workspace.css` (the chat's side panel, the assistant's browser, the chat's top bar on phones).
+Imported in that order in `main.tsx`. New shared rules go in `ui.css`; a feature's own rules in its own file.
+
+The assistant's browser (`workspace/BrowserPane.tsx`) streams only while its tab is visible: it asks for a one-time
+ticket, then opens the WebSocket `/jobs/:id/browser`. Keep it that way. The tabs unmount hidden panels, and the
+socket closes while the page is hidden.
 
 Before you finish: `npm run typecheck` and `npm run build` here, `npm test` in the repo root, then look at the
 screens you touched in the browser.

@@ -13,6 +13,7 @@ import "./styles.css";
 import "./phase2.css";
 import "./ui.css";
 import "./tasks.css";
+import "./workspace/workspace.css";
 
 // The saved light/dark choice, before the first paint.
 applyTheme();

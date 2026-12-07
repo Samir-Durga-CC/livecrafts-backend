@@ -29,6 +29,8 @@ export interface ComponentHelpers {
   design?: (url?: string) => Promise<any>;
   /** Take one screenshot (the person's own browser through the widget, else headless), when one is available. */
   screenshot?: (a: { url?: string; selector?: string; device?: "desktop" | "tablet" | "mobile"; view?: "draft" | "live" }) => Promise<any>;
+  /** The assistant has its own wp-admin browser in this chat: offer section_markup (sections as block markup to paste). */
+  blockMarkup?: boolean;
 }
 
 const NEEDED_SKILLS = ["section-design", "mobile-first", "templates", "page-builders"];
@@ -486,5 +488,50 @@ export function makeComponentTools(h: ComponentHelpers) {
         };
       }),
     }),
+    ...(h.blockMarkup ? { section_markup: tool({
+      description:
+        "A section of the site's template library (hero, pricing, faq, testimonials, contact_form, footer ...) as block markup, to PASTE into the block editor in your wp-admin browser " +
+        "(wp_admin_act paste into an empty block of the editor canvas: it becomes a real block). attrs + items = only the content, exactly as for place_component (get_component source \"template\" lists the fields); " +
+        "fit \"auto\" measures the site's own sections on url (default the home page) so the section matches the site. The editor shows it as a shortcode block; the preview shows the finished section. Nothing is saved by this call.",
+      inputSchema: z.object({
+        id: z.string().min(2).max(80).describe("The template id"),
+        attrs: z.record(z.string(), z.any()).optional().describe("The template's attributes (heading, text, primary_label, primary_url, image, variant ...), plain text"),
+        items: z.array(z.record(z.string(), z.any())).max(24).optional().describe("Rows of a list template"),
+        fit: z.union([z.literal("auto"), z.literal("none"), z.record(z.string(), z.any())]).default("auto"),
+        brand: z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/).optional().describe("The site's brand colour for buttons"),
+        url: z.string().optional().describe("A page of the site whose sections the fit is measured on (default: the home page)"),
+      }),
+      execute: async (a) => safe(async () => {
+        const t = await loadTemplates(bridge);
+        const entry = t.list.find((x) => x.id === a.id);
+        if (!entry) return { ok: false, error: t.note ?? `Unknown template "${a.id}". Available: ${t.list.map((x) => x.id).join(", ")}.` };
+        const warnings: string[] = [];
+        let attrs = a.attrs;
+        if (entry.id === "contact_form" && !String((attrs ?? {}).action ?? "").trim()) {
+          if (!t.contactAction) return { ok: false, error: "The contact form needs an action (a form handler). Update the Livecrafts plugin, or pass attrs.action with the address of the person's own form endpoint." };
+          attrs = { ...(attrs ?? {}), action: t.contactAction };
+          warnings.push("The form posts to the plugin's built-in handler: messages are e-mailed to the address in Settings > General.");
+        }
+        let fit: Fit = {}, basis: string[] = [];
+        const pageUrl = a.url || bridge.homeUrl;
+        if (a.fit === "auto" && h.design) {
+          const dkey = `design|${pageUrl}`;
+          let design: any = fresh(bridge, dkey);
+          if (design === undefined) { design = await h.design(pageUrl).catch(() => null); remember(bridge, dkey, design); }
+          ({ fit, basis } = fitFromDesign(design));
+        } else basis = [a.fit === "none" ? "fit switched off: neutral defaults" : h.design ? "explicit values" : "no browser to measure the site: neutral defaults"];
+        const explicit = cleanFit(a.fit !== "auto" && a.fit !== "none" ? a.fit : undefined);
+        fit = { ...fit, ...explicit.fit, ...cleanFit(a.brand ? { brand: a.brand } : undefined).fit };
+        if (explicit.dropped.length) warnings.push(`Fit values ignored: ${explicit.dropped.join("; ")}.`);
+        let built;
+        try { built = buildShortcode(entry, { attrs, items: a.items, fit }); }
+        catch (e) { if (e instanceof TemplateError) return { ok: false, error: e.message }; throw e; }
+        const markup = placeShortcode(built.code, "blocks", entry.id).value as string;
+        return {
+          ok: true, id: entry.id, markup, fitBasis: basis, warnings: [...warnings, ...built.warnings],
+          howToUse: "Click into an empty block of the editor canvas (or add one), then wp_admin_act paste {ref, text: markup, label}. Check it in the preview tab after saving a draft.",
+        };
+      }),
+    }) } : {}),
   };
 }

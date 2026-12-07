@@ -53,6 +53,7 @@ export function toBlocks(items: TimelineItem[]): Block[] {
 /** Tools that change the site (drafts, except theme files) - each one needs approval. */
 export const WRITE_TOOLS = [
   "make_change", "create_page", "create_blog_post", "generate_image", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file",
+  "wp_admin_save",
 ];
 
 export type ChangeState = "pending" | "denied" | "applied" | "failed" | "reverted";
@@ -84,6 +85,7 @@ function changeFor(it: Extract<TimelineItem, { kind: "approval" }>): Change {
     case "add_menu_item": return { ...base, icon: "menu", title: reason(`Add “${i.title}” to the menu`), target: `menu #${i.menuId}` };
     case "place_component": return { ...base, icon: "page", title: reason(i.source === "template" ? `Add the ${i.id} template` : `Add the ${i.id} section`), target: `${i.source}: ${i.id}` };
     case "revert_change": return { ...base, icon: "undo", title: `Revert: ${(it.current as any)?.title ?? i.changeId}`, target: String(i.changeId ?? "") };
+    case "wp_admin_save": return { ...base, icon: "page", title: short(i.summary, 120) || "Save in wp-admin", target: `wp-admin · ${i.kind ?? "save"}` };
     default: return { ...base, icon: "undo", title: reason("Restore a file from its backup"), target: String((it.current as any)?.path ?? i.backupId ?? "") };
   }
 }

@@ -62,7 +62,7 @@ function sameOrigin(siteUrl: string, url?: string, preview?: string) {
 }
 
 /** Page address without our own parameters (never show a preview token). */
-export const cleanUrl = (u: string) => { try { const x = new URL(u); x.searchParams.delete("lcv"); x.searchParams.delete("lc_preview"); return x.href; } catch { return u; } };
+export const cleanUrl = (u: string) => { try { const x = new URL(u); for (const k of ["lcv", "lc_preview", "lc_login"]) x.searchParams.delete(k); return x.href; } catch { return u; } };
 
 /** How a page is looked at: preview = a preview token (draft view); none = as a visitor (live site). */
 export interface View { preview?: string }

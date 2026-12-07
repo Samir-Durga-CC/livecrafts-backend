@@ -20,6 +20,7 @@ const DOING: Record<string, string> = {
   view_image: "Looking at the image", create_file: "Creating a theme file", load_skill: "Reading WordPress guidelines",
   list_changes: "Checking the changes", revert_change: "Reverting a change", propose_plan: "Preparing the plan",
   create_blog_post: "Creating the blog post", generate_image: "Generating the image", find_media: "Searching the Media Library", list_terms: "Reading categories and tags",
+  wp_admin_open: "Opening wp-admin", wp_admin_act: "Working in wp-admin", wp_admin_save: "Saving in wp-admin", section_markup: "Preparing a section",
 };
 const DONE: Record<string, string> = {
   get_page_map: "Read the page", read_target: "Checked a stored value", find_text: "Searched the database",
@@ -34,6 +35,17 @@ const DONE: Record<string, string> = {
   view_image: "Looked at the image", create_file: "Created a theme file", load_skill: "Read WordPress guidelines",
   list_changes: "Checked the changes", revert_change: "Reverted a change", propose_plan: "Plan approved",
   create_blog_post: "Created the blog post", generate_image: "Generated the image", find_media: "Searched the Media Library", list_terms: "Read categories and tags",
+  wp_admin_open: "Opened wp-admin", wp_admin_act: "Worked in wp-admin", wp_admin_save: "Saved in wp-admin", section_markup: "Prepared a section",
+};
+
+/** What a save in the assistant's browser did, by the kind it was approved as. */
+const SAVE_KIND: Record<string, { ask: string; done: string }> = {
+  draft: { ask: "Save a draft in wp-admin", done: "Draft saved" },
+  publish: { ask: "Publish in wp-admin", done: "Published" },
+  update: { ask: "Update live content in wp-admin", done: "Updated" },
+  settings: { ask: "Save settings in wp-admin", done: "Settings saved" },
+  delete: { ask: "Delete in wp-admin", done: "Deleted" },
+  other: { ask: "Save in wp-admin", done: "Saved" },
 };
 
 export function Thumb({ id, size = 56 }: { id: string; size?: number }) {
@@ -43,8 +55,8 @@ export function Thumb({ id, size = 56 }: { id: string; size?: number }) {
 }
 
 /** A screenshot the agent took to check its work: a small chip; the picture only loads when the person asks for it. */
-function Shot({ id, caption }: { id: string; caption: string }) {
-  const [open, setOpen] = useState(false);
+function Shot({ id, caption, startOpen = false }: { id: string; caption: string; startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen);
   const [src, setSrc] = useState("");
   useEffect(() => { if (open && !src) fileUrl(id).then(setSrc).catch(() => setSrc("")); }, [id, open, src]);
   if (!open) return <button className="shot-chip" onClick={() => setOpen(true)} title={caption}><Icon.Eye size={13} /> View screenshot</button>;
@@ -58,6 +70,7 @@ function Shot({ id, caption }: { id: string; caption: string }) {
 
 const DEVICE_NAME: Record<string, string> = { desktop: "Desktop", tablet: "Tablet", mobile: "Mobile" };
 function shotCaption(ui: Record<string, any>, tool?: string) {
+  if (tool?.startsWith("wp_admin_")) return `What the assistant saw in its browser${ui.title ? ` · ${ui.title}` : ""}`;
   const device = DEVICE_NAME[ui.device] ?? ui.device ?? "Desktop";
   // What place_component looked at before it said the section was done.
   if (tool === "place_component") return `What the assistant saw after placing the ${ui.target ?? "section"} · ${device}`;
@@ -91,7 +104,7 @@ function BlogCard({ item, onOpen, onDeploy }: { item: ToolItem; onOpen?: (url: s
 }
 
 /** One quiet line that summarises what the assistant did ("Read the page · Updated content"), expandable for details. */
-function Activity({ items, onOpen, onDeploy }: { items: ToolItem[]; onOpen?: (url: string) => void; onDeploy?: () => void }) {
+function Activity({ items, onOpen, onDeploy, onBrowser }: { items: ToolItem[]; onOpen?: (url: string) => void; onDeploy?: () => void; onBrowser?: () => void }) {
   const [open, setOpen] = useState(false);
   const running = items.find((i) => i.state === "running");
   const failed = items.filter((i) => i.state === "failed").length;
@@ -102,6 +115,9 @@ function Activity({ items, onOpen, onDeploy }: { items: ToolItem[]; onOpen?: (ur
   const pages = items.filter((i) => (i.tool === "create_page" || i.tool === "create_post" || i.tool === "edit_post_content" || i.tool === "set_post_status") && i.state === "ok" && i.ui?.link);
   const posts = items.filter((i) => i.tool === "create_blog_post" && i.state === "ok" && i.ui?.preview);
   const images = items.filter((i) => i.tool === "generate_image" && i.state === "ok" && i.ui?.url);
+  // Saves in the assistant's own browser, and whether it is in there right now (the person can watch it).
+  const saves = items.filter((i) => i.tool === "wp_admin_save" && i.state === "ok");
+  const inBrowser = items.some((i) => i.tool.startsWith("wp_admin_") && i.state === "running");
   return (
     <div className={`activity ${running ? "live" : ""} ${failed ? "has-fail" : ""}`}>
       <button className="act-line" onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -141,6 +157,20 @@ function Activity({ items, onOpen, onDeploy }: { items: ToolItem[]; onOpen?: (ur
           {onOpen && <button className="fd-link" onClick={() => onOpen(p.ui!.link)}>Show in preview</button>}
         </div>
       ))}
+      {inBrowser && onBrowser && (
+        <button type="button" className="fd-link act-watch" onClick={onBrowser}><Icon.Window size={13} /> Watch it work in the browser</button>
+      )}
+      {saves.map((v) => {
+        const link = typeof v.ui?.link === "string" ? v.ui.link : "";
+        return (
+          <div key={v.seq} className="file-done">
+            <Icon.Window size={14} />
+            {link ? <a href={link} target="_blank" rel="noreferrer">{link.replace(/^https?:\/\/[^/]+/, "") || "/"}</a> : <span>{String(v.ui?.title || "wp-admin")}</span>}
+            <span className="fd-badge ok">{SAVE_KIND[String(v.input?.kind)]?.done ?? "Saved"}</span>
+            {onOpen && link && <button className="fd-link" onClick={() => onOpen(link)}>Show in preview</button>}
+          </div>
+        );
+      })}
       {posts.map((p) => <BlogCard key={p.seq} item={p} onOpen={onOpen} onDeploy={onDeploy} />)}
       {images.map((m) => (
         <div key={m.seq} className="file-done">
@@ -166,7 +196,7 @@ function Collapsible({ code }: { code: string }) {
   );
 }
 
-function Approval({ item, onAnswer, busy }: { item: Extract<TimelineItem, { kind: "approval" }>; onAnswer: (approved: boolean, reason?: string) => void; busy: boolean }) {
+function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<TimelineItem, { kind: "approval" }>; onAnswer: (approved: boolean, reason?: string) => void; busy: boolean; onBrowser?: () => void }) {
   const [note, setNote] = useState("");
   const [denying, setDenying] = useState(false);
   const i = item.input ?? {};
@@ -180,7 +210,8 @@ function Approval({ item, onAnswer, busy }: { item: Extract<TimelineItem, { kind
     propose_plan: "Plan for this request", create_blog_post: "Create a new blog post (draft)", generate_image: "Generate an image with AI",
     jira_create_issue: "Create a Jira ticket (as you)", jira_comment: "Comment on a Jira ticket (as you)", jira_move_issue: "Move a Jira ticket (as you)",
   };
-  const title = TITLES[item.tool] ?? item.tool;
+  const title = item.tool === "wp_admin_save" ? SAVE_KIND[String(i.kind)]?.ask ?? "Save in wp-admin" : TITLES[item.tool] ?? item.tool;
+  const shot = item.tool === "wp_admin_save" ? (item.current as { screenshotId?: string } | null | undefined)?.screenshotId : undefined;
   const backup = item.current as { path?: string; editedAt?: string } | null | undefined;
   const empty = item.current === undefined || item.current === null || item.current === "";
 
@@ -298,6 +329,14 @@ function Approval({ item, onAnswer, busy }: { item: Extract<TimelineItem, { kind
       {item.tool === "revert_change" && (
         <div className="ap-body"><div className="ap-row"><span className="ap-label">Undo</span><span className="ap-val">{(backup as any)?.title ?? i.changeId}</span></div></div>
       )}
+      {item.tool === "wp_admin_save" && (
+        <div className="ap-body">
+          <div className="ap-row after"><span className="ap-label">What</span><span className="ap-val">{String(i.summary ?? "")}</span></div>
+          <div className="ap-row"><span className="ap-label">How</span><span className="ap-val">The assistant presses the save button on the screen below{i.kind === "publish" ? ", and WordPress's own “Publish” confirmation" : ""}, then waits for WordPress to confirm it.</span></div>
+          {shot && <Shot id={shot} caption={a ? "The assistant's browser when it asked" : "The assistant's browser, waiting for your answer"} startOpen={!a} />}
+          {onBrowser && !a && <button type="button" className="fd-link" onClick={onBrowser}><Icon.Window size={13} /> Look in the browser first</button>}
+        </div>
+      )}
       {item.tool === "restore_file" && (
         <div className="ap-body">
           <div className="ap-row"><span className="ap-label">File</span><code className="ap-target">{backup?.path ?? "unknown backup"}</code></div>
@@ -309,7 +348,7 @@ function Approval({ item, onAnswer, busy }: { item: Extract<TimelineItem, { kind
         <div className="ap-actions">
           {denying
             ? <input className="ap-note" autoFocus placeholder="Why not? (optional)" value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onAnswer(false, note || undefined); }} />
-            : <span className="ap-hint">{item.tool.startsWith("jira_") ? "Nothing is sent to Jira until you approve." : "Nothing changes on your site until you approve."}</span>}
+            : <span className="ap-hint">{item.tool.startsWith("jira_") ? "Nothing is sent to Jira until you approve." : item.tool === "wp_admin_save" ? "Nothing is saved until you approve. The browser waits on this screen." : "Nothing changes on your site until you approve."}</span>}
           <button className="btn ghost" disabled={busy} onClick={() => (denying ? onAnswer(false, note || undefined) : setDenying(true))}>{denying ? "Confirm deny" : "Deny"}</button>
           <button className="btn primary" disabled={busy} onClick={() => onAnswer(true)}><Icon.Check size={15} /> {item.tool === "propose_plan" ? "Approve & run" : "Approve"}</button>
         </div>
@@ -318,8 +357,10 @@ function Approval({ item, onAnswer, busy }: { item: Extract<TimelineItem, { kind
   );
 }
 
-export function Transcript({ items, model, busy, working, welcome, spoken, onAnswer, onCopy, onEdit, onRetry, onOpen, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout }: {
+export function Transcript({ items, model, busy, working, welcome, spoken, onAnswer, onCopy, onEdit, onRetry, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout }: {
   items: TimelineItem[]; model: string; busy: boolean; working: boolean; welcome: React.ReactNode; onOpen?: (url: string) => void;
+  /** Show the assistant's own browser (the chat page's side panel; the widget has none). */
+  onBrowser?: () => void;
   /** How far the voice has read the answer with this seq: everything before `to` has been heard. */
   spoken?: { seq: number; to: number } | null;
   /** Open the site's deploy dialog (the widget passes it when the person may deploy). */
@@ -444,8 +485,8 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
                 </div>
               );
             }
-            case "steps": return <Activity key={b.key} items={b.items} onOpen={onOpen} onDeploy={onDeploy} />;
-            case "approval": return <Approval key={b.key} item={b.item} busy={busy} onAnswer={(a, r) => onAnswer(b.item.approvalId, a, r)} />;
+            case "steps": return <Activity key={b.key} items={b.items} onOpen={onOpen} onDeploy={onDeploy} onBrowser={onBrowser} />;
+            case "approval": return <Approval key={b.key} item={b.item} busy={busy} onBrowser={onBrowser} onAnswer={(a, r) => onAnswer(b.item.approvalId, a, r)} />;
             case "error": return <div key={b.key} className="banner error">{b.item.text}</div>;
           }
         })}

@@ -15,6 +15,9 @@ export const Icon = {
   ChevronDown: (p: P) => svg(<path d="m6 9 6 6 6-6" />, p),
   ChevronUp: (p: P) => svg(<path d="m6 15 6-6 6 6" />, p),
   ChevronRight: (p: P) => svg(<path d="m9 6 6 6-6 6" />, p),
+  ChevronLeft: (p: P) => svg(<path d="m15 6-6 6 6 6" />, p),
+  /** A browser window: the assistant's own browser. */
+  Window: (p: P) => svg(<><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9h18M6.5 6.5h.01M9 6.5h.01" /></>, p),
   Copy: (p: P) => svg(<><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></>, p),
   Edit: (p: P) => svg(<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />, p),
   Retry: (p: P) => svg(<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />, p),

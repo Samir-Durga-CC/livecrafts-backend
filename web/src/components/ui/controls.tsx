@@ -6,12 +6,16 @@ import { cx } from "./cx";
 
 export interface SegmentedItem<T extends string> { value: T; label: ReactNode; disabled?: boolean; title?: string }
 
-/** One of two to six options, with a sliding indicator (ui-sdk SegmentedControl). */
-export function Segmented<T extends string>({ value, onValueChange, items, size, fill, className, "aria-label": label }: {
-  value: T; onValueChange: (value: T) => void; items: SegmentedItem<T>[]; size?: "sm"; fill?: boolean; className?: string; "aria-label": string;
+/**
+ * One of two to six options, with a sliding indicator (ui-sdk SegmentedControl). `readOnly` shows the value without
+ * letting it change - use it, not disabled items, when the value can still move by itself: ui-sdk never checks a
+ * disabled item, so a value that lands on one would not show.
+ */
+export function Segmented<T extends string>({ value, onValueChange, items, size, fill, readOnly, className, "aria-label": label }: {
+  value: T; onValueChange: (value: T) => void; items: SegmentedItem<T>[]; size?: "sm"; fill?: boolean; readOnly?: boolean; className?: string; "aria-label": string;
 }) {
   return (
-    <SegmentedControl aria-label={label} value={value} onValueChange={(v) => { if (v != null) onValueChange(v as T); }}
+    <SegmentedControl aria-label={label} value={value} readOnly={readOnly} onValueChange={(v) => { if (v != null) onValueChange(v as T); }}
       className={cx(size === "sm" && "seg-sm", fill && "seg-fill", className)}>
       <SegmentedControlIndicator />
       {items.map((it) => <SegmentedControlItem key={it.value} value={it.value} disabled={it.disabled} title={it.title}>{it.label}</SegmentedControlItem>)}

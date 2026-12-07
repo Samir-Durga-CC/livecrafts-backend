@@ -74,6 +74,11 @@ export interface Job {
   actor?: { name: string; login: string };
   /** Their signed widget token (short-lived; refreshed with every message / approval). */
   actorToken?: string;
+  /**
+   * The assistant may use its own browser in wp-admin in this chat (set from whoever sent the latest message: staff
+   * and accounts yes, a widget user only when they may deploy - wp-admin would otherwise give them more than they have).
+   */
+  wpAdmin?: boolean;
   /** Tokens used by this chat so far. */
   usage?: { input: number; output: number; calls: number };
   /**

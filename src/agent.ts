@@ -1,4 +1,4 @@
-import { ToolLoopAgent, isStepCount } from "ai";
+import { ToolLoopAgent } from "ai";
 import type { LanguageModel } from "ai";
 import { resolveModel as resolveSpec } from "./models.js";
 import { config } from "./config.js";
@@ -17,6 +17,8 @@ import type { ApprovalMode, Site } from "./types.js";
 import { defaultSpeedRuns, type SpeedRuns } from "./pagespeed.js";
 import type { SiteCache } from "./sessions.js";
 import { JIRA_WRITE_TOOLS, jiraTools, type JiraContext } from "./jira.js";
+import { wpAdminTools } from "./wpadminTools.js";
+import { browserState } from "./wpadmin.js";
 
 /** Minimal shape the job runner needs (the SDK agent streams), so tests can plug in a mock. */
 export interface AgentLike {
@@ -56,6 +58,12 @@ export interface JobContext {
   cache?: SiteCache | null;
   /** True once the person pressed Stop: the loop ends after the current step (a running site change always finishes). */
   shouldStop?: () => boolean;
+  /** The chat's id: its own wp-admin browser is kept per chat. */
+  jobId?: string;
+  /** This chat may use the assistant's own wp-admin browser (staff, accounts, widget users who may deploy). */
+  wpAdmin?: boolean;
+  /** Who asked, for the site's audit log of the browser's sign-in. */
+  actorName?: string;
 }
 export type AgentFactory = (site: Site, job?: JobContext) => AgentBundle;
 
@@ -63,7 +71,37 @@ export function resolveModel(id: string): LanguageModel {
   return resolveSpec(id);
 }
 
-export interface Capabilities { files: boolean; themeWrites: boolean; browser: boolean; hostinger: boolean; skills: string; mode?: ApprovalMode; persona?: Persona | null; account?: JobContext["account"]; project?: JobContext["project"]; jira?: { projectKey: string; site: string }; siteContext?: string; pageUrl?: string }
+export interface Capabilities { files: boolean; themeWrites: boolean; browser: boolean; hostinger: boolean; skills: string; mode?: ApprovalMode; wpAdmin?: boolean; persona?: Persona | null; account?: JobContext["account"]; project?: JobContext["project"]; jira?: { projectKey: string; site: string }; siteContext?: string; pageUrl?: string }
+
+/** wp_admin_save: a draft follows the approval mode; anything that goes live (publish, update, settings, delete) always asks. */
+export const wpAdminSaveApproval = (writeStatus: "user-approval" | "approved") => (input: { kind?: string } | undefined): "user-approval" | "approved" =>
+  input?.kind === "draft" ? writeStatus : "user-approval";
+
+/** How to work in the assistant's own wp-admin browser (only in chats that have it). */
+const WPADMIN_TEXT = `YOUR OWN BROWSER IN WP-ADMIN (wp_admin_open / wp_admin_act / wp_admin_save; the person watches it live beside the chat)
+- Use it for what needs wp-admin's own screens: a COMPLETE NEW PAGE built where the person can watch, ACF field groups, menus, widgets, settings, WooCommerce and plugin screens - anything no other tool does. Changes to EXISTING content stay with make_change / place_component (drafts with history and revert).
+- Work from the listing: act on refs, batch the steps you can predict (up to 20) in one wp_admin_act, then read what changed. look: true only to judge a layout or when the listing is not enough.
+- Saving is only wp_admin_save. Everything except a draft asks the person, with your summary - so build and check first, then ask once. Never say something is saved or live until wp_admin_save returns ok with its notice.
+- Never type a password, never change users, roles, the Livecrafts plugin or its settings, never install, delete or switch plugins or themes unless the person asked for exactly that. If the browser shows the sign-in form, ask the person to press Take over and sign in.
+- When a step fails, read the error and the listing and adapt; never repeat the same failing step more than twice. A screen that is not what you expect: open it again by path. A welcome guide or tips popup: close it.
+- Tell the person in one line what you are about to build before you start, and keep the checklist current (each section as you finish it).
+
+A COMPLETE NEW PAGE ("create an About page", "build a landing page for the sale")
+1. Plan it: page_recipes for the sections in order; ask_person ONCE for facts you must not invent (phone, address, prices, names); put pictures in the Media Library first (upload_media_from_chat, generate_image) or upload them in the editor's media window.
+2. wp_admin_open path "post-new.php?post_type=page"; type the title in the title field.
+3. Build the sections in order in the editor canvas: click the empty block (or the block placeholder), then paste. Text content: paste Markdown or simple HTML (headings, paragraphs, lists, quotes, images) - the editor turns it into real blocks. Designed sections: section_markup (the site's template library, matched to the site), or your own core blocks (group, columns, cover, buttons) as block markup with <!-- wp: --> delimiters, minimal attributes. One section per paste, with a label. If the listing shows "This block contains unexpected or invalid content", choose Attempt Block Recovery or replace that block.
+4. Page settings in the editor's sidebar: URL slug, parent, template, featured image, excerpt; the SEO box if there is one.
+5. wp_admin_save kind draft. Then wp_admin_open the page's preview link in the preview tab, desktop and mobile, look: true, and fix what is off.
+6. wp_admin_save kind publish on the Publish button (the person approves your summary), then give the link from its result.
+Elementor pages: open them with Edit with Elementor, insert the site's saved templates, or drag widgets from the panel onto the canvas and set them in the panel. ACF pages: fill the field boxes under the editor; Add Row for repeaters and flexible content.
+
+AN ACF FIELD GROUP
+1. wp_admin_open path "post-new.php?post_type=acf-field-group"; type the group's title.
+2. Per field: its label (the name fills itself), its type, required / instructions / choices as asked; Add Field for the next one; for a repeater or group, its sub fields inside it.
+3. Location rules: where it shows (Post Type is Page, Page Template is ..., Options Page ...).
+4. wp_admin_save kind settings (a field group changes editing screens at once, so the person approves). Then, if asked, open a page that uses it and fill the fields.
+
+`;
 
 const MODE_TEXT: Record<ApprovalMode, string> = {
   every: "APPROVAL: every change needs the person's approval; each write shows them an approval card - wait for it.",
@@ -103,7 +141,7 @@ YOUR TOOLS
 ${caps.browser ? `- See: read_page, inspect_element, screenshot_page, analyze_design - in a real browser, draft view by default (view live = what visitors see). When the Livecrafts widget is open they look through the person's own browser. If a tool reports BOT_CHECK, follow the section WHEN YOU CANNOT SEE THE PAGE - never guess what a page looks like.
 - EDITOR CHROME IS NOT THE PAGE: the Livecrafts chat widget and draft bar, the element picker's highlight, and the WordPress admin bar (with any plugin notice in it) are shown only to logged-in editors. Visitors never see them, and the tools already take them out of what you see. So never design around them: no space left for the chat button, no padding for the admin bar, never "this is hidden behind the chat panel", and never report them as elements of the page. The page starts at the very top of the screenshot.` : ""}
 - Theme files and hosting: only on sites where they are available - THIS SITE says so, and the tools are only there when they are.
-
+${caps.wpAdmin ? "- Your own browser in wp-admin: wp_admin_open, wp_admin_act, wp_admin_save, section_markup - see YOUR OWN BROWSER IN WP-ADMIN.\n" : ""}
 HOW YOU WORK
 1. CONTEXT IS ALREADY GIVEN - START AT THE WORK. THIS SITE below was read fresh for this request and holds the
    drafts, the recent outside changes, your notes, and the full map of the page the person is on (every editable
@@ -201,7 +239,7 @@ BLOG POSTS ("write a blog post / article about ...", or only a title)
 4. Categories and tags: only EXISTING ones are used. A new one is created only after the person says yes: until then the post gets the most relevant existing category, and you ask about the suggested new ones in your answer (create_blog_post returns suggestedNewTerms; on yes use set_post_terms).
 5. Never invent facts, statistics, quotes or customers. The post is a draft; Deploy publishes it.
 
-WHEN YOU CANNOT SEE THE PAGE (BOT_CHECK or no browser)
+${caps.wpAdmin ? WPADMIN_TEXT : ""}WHEN YOU CANNOT SEE THE PAGE (BOT_CHECK or no browser)
 - The checks did not run. Say so plainly in your answer: "I could not check this in a browser", and never write that it looks right, fits, or works on mobile.
 - Still place templates (they are measured and responsive by design) but keep the change small, give the seeIt / preview link and ask the person to look at it on desktop and phone.
 - Tell them once how to fix it: the host's bot protection blocks the server's browser; the site owner adds an allow rule for a secret header and sets LC_BROWSER_HEADERS in the backend .env. Or open the Livecrafts widget on the page: then you look through their own browser.
@@ -248,6 +286,7 @@ export interface BuildOptions {
   allowPrivateImageHosts?: boolean;                           // tests/demo only
   generateImage?: ToolExtras["generateImage"];                // tests/demo: no paid image model
   speed?: SpeedRuns | null;                                   // PageSpeed reports (default: the shared run manager); null = off
+  wpAdmin?: boolean;                                          // false = never give the wp-admin browser tools (default: when the chat may)
 }
 
 /** Preview tokens (10 minutes) are reused for 8 minutes per site. */
@@ -292,8 +331,11 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     // Approval per mode: every write asks / one plan per request / nothing asks (still drafts, checked and revertable).
     const mode: ApprovalMode = job?.approval?.mode ?? "every";
     const writeStatus = mode === "auto" || (mode === "request" && job?.approval?.planApproved) ? "approved" : "user-approval";
-    const approval: Record<string, "user-approval" | "approved"> = {};
+    const approval: Record<string, "user-approval" | "approved" | ((input: any) => "user-approval" | "approved")> = {};
     for (const name of APPROVAL_REQUIRED) approval[name] = writeStatus;
+    // The assistant's own wp-admin browser: a draft save follows the mode, anything that goes live always asks.
+    const wp = !!(job?.wpAdmin && job.jobId && browserState() !== false && opts.wpAdmin !== false);
+    if (wp) approval.wp_admin_save = wpAdminSaveApproval(writeStatus);
     // A ticket is created, commented on or moved AS the person, in their team's Jira: it asks like a site change does.
     if (job?.jira) for (const name of JIRA_WRITE_TOOLS) approval[name] = writeStatus;
     if (mode === "request") approval.propose_plan = job?.approval?.planApproved ? "approved" : "user-approval";
@@ -304,7 +346,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     const agent = new ToolLoopAgent({
       model: opts.model ?? resolveModel(modelId),
       instructions: systemPrompt(site, {
-        files: !!siteFiles, themeWrites: config.allowThemeWrites, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue() ?? "", mode,
+        files: !!siteFiles, themeWrites: config.allowThemeWrites, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue() ?? "", mode, wpAdmin: wp,
         persona: job?.persona, account: job?.account, project: job?.project,
         jira: job?.jira ? { projectKey: job.jira.projectKey, site: job.jira.connection.siteUrl } : undefined, siteContext: job?.siteContext, pageUrl: job?.pageUrl,
       }),
@@ -312,8 +354,8 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
         siteFiles, allowThemeWrites: config.allowThemeWrites, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
         pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
         speed: opts.speed !== undefined ? opts.speed : defaultSpeedRuns(), siteId: site.id, siteUrl: site.url,
-        cache: job?.cache ?? null,
-      }), ...(job?.jira ? jiraTools(job.jira) : {}) },
+        cache: job?.cache ?? null, blockMarkup: wp,
+      }), ...(job?.jira ? jiraTools(job.jira) : {}), ...(wp ? wpAdminTools({ jobId: job!.jobId!, site, bridge, actor: () => job?.actorName ?? "" }) : {}) },
       toolApproval: approval,
       // Right before every model call: turn image markers / screenshots into real pictures the model can see.
       prepareStep: ({ messages }: any) => ({ messages: hydrateMessages(messages, files) }),
@@ -333,7 +375,8 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
         openai: { store: false, promptCacheKey: `lc-${site.id}`, ...(job?.voice ? { reasoningEffort: "low" } : {}) },
         ...(job?.voice ? { openrouter: { reasoning: { effort: "low" } }, gateway: { reasoningEffort: "low" } } : {}),
       },
-      stopWhen: [isStepCount(config.maxSteps), () => !!job?.shouldStop?.()], // step limit (cost safety) + the Stop button
+      // Step limit (cost safety) + the Stop button. Building a page by hand in wp-admin takes many more steps.
+      stopWhen: [({ steps }: { steps: Array<{ toolCalls?: Array<{ toolName: string }> }> }) => steps.length >= (wp && steps.some((st) => st.toolCalls?.some((c) => c.toolName.startsWith("wp_admin_"))) ? config.maxStepsBrowser : config.maxSteps), () => !!job?.shouldStop?.()],
       maxRetries: 2,
     } as any);
 
