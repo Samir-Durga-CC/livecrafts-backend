@@ -5,6 +5,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { config } from "./config.js";
 import { assertPublic } from "./net.js";
 import { newId } from "./store.js";
+import { connector } from "./connector.js";
 import { measureComponent, type ComponentReport } from "./library/check.js";
 
 /**
@@ -30,12 +31,18 @@ let browserP: Promise<Browser> | null = null;
 const contexts = new Map<string, Promise<BrowserContext>>();
 
 async function launch(): Promise<Browser> {
+  if (process.env.LC_BROWSER_WS_ENDPOINT) {
+    return chromium.connectOverCDP(process.env.LC_BROWSER_WS_ENDPOINT);
+  }
   const tries: Array<() => Promise<Browser>> = [];
   if (process.env.LC_BROWSER_PATH) tries.push(() => chromium.launch({ executablePath: process.env.LC_BROWSER_PATH, headless: true }));
   tries.push(() => chromium.launch({ channel: "msedge", headless: true }), () => chromium.launch({ channel: "chrome", headless: true }), () => chromium.launch({ headless: true }));
   let last: unknown;
   for (const t of tries) { try { return await t(); } catch (e) { last = e; } }
-  throw new Error("No browser available for page checks. Install Microsoft Edge or Google Chrome, or set LC_BROWSER_PATH. (" + String((last as Error)?.message ?? last).split("\n")[0] + ")");
+  if (connector.hasBrowser()) {
+    return chromium.connectOverCDP(await connector.cdpHttpUrl());
+  }
+  throw new Error("No browser available for page checks. Install Microsoft Edge or Google Chrome, set LC_BROWSER_PATH, or connect your computer (Integrations -> Your computer). (" + String((last as Error)?.message ?? last).split("\n")[0] + ")");
 }
 
 export async function getBrowser() {

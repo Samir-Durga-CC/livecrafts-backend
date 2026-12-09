@@ -25,7 +25,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const CONFIG = process.env.LC_CONNECTOR_CONFIG || path.join(os.homedir(), ".livecrafts-connector.json");
 const MAX_PARALLEL = 3;
 const EFFORTS = new Set(["", "low", "medium", "high", "xhigh", "max"]);
@@ -161,35 +161,139 @@ function runJob(id, job, timeoutMs) {
   child.stdin.end(job.stdin);
 }
 
-async function connect() {
-  hello = { machine: os.hostname(), platform: process.platform, version: VERSION, agents: { claude: await claudeStatus() } };
-  const c = hello.agents.claude;
-  log(c.installed ? `Claude Code ${c.version}${c.loggedIn ? ` - signed in (${c.authMethod ?? "subscription"})` : " - NOT signed in"}` : "Claude Code NOT found");
-  if (c.fix) log("-> " + c.fix);
-
-  const url = server.replace(/^http/, "ws") + "/connector";
-  log(`Connecting to ${server} ...`);
-  ws = new WebSocket(url);
-  ws.onopen = () => send({ type: "hello", token, hello });
-  ws.onmessage = (e) => {
-    let m;
-    try { m = JSON.parse(String(e.data)); } catch { return; }
-    if (m.type === "welcome") { backoff = 1000; log("Connected. Livecrafts can now use Claude on this computer. Leave this window open (Ctrl+C stops)."); }
-    else if (m.type === "rejected") { log("Refused: " + m.reason); stopping = true; }
-    else if (m.type === "run") runJob(String(m.id), m.job, m.timeoutMs);
-    else if (m.type === "cancel") { const ch = running.get(String(m.id)); if (ch) { try { ch.kill(); } catch {} } }
+  // Remote browser binary discovery for CDP relay when the backend itself (e.g. Hostinger) has no Chrome.
+  const noBrowser = process.argv.includes("--no-browser");
+  const visibleBrowser = process.argv.includes("--visible");
+  const findBrowser = () => {
+    if (noBrowser) return "";
+    const checks = process.env.LC_BROWSER_PATH ? [process.env.LC_BROWSER_PATH]
+      : process.platform === "win32"
+        ? [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+          ]
+        : process.platform === "darwin"
+          ? [
+              "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+              "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            ]
+          : [
+              "/usr/bin/google-chrome",
+              "/usr/bin/google-chrome-stable",
+              "/usr/bin/chromium",
+              "/usr/bin/chromium-browser",
+              "/usr/bin/microsoft-edge",
+            ];
+    for (const p of checks) { try { if (fs.existsSync(p)) return p; } catch {} }
+    return "";
   };
-  ws.onclose = (e) => {
-    for (const ch of running.values()) { try { ch.kill(); } catch {} }
-    running.clear();
-    if (stopping || e.code === 4003) { log(e.reason || "Disconnected."); process.exit(1); }
-    log(`Disconnected${e.reason ? ` (${e.reason})` : ""} - trying again in ${Math.round(backoff / 1000)}s.`);
-    setTimeout(connect, backoff);
-    backoff = Math.min(backoff * 2, 60_000);
-  };
-  ws.onerror = () => { /* onclose follows */ };
-}
+  const browserPath = findBrowser();
+  let chromeChild = null, chromeWsUrl = "", chromeStartP = null, cdpProfile = "";
+  const cdpSockets = new Map();
 
-process.on("SIGINT", () => { stopping = true; log("Stopping."); try { ws?.close(1000, "Stopped on the computer."); } catch {} setTimeout(() => process.exit(0), 300); });
+  async function ensureChrome() {
+    if (!browserPath) throw new Error("No local Chrome/Edge found for remote browser relay.");
+    if (chromeWsUrl && chromeChild && !chromeChild.killed && chromeChild.exitCode === null) return chromeWsUrl;
+    if (chromeStartP) return chromeStartP;
+    chromeStartP = (async () => {
+      cdpProfile = fs.mkdtempSync(path.join(os.tmpdir(), "lc-cdp-"));
+      const args = [
+        ...(visibleBrowser ? [] : ["--headless=new"]),
+        "--remote-debugging-port=0",
+        `--user-data-dir=${cdpProfile}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+      ];
+      const ch = spawn(browserPath, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: !visibleBrowser });
+      chromeChild = ch;
+      const wsUrl = await new Promise((res, rej) => {
+        let buf = "";
+        const timer = setTimeout(() => rej(new Error("Chrome DevTools did not start in time: " + buf.slice(0, 300))), 15_000);
+        ch.stderr.on("data", (d) => {
+          buf += d;
+          const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+          if (m) { clearTimeout(timer); res(m[1]); }
+        });
+        ch.once("exit", (code) => { clearTimeout(timer); rej(new Error(`Chrome exited early (${code}): ${buf.slice(0, 300)}`)); });
+      });
+      ch.once("exit", () => {
+        chromeWsUrl = "";
+        chromeChild = null;
+        try { fs.rmSync(cdpProfile, { recursive: true, force: true }); } catch {}
+      });
+      chromeWsUrl = wsUrl;
+      log(`Browser relay ready (${path.basename(browserPath)}${visibleBrowser ? ", visible" : ""}).`);
+      return wsUrl;
+    })().finally(() => { chromeStartP = null; });
+    return chromeStartP;
+  }
+
+  async function openCdpSession(sid) {
+    try {
+      const targetUrl = await ensureChrome();
+      const lws = new WebSocket(targetUrl);
+      cdpSockets.set(sid, lws);
+      lws.onopen = () => send({ type: "cdp_ready", sid });
+      lws.onmessage = (ev) => send({ type: "cdp_msg", sid, data: String(ev.data) });
+      lws.onclose = () => { cdpSockets.delete(sid); send({ type: "cdp_close", sid }); };
+      lws.onerror = () => {};
+    } catch (e) {
+      cdpSockets.delete(sid);
+      send({ type: "cdp_error", sid, error: String(e?.message ?? e) });
+    }
+  }
+
+  async function connect() {
+    hello = {
+      machine: os.hostname(),
+      platform: process.platform,
+      version: VERSION,
+      agents: { claude: await claudeStatus() },
+      browser: { available: !!browserPath, ...(browserPath ? { path: path.basename(browserPath) } : {}) },
+    };
+    const c = hello.agents.claude;
+    log(c.installed ? `Claude Code ${c.version}${c.loggedIn ? ` - signed in (${c.authMethod ?? "subscription"})` : " - NOT signed in"}` : "Claude Code NOT found");
+    if (browserPath) log(`Browser found (${browserPath}) - available for remote wp-admin/page checks.`);
+    if (c.fix) log("-> " + c.fix);
+
+    const url = server.replace(/^http/, "ws") + "/connector";
+    log(`Connecting to ${server} ...`);
+    ws = new WebSocket(url);
+    ws.onopen = () => send({ type: "hello", token, hello });
+    ws.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(String(e.data)); } catch { return; }
+      if (m.type === "welcome") { backoff = 1000; log("Connected. Livecrafts can now use Claude" + (browserPath ? " and Chrome" : "") + " on this computer. Leave this window open (Ctrl+C stops)."); }
+      else if (m.type === "rejected") { log("Refused: " + m.reason); stopping = true; }
+      else if (m.type === "run") runJob(String(m.id), m.job, m.timeoutMs);
+      else if (m.type === "cancel") { const ch = running.get(String(m.id)); if (ch) { try { ch.kill(); } catch {} } }
+      else if (m.type === "cdp_open") void openCdpSession(String(m.sid));
+      else if (m.type === "cdp_msg") { const s = cdpSockets.get(String(m.sid)); if (s?.readyState === WebSocket.OPEN) s.send(String(m.data)); }
+      else if (m.type === "cdp_close") { const sid = String(m.sid); const s = cdpSockets.get(sid); cdpSockets.delete(sid); try { s?.close(); } catch {} }
+    };
+    ws.onclose = (e) => {
+      for (const ch of running.values()) { try { ch.kill(); } catch {} }
+      running.clear();
+      for (const s of cdpSockets.values()) { try { s.close(); } catch {} }
+      cdpSockets.clear();
+      if (stopping || e.code === 4003) { log(e.reason || "Disconnected."); process.exit(1); }
+      log(`Disconnected${e.reason ? ` (${e.reason})` : ""} - trying again in ${Math.round(backoff / 1000)}s.`);
+      setTimeout(connect, backoff);
+      backoff = Math.min(backoff * 2, 60_000);
+    };
+    ws.onerror = () => { /* onclose follows */ };
+  }
+
+  process.on("SIGINT", () => {
+    stopping = true;
+    log("Stopping.");
+    for (const s of cdpSockets.values()) { try { s.close(); } catch {} }
+    try { chromeChild?.kill(); } catch {}
+    try { ws?.close(1000, "Stopped on the computer."); } catch {}
+    setTimeout(() => process.exit(0), 300);
+  });
 log(`Livecrafts connector ${VERSION}`);
 connect();

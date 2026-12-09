@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import http, { type IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { CliJob, CliStatus, Run, RunOpts } from "./claudeCli.js";
@@ -26,6 +26,7 @@ export interface ConnectorHello {
   platform: string;
   version: string;
   agents: { claude?: { installed: boolean; version?: string; loggedIn: boolean; authMethod?: string; error?: string; fix?: string } };
+  browser?: { available: boolean; path?: string };
 }
 
 interface Pending {
@@ -59,6 +60,7 @@ function lineReader(onEvent: (ev: any) => void) {
 /** Only what the UI shows is kept from the hello, and every field is cut to size: it comes from outside. */
 function cleanHello(h: any): ConnectorHello {
   const c = h?.agents?.claude;
+  const b = h?.browser;
   return {
     machine: str(h?.machine, 80) ?? "unknown computer",
     platform: str(h?.platform, 20) ?? "",
@@ -69,6 +71,7 @@ function cleanHello(h: any): ConnectorHello {
         error: str(c.error, 300), fix: str(c.fix, 300),
       } : undefined,
     },
+    browser: b ? { available: !!b.available, path: str(b.path, 200) } : undefined,
   };
 }
 
@@ -79,6 +82,10 @@ class Connector {
   private since = 0;
   private pending = new Map<string, Pending>();
   private ping: NodeJS.Timeout | null = null;
+  private cdpServer: http.Server | null = null;
+  private cdpWss: WebSocketServer | null = null;
+  private cdpPort = 0;
+  private cdpSessions = new Map<string, { ws: WebSocket; ready?: () => void; fail?: (e: Error) => void }>();
 
   /** Called by the server for an upgrade to /connector. */
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
@@ -112,6 +119,15 @@ class Connector {
         this.ws = null; this.hello = null;
         if (this.ping) { clearInterval(this.ping); this.ping = null; }
         for (const [id, p] of this.pending) this.settle(id, p, () => p.reject(new Error("Your computer disconnected from Livecrafts in the middle of this step. Start the connector again and retry.")));
+        for (const [sid, s] of this.cdpSessions) {
+          this.cdpSessions.delete(sid);
+          s.fail?.(new Error("Connector disconnected."));
+          try { s.ws.close(1011, "Connector disconnected"); } catch {}
+        }
+        try { this.cdpServer?.close(); } catch {}
+        this.cdpServer = null;
+        this.cdpWss = null;
+        this.cdpPort = 0;
       });
     });
     ws.on("error", () => { /* a close follows */ });
@@ -128,6 +144,22 @@ class Connector {
     let m: any;
     try { m = JSON.parse(String(data)); } catch { return; }
     if (m?.type === "status") { this.hello = cleanHello(m.hello); return; }
+    if (m?.type === "cdp_ready" || m?.type === "cdp_msg" || m?.type === "cdp_close" || m?.type === "cdp_error") {
+      const s = this.cdpSessions.get(String(m.sid ?? ""));
+      if (!s) return;
+      if (m.type === "cdp_ready") { s.ready?.(); s.ready = undefined; s.fail = undefined; }
+      else if (m.type === "cdp_error") {
+        const err = new Error(String(m.error || "Remote Chrome failed to start."));
+        s.fail?.(err); s.ready = undefined; s.fail = undefined;
+        try { s.ws.close(1011, err.message.slice(0, 120)); } catch {}
+      } else if (m.type === "cdp_msg" && typeof m.data === "string") {
+        if (s.ws.readyState === WebSocket.OPEN) s.ws.send(m.data);
+      } else if (m.type === "cdp_close") {
+        this.cdpSessions.delete(String(m.sid));
+        try { s.ws.close(1000, "Remote Chrome closed"); } catch {}
+      }
+      return;
+    }
     const p = this.pending.get(String(m?.id ?? ""));
     if (!p) return;
     if (m.type === "out" && typeof m.data === "string") { if (p.reader) p.reader.push(m.data); else p.stdout += m.data; }
@@ -144,6 +176,82 @@ class Connector {
 
   /** Is a computer connected right now? The Claude CLI provider then runs there instead of on this machine. */
   connected() { return !!this.ws && this.ws.readyState === WebSocket.OPEN && !!this.hello; }
+
+  /** Does the connected computer have Chrome/Edge available for remote Playwright automation? */
+  hasBrowser() { return this.connected() && !!this.hello?.browser?.available; }
+
+  /** Start a loopback CDP proxy on 127.0.0.1 that tunnels Playwright connectOverCDP through /connector WebSocket. */
+  async cdpHttpUrl(): Promise<string> {
+    if (!this.hasBrowser()) throw new Error("No browser available on your connected computer.");
+    if (!this.cdpServer) {
+      this.cdpWss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+      this.cdpServer = http.createServer((req, res) => {
+        const p = (req.url || "/").split("?")[0].replace(/\/+$/, "") || "/";
+        if (p === "/json/version") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            Browser: "Chrome/Livecrafts-Connector",
+            "Protocol-Version": "1.3",
+            webSocketDebuggerUrl: `ws://127.0.0.1:${this.cdpPort}/devtools/browser`,
+          }));
+          return;
+        }
+        if (p === "/json/list" || p === "/json") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end("[]");
+          return;
+        }
+        res.writeHead(404).end();
+      });
+      this.cdpServer.on("upgrade", (req, socket, head) => {
+        this.cdpWss!.handleUpgrade(req, socket, head, (clientWs) => {
+          const upstream = this.ws;
+          if (!upstream || upstream.readyState !== WebSocket.OPEN) { clientWs.close(1011, "Connector offline"); return; }
+          const sid = "cdp_" + crypto.randomBytes(6).toString("hex");
+          const buffered: string[] = [];
+          let opened = false;
+          const entry = {
+            ws: clientWs,
+            ready: () => {
+              opened = true;
+              for (const msg of buffered.splice(0)) upstream.send(JSON.stringify({ type: "cdp_msg", sid, data: msg }));
+            },
+            fail: (err: Error) => {
+              this.cdpSessions.delete(sid);
+              clientWs.close(1011, err.message.slice(0, 120));
+            },
+          };
+          this.cdpSessions.set(sid, entry);
+          const timer = setTimeout(() => entry.fail(new Error("Remote browser timed out starting.")), 20_000);
+          const prevReady = entry.ready;
+          entry.ready = () => { clearTimeout(timer); prevReady(); };
+          const prevFail = entry.fail;
+          entry.fail = (err: Error) => { clearTimeout(timer); prevFail(err); };
+
+          clientWs.on("message", (raw) => {
+            const data = String(raw);
+            if (!opened) { buffered.push(data); return; }
+            if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: "cdp_msg", sid, data }));
+          });
+          clientWs.on("close", () => {
+            clearTimeout(timer);
+            this.cdpSessions.delete(sid);
+            if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: "cdp_close", sid }));
+          });
+          upstream.send(JSON.stringify({ type: "cdp_open", sid }));
+        });
+      });
+      await new Promise<void>((res, rej) => {
+        this.cdpServer!.once("error", rej);
+        this.cdpServer!.listen(0, "127.0.0.1", () => {
+          const addr = this.cdpServer!.address();
+          this.cdpPort = typeof addr === "object" && addr ? addr.port : 0;
+          res();
+        });
+      });
+    }
+    return `http://127.0.0.1:${this.cdpPort}`;
+  }
 
   /** One step on the person's computer - the same contract as running the CLI here. */
   run(job: CliJob, o: RunOpts, onEvent?: (ev: any) => void): Promise<Run> {
