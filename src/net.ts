@@ -22,13 +22,13 @@ export function isPrivateIp(ip: string): boolean {
   return v === "::" || v === "::1" || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("fe80") || v.startsWith("ff");
 }
 
-async function assertPublic(u: URL) {
-  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Only http(s) image addresses are allowed.");
-  if (u.username || u.password) throw new Error("Image addresses with a login inside are not allowed.");
+export async function assertPublic(u: URL) {
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Only http(s) addresses are allowed.");
+  if (u.username || u.password) throw new Error("Addresses with a login inside are not allowed.");
   const host = u.hostname.replace(/^\[|\]$/g, "");
   const ips = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true }).catch(() => [])).map((r) => r.address);
   if (!ips.length) throw new Error(`Cannot find the website ${host}.`);
-  if (ips.some(isPrivateIp)) throw new Error("That address points to a private/internal network, so it is not downloaded.");
+  if (ips.some(isPrivateIp)) throw new Error("That address points to a private/internal network, so it is not accessed.");
 }
 
 function sniff(buf: Buffer): string | null {
@@ -67,4 +67,31 @@ export async function downloadImage(url: string, opts: { fetchImpl?: typeof fetc
     return { buf, mime, filename: `${base}.${TYPES[mime]}`, finalUrl: u.href };
   }
   throw new Error("Too many redirects.");
+}
+
+/** Lightweight web search using DuckDuckGo's HTML endpoint (no API key required). */
+export async function webSearch(query: string, limit = 8, fetchImpl: typeof fetch = fetch) {
+  const q = query.trim();
+  if (!q) throw new Error("Provide a search query.");
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+  const res = await fetchImpl(url, {
+    headers: { "User-Agent": "Mozilla/5.0 (compatible; Livecrafts/1.0)", Accept: "text/html" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`Web search failed (HTTP ${res.status}).`);
+  const html = await res.text();
+  const decode = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+  const results: Array<{ title: string; url: string; snippet: string }> = [];
+  const blocks = html.split(/<div[^>]*class="[^"]*result__body[^"]*"[^>]*>/i).slice(1);
+  for (const b of blocks) {
+    if (results.length >= limit) break;
+    const link = b.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!link) continue;
+    let href = link[1].replace(/&amp;/g, "&");
+    const uddg = href.match(/[?&]uddg=([^&]+)/);
+    if (uddg) { try { href = decodeURIComponent(uddg[1]); } catch { /* keep raw */ } }
+    const snip = b.match(/class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i);
+    results.push({ title: decode(link[2]), url: href, snippet: snip ? decode(snip[1]) : "" });
+  }
+  return { ok: true, query: q, results };
 }

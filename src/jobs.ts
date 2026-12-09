@@ -55,6 +55,8 @@ export class JobRunner {
   /** Per running job: Stop flag, abort switch, and how many tools are executing right now. */
   private control = new Map<string, { abort: AbortController; stop: boolean; toolsRunning: number }>();
   private stopRequested = new Set<string>();
+  /** Per-site queue lock: jobs across different sites run concurrently, while jobs on the same site run sequentially. */
+  private siteLocks = new Map<string, Promise<void>>();
   private current(id: string): Job { return this.live.get(id) ?? this.mustGet(id); }
 
   constructor(private jobs: JsonStore<Job>, private sites: JsonStore<Site>, private factory: AgentFactory) {}
@@ -351,16 +353,23 @@ export class JobRunner {
   private kick(jobId: string) {
     if (this.active.has(jobId)) { this.again.add(jobId); return; }
     this.active.add(jobId);
-    setImmediate(() => {
-      this.run(jobId)
-        .catch(() => { /* handled inside run */ })
-        .finally(() => {
-          this.active.delete(jobId);
-          this.live.delete(jobId);
-          this.control.delete(jobId);
-          if (this.again.delete(jobId)) this.kick(jobId);
-        });
-    });
+    const siteId = this.jobs.get(jobId)?.siteId ?? jobId;
+    const prev = this.siteLocks.get(siteId) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(() => new Promise<void>((resolve) => {
+      setImmediate(() => {
+        this.run(jobId)
+          .catch(() => { /* handled inside run */ })
+          .finally(() => {
+            this.active.delete(jobId);
+            this.live.delete(jobId);
+            this.control.delete(jobId);
+            if (this.again.delete(jobId)) this.kick(jobId);
+            resolve();
+          });
+      });
+    }));
+    this.siteLocks.set(siteId, next);
+    void next.finally(() => { if (this.siteLocks.get(siteId) === next) this.siteLocks.delete(siteId); });
   }
 
   private async run(jobId: string) {
@@ -401,8 +410,8 @@ export class JobRunner {
       const ctx: JobContext = {
         jira: jiraConn && project?.jira ? { connection: jiraConn, projectKey: project.jira.projectKey } : undefined,
         persona,
-        account: acc ? { name: acc.name, instructions: acc.instructions } : undefined,
-        project: project ? { name: project.name, instructions: project.instructions } : undefined,
+        account: acc ? { name: acc.name, role: acc.role, instructions: acc.instructions } : undefined,
+        project: project ? { id: project.id, name: project.name, instructions: project.instructions } : undefined,
         approval: { mode, planApproved: mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1) },
         // The session's own pick, else the project's default (the site's and the server's come after, in the agent).
         model: job.model || project?.model,

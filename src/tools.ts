@@ -5,16 +5,19 @@ import type { FileStore } from "./files.js";
 import type { SiteFiles } from "./sitefiles.js";
 import type { HostingerClient } from "./hostinger.js";
 import type { Device } from "./browser.js";
+import { interactiveClick, interactiveClose, interactiveEval, interactiveFill, interactiveOpen, scrapeExternalUrl, screenshotExternalUrl } from "./browser.js";
 import type { Verifier } from "./verify.js";
-import { downloadImage } from "./net.js";
+import { downloadImage, webSearch } from "./net.js";
 import type { Skills } from "./skills.js";
 import { makeComponentTools } from "./componentTools.js";
 import { generateImage, geminiImage, imageEditAvailable, type ImageShape, type InputImage } from "./images.js";
 import { chooseTerms } from "./terms.js";
-import { sameHost, summarize, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
+import { compareRuns, sameHost, summarize, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 import { pluginJobs } from "./pluginJobs.js";
 import { Abilities } from "./abilities.js";
 import type { SiteCache } from "./sessions.js";
+import { readFigma } from "./figma.js";
+import { documents } from "./documents.js";
 
 /**
  * The assistant's tools. Every write goes to the site as a DRAFT through the Livecrafts plugin (POST /changes):
@@ -105,6 +108,8 @@ export interface ToolExtras {
   speed?: SpeedRuns | null;
   siteId?: string;
   siteUrl?: string;
+  projectId?: string;
+  role?: "owner" | "developer" | "client";
   /**
    * A voice session's memory of the site (sessions.ts): site_status, read_notes and get_page_map are read once and
    * then answered from here, instead of once per turn. Every write empties it, so a changed page is never read stale.
@@ -616,9 +621,23 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
           note: "Shown to the person in the widget too (More, then PageSpeed report). Lead with the scores and the 2-3 fixes that matter most; fixes with assistantCanFix you can make as drafts (ask first), the others need plugin / hosting settings - explain where." };
       }),
     }),
+    pagespeed_compare: tool({
+      description: "Compare two PageSpeed runs (Before vs. After optimizations) using their reportId values. Shows score deltas, Core Web Vitals improvements, resolved fixes, and remaining issues.",
+      inputSchema: z.object({ beforeReportId: z.string(), afterReportId: z.string() }),
+      execute: async ({ beforeReportId, afterReportId }) => safe(async () => {
+        const before = await sp.wait(beforeReportId);
+        const after = await sp.wait(afterReportId);
+        if (!before || before.status !== "done") return { ok: false, error: `Baseline report "${beforeReportId}" not found or did not finish.` };
+        if (!after || after.status !== "done") return { ok: false, error: `After report "${afterReportId}" not found or did not finish.` };
+        return { ok: true, comparison: compareRuns(before, after) };
+      }),
+    }),
   } : {};
 
-  // ---- plugin updates (Livecrafts plugin 0.19+): backup -> update -> health check -> keep or restore automatically
+  // ---- role-based access control: client accounts stay in safe draft-only mode; owner/developer get full access
+  const fullAccess = extras.role !== "client";
+
+  // ---- plugin lifecycle (Livecrafts plugin 0.19+ / 1.3+): list, install, activate, deactivate, update, rollback
   const pluginTools = {
     list_plugins: tool({
       description: "List the site's installed plugins: version, active, available update (and whether it is compatible), saved backups for rollback. " +
@@ -631,23 +650,40 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
           note: "Updates go LIVE at once (no draft). Each update keeps a backup, loads the homepage and wp-admin afterwards and restores the old version by itself if they break. Livecrafts itself is updated by uploading its zip. Update one plugin at a time." };
       }),
     }),
-    update_plugin: tool({
-      description: "LIVE AT ONCE: update ONE plugin (its plugin file, e.g. 'wordpress-seo/wp-seo.php', from list_plugins). Saves a backup first; if the homepage or wp-admin break afterwards the old version is restored automatically. " +
-        "For plugins that change the database (Elementor, WooCommerce, Yoast...) say that rollback restores files only and suggest a hosting backup first. Needs approval.",
-      inputSchema: z.object({ plugin: z.string().min(3).max(200) }),
-      execute: async ({ plugin }) => safe(async () => {
-        const jobs = pluginJobs();
-        const j = await jobs.wait(jobs.start(extras.siteId ?? "chat", bridge, plugin).id);
-        if (!j || j.error) throw new Error(j?.error ?? "The update did not finish.");
-        return j.result;
+    ...(fullAccess ? {
+      install_plugin: tool({
+        description: "LIVE AT ONCE: install a plugin from WordPress.org by its slug (e.g. 'classic-editor', 'wp-super-cache'), optionally activating it with a homepage + wp-admin health check. Needs approval.",
+        inputSchema: z.object({ slug: z.string().min(2).max(120), activate: z.boolean().default(false), reason: reasonSchema }),
+        execute: async ({ slug, activate }) => safe(() => bridge.installPlugin(slug, !!activate)),
       }),
-    }),
-    rollback_plugin: tool({
-      description: "LIVE AT ONCE: put a plugin back to an older version - by default the newest saved backup that differs from the installed version; or a given version " +
-        "(from its backups, or an official WordPress.org version). Use when the person says a plugin update broke something or asks to go back. Needs approval.",
-      inputSchema: z.object({ plugin: z.string().min(3).max(200), version: z.string().max(40).optional() }),
-      execute: async ({ plugin, version }) => safe(() => bridge.rollbackPlugin(plugin, version ? { version } : {})),
-    }),
+      activate_plugin: tool({
+        description: "LIVE AT ONCE: activate an installed plugin (plugin file from list_plugins, e.g. 'akismet/akismet.php'). Runs a homepage + wp-admin health check and auto-deactivates if the site breaks. Needs approval.",
+        inputSchema: z.object({ plugin: z.string().min(3).max(200), reason: reasonSchema }),
+        execute: async ({ plugin }) => safe(() => bridge.activatePlugin(plugin)),
+      }),
+      deactivate_plugin: tool({
+        description: "LIVE AT ONCE: deactivate an active plugin (plugin file from list_plugins). Cannot deactivate Livecrafts itself. Needs approval.",
+        inputSchema: z.object({ plugin: z.string().min(3).max(200), reason: reasonSchema }),
+        execute: async ({ plugin }) => safe(() => bridge.deactivatePlugin(plugin)),
+      }),
+      update_plugin: tool({
+        description: "LIVE AT ONCE: update ONE plugin (its plugin file, e.g. 'wordpress-seo/wp-seo.php', from list_plugins). Saves a backup first; if the homepage or wp-admin break afterwards the old version is restored automatically. " +
+          "For plugins that change the database (Elementor, WooCommerce, Yoast...) say that rollback restores files only and suggest a hosting backup first. Needs approval.",
+        inputSchema: z.object({ plugin: z.string().min(3).max(200) }),
+        execute: async ({ plugin }) => safe(async () => {
+          const jobs = pluginJobs();
+          const j = await jobs.wait(jobs.start(extras.siteId ?? "chat", bridge, plugin).id);
+          if (!j || j.error) throw new Error(j?.error ?? "The update did not finish.");
+          return j.result;
+        }),
+      }),
+      rollback_plugin: tool({
+        description: "LIVE AT ONCE: put a plugin back to an older version - by default the newest saved backup that differs from the installed version; or a given version " +
+          "(from its backups, or an official WordPress.org version). Use when the person says a plugin update broke something or asks to go back. Needs approval.",
+        inputSchema: z.object({ plugin: z.string().min(3).max(200), version: z.string().max(40).optional() }),
+        execute: async ({ plugin, version }) => safe(() => bridge.rollbackPlugin(plugin, version ? { version } : {})),
+      }),
+    } : {}),
   };
 
   const sf = extras.siteFiles;
@@ -662,7 +698,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       inputSchema: z.object({ path: z.string(), fromLine: z.number().int().min(1).optional(), maxLines: z.number().int().min(1).max(3000).optional() }),
       execute: async ({ path, fromLine, maxLines }) => safe(() => sf.read(path, fromLine, maxLines)),
     }),
-    ...(extras.allowThemeWrites ? {
+    ...(extras.allowThemeWrites && fullAccess ? {
       edit_file: tool({
         description:
           "LIVE AT ONCE (theme files cannot be drafts, but the edit is recorded in the site history like every change: revert_change undoes it, Discard all and resets put the file back): edit a theme file by replacing ONE exact, unique snippet copied from read_file. Only when no draft change can do it (e.g. text hard-coded in a template). " +
@@ -728,17 +764,138 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       inputSchema: z.object({ name: z.string().max(200), input: z.any().optional().describe("Input matching the ability's input schema") }),
       execute: async ({ name, input }) => safe(async () => { const r = await abilities.run(name, input, true); return { ok: true, ability: r.ability.name, result: clip(r.result) }; }),
     }),
-    run_ability: tool({
-      description:
-        "Run an ability that CHANGES the site (create a product, update a field group, change a plugin setting ...). It goes LIVE at once: it is not a draft, " +
-        "it is not in the Livecrafts history and cannot be reverted from here - say so in reason, and prefer make_change whenever a kind reaches the same thing. " +
-        "Call ability_info first and send input exactly as its schema says. Needs approval.",
-      inputSchema: z.object({ name: z.string().max(200), input: z.any().optional(), reason: reasonSchema }),
-      execute: async ({ name, input }) => safe(async () => {
-        const r = await abilities.run(name, input);
-        return { ok: true, ability: r.ability.name, live: true, destructive: r.ability.destructive, result: clip(r.result),
-          note: "This ran live on the site. Check the page (screenshot / read_page) before you say it worked." };
+    ...(fullAccess ? {
+      run_ability: tool({
+        description:
+          "Run an ability that CHANGES the site (create a product, update a field group, change a plugin setting ...). It goes LIVE at once: it is not a draft, " +
+          "it is not in the Livecrafts history and cannot be reverted from here - say so in reason, and prefer make_change whenever a kind reaches the same thing. " +
+          "Call ability_info first and send input exactly as its schema says. Needs approval.",
+        inputSchema: z.object({ name: z.string().max(200), input: z.any().optional(), reason: reasonSchema }),
+        execute: async ({ name, input }) => safe(async () => {
+          const r = await abilities.run(name, input);
+          return { ok: true, ability: r.ability.name, live: true, destructive: r.ability.destructive, result: clip(r.result),
+            note: "This ran live on the site. Check the page (screenshot / read_page) before you say it worked." };
+        }),
       }),
+    } : {}),
+  } : {};
+
+  // ---- external reference ingestion: public URLs, Figma designs, and uploaded documents
+  const externalTools = {
+    fetch_url: tool({
+      description: "Scrape an external public reference URL (e.g. a competitor or inspiration page) to extract its title, headings, sections, color palette, fonts, links, and body text.",
+      inputSchema: z.object({ url: z.string().url() }),
+      execute: async ({ url }) => safe(() => scrapeExternalUrl(url)),
+    }),
+    screenshot_url: tool({
+      description: "Take a screenshot of an external public reference URL (desktop or mobile) so you can visually inspect its layout before recreating or designing a page.",
+      inputSchema: z.object({ url: z.string().url(), device: deviceSchema }),
+      execute: async ({ url, device }) => safe(async () => {
+        const r = await screenshotExternalUrl(url, device ?? "desktop");
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `Reference URL ${r.url} (${r.device})` };
+      }),
+    }),
+    read_figma: tool({
+      description: "Read a Figma design URL (frame tree, text content, colors, typography, and rendered PNG image). Requires FIGMA_TOKEN on the backend.",
+      inputSchema: z.object({ url: z.string().url() }),
+      execute: async ({ url }) => safe(() => readFigma(url, { files, fetchImpl: extras.fetchImpl })),
+    }),
+    read_document: tool({
+      description: "List or read uploaded project documents (PDF/DOCX/TXT) or attached chat documents by id, with optional offset/limit or keyword search.",
+      inputSchema: z.object({
+        docId: z.string().optional().describe("Document id (doc_...) or attached file id (file_...). Omit to list project documents."),
+        offset: z.number().int().min(0).default(0).describe("Character offset when paging a long document"),
+        limit: z.number().int().min(500).max(30_000).default(12_000),
+      }),
+      execute: async ({ docId, offset, limit }) => safe(async () => {
+        if (!docId) {
+          if (!extras.projectId) return { ok: true, documents: [], note: "No projectId in this session; pass a specific doc_... or file_... id." };
+          return { ok: true, documents: documents.forProject(extras.projectId).map((d) => ({ id: d.id, filename: d.filename, status: d.status, tasks: d.tasks?.length ?? 0 })) };
+        }
+        if (docId.startsWith("file_")) {
+          const text = files.textOf(docId);
+          return { ok: true, id: docId, totalChars: text.length, offset, text: text.slice(offset, offset + limit) };
+        }
+        const doc = documents.get(docId);
+        if (!doc) return { ok: false, error: `Unknown document "${docId}".` };
+        const text = documents.textOf(docId);
+        return { ok: true, id: doc.id, filename: doc.filename, status: doc.status, tasks: doc.tasks, totalChars: text.length, offset, text: text.slice(offset, offset + limit) };
+      }),
+    }),
+    web_search: tool({
+      description: "Search the web for WordPress documentation, plugin docs, schema specs, or reference information.",
+      inputSchema: z.object({ query: z.string().min(2).max(200), limit: z.number().int().min(1).max(15).default(6) }),
+      execute: async ({ query, limit }) => safe(() => webSearch(query, limit, extras.fetchImpl)),
+    }),
+  };
+
+  // ---- universal WordPress admin & interactive Playwright control (owner / developer full-access mode)
+  const browserKey = `${extras.siteId ?? "default"}:${extras.ref?.() || "session"}`;
+  const universalTools = fullAccess ? {
+    wp_option_get: tool({
+      description: "Read any WordPress wp_options entry (e.g. blogname, permalink_structure, elementor_disable_color_schemes, plugin settings).",
+      inputSchema: z.object({ name: z.string().min(1).max(191) }),
+      execute: async ({ name }) => safe(() => bridge.getOption(name)),
+    }),
+    wp_option_set: tool({
+      description: "LIVE AT ONCE: update (or delete with null) a WordPress wp_options entry. Protected core options (siteurl, home, active_plugins) are blocked. Needs approval.",
+      inputSchema: z.object({ name: z.string().min(1).max(191), value: z.any().describe("New option value (string, number, boolean, object/array, or null to delete)"), reason: reasonSchema }),
+      execute: async ({ name, value }) => safe(() => bridge.setOption(name, value)),
+    }),
+    wp_rest_read: tool({
+      description: "Call any WordPress REST API GET route internally (e.g. /wp/v2/settings, /wc/v3/products, /elementor/v1/globals, /wp-json routes).",
+      inputSchema: z.object({ route: z.string().min(2).max(300), query: z.record(z.string(), z.any()).optional() }),
+      execute: async ({ route, query }) => safe(() => bridge.wpRest("GET", route, { query })),
+    }),
+    wp_rest_write: tool({
+      description: "LIVE AT ONCE: call any WordPress REST API POST/PUT/PATCH/DELETE route internally (WooCommerce, ACF, Yoast, Elementor, core settings). Needs approval.",
+      inputSchema: z.object({
+        method: z.enum(["POST", "PUT", "PATCH", "DELETE"]),
+        route: z.string().min(2).max(300),
+        query: z.record(z.string(), z.any()).optional(),
+        body: z.record(z.string(), z.any()).optional(),
+        reason: reasonSchema,
+      }),
+      execute: async ({ method, route, query, body }) => safe(() => bridge.wpRest(method, route, { query, body })),
+    }),
+    wp_cli: tool({
+      description: "LIVE AT ONCE: run a WP-CLI command on the WordPress server (when `wp` CLI and proc_open are available), e.g. 'cache flush', 'rewrite flush', 'elementor flush_css'. Needs approval.",
+      inputSchema: z.object({ command: z.string().min(2).max(400), reason: reasonSchema }),
+      execute: async ({ command }) => safe(() => bridge.wpCli(command)),
+    }),
+    browser_open: tool({
+      description: "Open a URL in a stateful Playwright browser session (your site's wp-admin or a public page), returning interactive elements and a screenshot.",
+      inputSchema: z.object({ url: z.string().url(), device: deviceSchema }),
+      execute: async ({ url, device }) => safe(async () => {
+        const r = await interactiveOpen(browserKey, url, extras.siteUrl || bridge.homeUrl, device ?? "desktop");
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `Browser: ${r.url}` };
+      }),
+    }),
+    browser_click: tool({
+      description: "Click an element by CSS/Playwright selector in the open interactive browser session and return the updated page + screenshot. Needs approval.",
+      inputSchema: z.object({ selector: z.string().min(1).max(300), reason: reasonSchema }),
+      execute: async ({ selector }) => safe(async () => {
+        const r = await interactiveClick(browserKey, selector);
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `After click (${selector}): ${r.url}` };
+      }),
+    }),
+    browser_fill: tool({
+      description: "Fill an input/textarea by CSS/Playwright selector in the open interactive browser session (optionally press Enter). Needs approval.",
+      inputSchema: z.object({ selector: z.string().min(1).max(300), value: z.string().max(5000), submit: z.boolean().default(false), reason: reasonSchema }),
+      execute: async ({ selector, value, submit }) => safe(async () => {
+        const r = await interactiveFill(browserKey, selector, value, !!submit);
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `After fill (${selector}): ${r.url}` };
+      }),
+    }),
+    browser_eval: tool({
+      description: "Run read-only JavaScript inside the open interactive browser session to inspect computed styles, DOM state, or JS globals.",
+      inputSchema: z.object({ script: z.string().min(1).max(4000) }),
+      execute: async ({ script }) => safe(() => interactiveEval(browserKey, script)),
+    }),
+    browser_close: tool({
+      description: "Close the interactive Playwright browser session.",
+      inputSchema: z.object({}),
+      execute: async () => safe(() => interactiveClose(browserKey)),
     }),
   } : {};
 
@@ -829,7 +986,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   const componentTools = makeComponentTools({ bridge, safe, postIdOf, checked, changeView, parseValue, ref, pageUrl: () => extras.pageUrl?.(), skillsLoaded, design: extras.browser?.design ? (url?: string) => extras.browser!.design!({ url, device: "desktop" }) as Promise<any> : undefined,
     screenshot: extras.browser?.screenshot ? (a: { url?: string; selector?: string; device?: Device; view?: "draft" | "live" }) => extras.browser!.screenshot!(a) as Promise<any> : undefined });
 
-  return inOrder({ ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools });
+  return inOrder({ ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools });
 }
 
 /**
@@ -861,7 +1018,7 @@ export function inOrder<T extends Record<string, any>>(tools: T): T {
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file", "update_plugin", "rollback_plugin", "run_ability",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", "browser_click", "browser_fill",
 ] as const;
 
 /** Tools that change the site (they create history entries). */

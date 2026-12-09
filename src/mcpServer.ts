@@ -1,0 +1,130 @@
+import fs from "node:fs";
+import path from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { config } from "./config.js";
+import { Bridge, htmlToText } from "./bridge.js";
+import { FileStore } from "./files.js";
+import { hostinger } from "./hostinger.js";
+import { secrets } from "./secrets.js";
+import { combineRemotes, pluginFiles, SiteFiles } from "./sitefiles.js";
+import { analyzeDesign, inspectElement, readPage, screenshotPage } from "./browser.js";
+import { makeTools } from "./tools.js";
+import { Verifier } from "./verify.js";
+import { Skills } from "./skills.js";
+import { defaultSpeedRuns } from "./pagespeed.js";
+import { loadImage } from "./vision.js";
+import { JsonStore } from "./store.js";
+import type { Site } from "./types.js";
+
+/**
+ * Livecrafts MCP Server (stdio):
+ * Exposes all Livecrafts WordPress, Browser, PageSpeed, Plugin, File, Option, WP-REST, WP-CLI,
+ * Figma, and URL-scraping tools to external MCP clients (Antigravity, Claude Code, Cursor, Codex).
+ */
+
+export function resolveMcpSite(argv = process.argv.slice(2)): Site {
+  const envUrl = process.env.LC_SITE_URL?.trim();
+  const envUser = process.env.LC_WP_USER?.trim();
+  const envPass = process.env.LC_WP_APP_PASSWORD?.trim();
+  if (envUrl && envUser && envPass) {
+    return { id: process.env.LC_SITE_ID?.trim() || "mcp_env", name: new URL(envUrl).hostname, url: envUrl.replace(/\/+$/, ""), username: envUser, appPassword: envPass, createdAt: "" };
+  }
+  const argIdx = argv.indexOf("--site");
+  const want = (argIdx !== -1 ? argv[argIdx + 1] : undefined) || process.env.LC_SITE_ID?.trim();
+  const store = new JsonStore<Site>(path.join(config.dataDir, "sites"));
+  const all = store.list();
+  if (!all.length) {
+    throw new Error("No WordPress site found. Set LC_SITE_URL, LC_WP_USER, LC_WP_APP_PASSWORD in env or connect a site in Livecrafts first.");
+  }
+  if (want) {
+    const hit = all.find((s) => s.id === want || s.url === want.replace(/\/+$/, "") || s.name === want);
+    if (!hit) throw new Error(`Site "${want}" not found in ${path.join(config.dataDir, "sites")}.`);
+    return hit;
+  }
+  return all[0];
+}
+
+export function createLivecraftsMcpServer(site: Site, opts: { allowThemeWrites?: boolean } = {}) {
+  const server = new McpServer({ name: "livecrafts", version: "1.0.0" });
+  const files = new FileStore();
+  const bridge = new Bridge(site);
+  const hg = secrets.hostingerToken() ? hostinger : null;
+  const remote = combineRemotes(pluginFiles(bridge), hg ? hg.filesFor(site) : null);
+  const siteFiles = new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, ref: () => "mcp" });
+  const skills = new Skills();
+  const tok = () => bridge.previewToken().then((r) => r.token);
+  const optTok = () => tok().catch(() => undefined);
+
+  const browser = {
+    inspect: async (a: any) => inspectElement(site.url, a, { preview: await optTok() }),
+    screenshot: async (a: any) => screenshotPage(site.url, a, { preview: await optTok() }),
+    design: async (a: any) => analyzeDesign(site.url, a, { preview: await optTok() }),
+    read: async (a: any) => (a.view === "live" ? readPage(site.url, a) : readPage(site.url, a, { preview: await optTok() })),
+  };
+
+  const verifier = config.verifyChanges
+    ? new Verifier({
+        siteUrl: site.url,
+        previewToken: tok,
+        liveText: async (url) => {
+          const u = bridge.assertSameOrigin(url);
+          u.searchParams.set("lcv", String(Date.now()));
+          const res = await fetch(u, { signal: AbortSignal.timeout(config.bridgeTimeoutMs), redirect: "follow" });
+          return htmlToText(await res.text());
+        },
+      })
+    : null;
+
+  const tools = makeTools(bridge, files, {
+    siteFiles,
+    allowThemeWrites: opts.allowThemeWrites ?? config.allowThemeWrites,
+    hostinger: hg,
+    browser,
+    verifier,
+    skills,
+    planTool: false,
+    layoutPicker: false,
+    ref: () => "mcp",
+    speed: defaultSpeedRuns(),
+    siteId: site.id,
+    siteUrl: site.url,
+    role: "owner",
+  });
+
+  // Skip interactive chat-only UI forms (ask_person / offer_layouts) when running as an MCP server.
+  const skip = new Set(["ask_person", "offer_layouts", "propose_plan"]);
+  const registeredNames: string[] = [];
+
+  for (const [name, t] of Object.entries(tools)) {
+    if (skip.has(name) || !t || typeof (t as any).execute !== "function") continue;
+    registeredNames.push(name);
+    server.registerTool(
+      name,
+      { description: String((t as any).description ?? name), inputSchema: (t as any).inputSchema },
+      async (args: any) => {
+        const res = await (t as any).execute(args ?? {}, {});
+        const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
+          { type: "text", text: JSON.stringify(res, null, 2) },
+        ];
+        if (res && typeof res === "object" && typeof res.imageForModel === "string") {
+          const img = loadImage(res.imageForModel, files);
+          if ("data" in img) {
+            content.push({ type: "image", data: Buffer.from(img.data).toString("base64"), mimeType: img.mediaType });
+          }
+        }
+        return { content, isError: res?.ok === false };
+      },
+    );
+  }
+
+  return { server, registeredNames };
+}
+
+const isMain = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url));
+if (isMain) {
+  const site = resolveMcpSite();
+  const { server } = createLivecraftsMcpServer(site);
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}

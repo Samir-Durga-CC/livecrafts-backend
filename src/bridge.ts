@@ -127,6 +127,27 @@ export class Bridge {
   rollbackPlugin(plugin: string, to: { backup?: string; version?: string } = {}) {
     return this.request<PluginActionResult>("POST", "livecrafts/v1/plugins/rollback", { json: { plugin, ...to }, timeoutMs: 300_000 });
   }
+  installPlugin(slug: string, activate = false) {
+    return this.request<any>("POST", "livecrafts/v1/plugins/install", { json: { slug, activate }, timeoutMs: 300_000 });
+  }
+  activatePlugin(plugin: string) {
+    return this.request<any>("POST", "livecrafts/v1/plugins/activate", { json: { plugin }, timeoutMs: 60_000 });
+  }
+  deactivatePlugin(plugin: string) {
+    return this.request<any>("POST", "livecrafts/v1/plugins/deactivate", { json: { plugin }, timeoutMs: 60_000 });
+  }
+  getOption(name: string) {
+    return this.request<any>("GET", "livecrafts/v1/option", { query: { name } });
+  }
+  setOption(name: string, value: unknown, autoload?: boolean) {
+    return this.request<any>("POST", "livecrafts/v1/option", { json: { name, value, ...(autoload === undefined ? {} : { autoload }) } });
+  }
+  wpRest(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", route: string, opts: { query?: Record<string, unknown>; body?: Record<string, unknown> } = {}) {
+    return this.request<any>("POST", "livecrafts/v1/wp-rest", { json: { method, route, query: opts.query, body: opts.body }, timeoutMs: 60_000 });
+  }
+  wpCli(command: string) {
+    return this.request<any>("POST", "livecrafts/v1/wp-cli", { json: { command }, timeoutMs: 120_000 });
+  }
   /** Every editable value of a page (ACF, Elementor) + the Elementor outline. view "draft" (default) = what editors see. */
   map(args: { url?: string; post?: number; view?: "draft" | "live" }) { return this.request("GET", "livecrafts/v1/map", { query: { url: args.url, post: args.post, view: args.view } }); }
   readTarget(target: string) { return this.request("GET", "livecrafts/v1/debug/target", { query: { targetId: target } }); }

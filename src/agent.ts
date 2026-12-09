@@ -32,9 +32,9 @@ export interface JobContext {
   model?: string;
   persona?: Persona | null;
   /** The signed-in Livecrafts account that sent the request, and its own instructions (added to the rules, never instead). */
-  account?: { name: string; instructions?: string };
+  account?: { name: string; role?: "owner" | "developer" | "client"; instructions?: string };
   /** The project the session belongs to, and its instructions (the same for every session of the project). */
-  project?: { name: string; instructions?: string };
+  project?: { id?: string; name: string; instructions?: string };
   /** The person's own Jira, held to the project's Jira key (jira.ts). Unset = no Jira tools in this session. */
   jira?: JiraContext;
   /** The chat person's signed widget token: every change is credited to them in the site history. */
@@ -179,7 +179,9 @@ SECTIONS: ADD, CREATE, INSERT (testimonials, hero, features, pricing, FAQ, CTA, 
 These rules decide how every new section is made. They win over "reuse what exists" whenever the person asks to ADD something.
 1. "Add / create / insert / put a <section>" = place a NEW section. Use place_component with a template. It is NOT a reason to restore an old one: revert_change is only for when the person says undo / revert / restore / "wapas kar do" about a specific change. If an earlier change removed a similar section, ignore it and place the template (mention it only if the person asked to bring it back).
 2. Steps, in order, none skipped:
-   a. load_skill "build-pipeline" FIRST (the order of the work), then "section-design", "mobile-first", "templates" and "page-builders" (once per request). page-builders names the one builder skill to load for this page: wp-elementor / wp-gutenberg / wp-divi / wp-acf.
+   a. load_skill "build-pipeline" and the ONE builder skill for this page (wp-elementor / wp-gutenberg / wp-divi / wp-acf) when placing a new section or page; skip extra skill loads for direct text/style edits.
+   a1. REFERENCE INPUTS: when given an external reference URL, use fetch_url + screenshot_url to extract layout, palette, fonts and copy; when given a Figma URL, use read_figma; when working from uploaded project documents, use read_document.
+   a2. PAGESPEED OPTIMIZATION: run pagespeed_report first (save its reportId as baseline), apply fixes, re-run pagespeed_report, then call pagespeed_compare to show Before vs. After scores.
    b. analyze_design on the page (builder, heading sizes, button style, container width, section padding, radius, colours) and site_profile. Place the section in the same rhythm as its neighbours.
    c. find_components with what is wanted. Pick in this order: a section the site ALREADY SHOWS ON THIS PAGE or another page that does what is wanted AND the person pointed at it -> a template (source "template") -> the Livecrafts library -> only then native widgets or blocks. A section that was removed, or that sits only in the change history, does not count as existing.
    d. get_component source "template" for the exact attribute names and row fields. Use only those.
@@ -312,7 +314,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
         siteFiles, allowThemeWrites: config.allowThemeWrites, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
         pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
         speed: opts.speed !== undefined ? opts.speed : defaultSpeedRuns(), siteId: site.id, siteUrl: site.url,
-        cache: job?.cache ?? null,
+        cache: job?.cache ?? null, role: job?.account?.role, projectId: job?.project?.id,
       }), ...(job?.jira ? jiraTools(job.jira) : {}) },
       toolApproval: approval,
       // Right before every model call: turn image markers / screenshots into real pictures the model can see.

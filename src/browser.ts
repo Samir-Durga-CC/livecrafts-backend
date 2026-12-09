@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { config } from "./config.js";
+import { assertPublic } from "./net.js";
 import { newId } from "./store.js";
 import { measureComponent, type ComponentReport } from "./library/check.js";
 
@@ -517,4 +518,160 @@ export async function toWebp(buf: Buffer, mime: string): Promise<Buffer | null> 
     return out.length && out.length < buf.length * 1.2 ? out : null; // keep the original if WebP is not smaller
   } catch { return null; }
   finally { await ctx?.close().catch(() => {}); }
+}
+
+/**
+ * Scrape an external public reference URL using Playwright (rendered DOM, sections, palette, typography, text).
+ * Protected against SSRF via assertPublic().
+ */
+export async function scrapeExternalUrl(url: string) {
+  let u: URL;
+  try { u = new URL(url.trim()); } catch { throw new Error("Provide a valid http(s) URL."); }
+  await assertPublic(u);
+  const b = await getBrowser();
+  const ctx = await b.newContext({ viewport: DEVICES.desktop });
+  await ctx.addInitScript("window.__name = window.__name || ((f) => f);");
+  try {
+    const page = await ctx.newPage();
+    await page.goto(u.href, { waitUntil: "domcontentloaded", timeout: 25_000 });
+    await page.waitForTimeout(1200);
+    return await page.evaluate(() => {
+      const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+      const headings = [...document.querySelectorAll("h1,h2,h3")].slice(0, 30).map((h) => ({ tag: h.tagName.toLowerCase(), text: text(h).slice(0, 200) })).filter((h) => h.text);
+      const colors = new Set<string>(), fonts = new Set<string>();
+      for (const el of [document.body, ...[...document.querySelectorAll("h1,h2,p,a,button,header,section")].slice(0, 40)]) {
+        if (!el) continue;
+        const s = getComputedStyle(el);
+        if (s.color) colors.add(s.color);
+        if (s.backgroundColor && s.backgroundColor !== "rgba(0, 0, 0, 0)") colors.add(s.backgroundColor);
+        if (s.fontFamily) fonts.add(s.fontFamily.split(",")[0].replace(/["']/g, "").trim());
+      }
+      const sections = [...document.querySelectorAll("header,main > section,main > div > section,section,footer")].slice(0, 20).map((s, i) => ({
+        index: i,
+        tag: s.tagName.toLowerCase(),
+        heading: text(s.querySelector("h1,h2,h3")).slice(0, 120),
+        textPreview: text(s).slice(0, 300),
+      }));
+      const links = [...document.querySelectorAll("a[href]")].slice(0, 40).map((a) => ({ text: text(a).slice(0, 80), href: (a as HTMLAnchorElement).href })).filter((l) => l.text);
+      return {
+        ok: true,
+        url: location.href,
+        title: document.title,
+        description: document.querySelector('meta[name="description"]')?.getAttribute("content") ?? "",
+        fonts: [...fonts].slice(0, 12),
+        colors: [...colors].slice(0, 16),
+        headings,
+        sections,
+        links: links.slice(0, 25),
+        bodyText: (document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 12_000),
+      };
+    });
+  } finally { await ctx.close().catch(() => {}); }
+}
+
+/**
+ * Capture a screenshot of an external public reference URL (desktop or mobile) so the model can see its layout.
+ */
+export async function screenshotExternalUrl(url: string, device: Device = "desktop") {
+  let u: URL;
+  try { u = new URL(url.trim()); } catch { throw new Error("Provide a valid http(s) URL."); }
+  await assertPublic(u);
+  const b = await getBrowser();
+  const ctx = await b.newContext({ viewport: DEVICES[device] });
+  await ctx.addInitScript("window.__name = window.__name || ((f) => f);");
+  try {
+    const page = await ctx.newPage();
+    await page.goto(u.href, { waitUntil: "domcontentloaded", timeout: 25_000 });
+    await page.waitForTimeout(1200);
+    const dir = path.join(config.dataDir, "screens");
+    fs.mkdirSync(dir, { recursive: true });
+    const id = newId("shot");
+    await page.screenshot({ path: path.join(dir, id + ".png"), fullPage: false, timeout: 20_000 });
+    return { ok: true, screenshotId: id, device, url: page.url(), title: await page.title().catch(() => "") };
+  } finally { await ctx.close().catch(() => {}); }
+}
+
+/**
+ * Stateful interactive Playwright session for navigating, clicking, filling forms, and inspecting live DOM
+ * (e.g. wp-admin pages or web apps that have no REST/CLI equivalent). External hosts are SSRF-checked via
+ * assertPublic(); the connected WordPress site's own origin is always permitted.
+ */
+const interactiveSessions = new Map<string, { ctx: BrowserContext; page: Page }>();
+
+async function assertUrlAllowed(raw: string, siteUrl?: string): Promise<URL> {
+  let u: URL;
+  try { u = new URL(raw.trim()); } catch { throw new Error("Provide a valid http(s) URL."); }
+  const siteOrigin = siteUrl ? new URL(siteUrl + "/").origin : null;
+  if (!siteOrigin || u.origin !== siteOrigin) await assertPublic(u);
+  return u;
+}
+
+async function interactiveSnap(page: Page) {
+  const dir = path.join(config.dataDir, "screens");
+  fs.mkdirSync(dir, { recursive: true });
+  const id = newId("shot");
+  await page.screenshot({ path: path.join(dir, id + ".png"), fullPage: false, timeout: 20_000 });
+  const info = await page.evaluate(() => {
+    const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const interactive = [...document.querySelectorAll("a[href],button,input,select,textarea")].slice(0, 60).map((el, idx) => {
+      const h = el as HTMLInputElement;
+      return {
+        i: idx,
+        tag: el.tagName.toLowerCase(),
+        id: el.id || undefined,
+        name: h.name || undefined,
+        type: h.type || undefined,
+        text: (text(el) || h.placeholder || h.value || el.getAttribute("aria-label") || "").slice(0, 80),
+      };
+    });
+    return { title: document.title, url: location.href, interactive, textPreview: (document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 3000) };
+  });
+  return { ok: true, screenshotId: id, ...info };
+}
+
+export async function interactiveOpen(sessionKey: string, url: string, siteUrl?: string, device: Device = "desktop") {
+  const u = await assertUrlAllowed(url, siteUrl);
+  let sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) {
+    const b = await getBrowser();
+    const ctx = await b.newContext({ viewport: DEVICES[device] });
+    await ctx.addInitScript("window.__name = window.__name || ((f) => f);");
+    const page = await ctx.newPage();
+    sess = { ctx, page };
+    interactiveSessions.set(sessionKey, sess);
+  }
+  await sess.page.goto(u.href, { waitUntil: "domcontentloaded", timeout: 25_000 });
+  await sess.page.waitForTimeout(800);
+  return interactiveSnap(sess.page);
+}
+
+export async function interactiveClick(sessionKey: string, selector: string) {
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  await sess.page.locator(selector).first().click({ timeout: 10_000 });
+  await sess.page.waitForTimeout(800);
+  return interactiveSnap(sess.page);
+}
+
+export async function interactiveFill(sessionKey: string, selector: string, value: string, submit = false) {
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  const loc = sess.page.locator(selector).first();
+  await loc.fill(value, { timeout: 10_000 });
+  if (submit) { await loc.press("Enter"); await sess.page.waitForTimeout(800); }
+  return interactiveSnap(sess.page);
+}
+
+export async function interactiveEval(sessionKey: string, script: string) {
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  const result = await sess.page.evaluate((code: string) => (0, eval)(code), script);
+  return { ok: true, url: sess.page.url(), result };
+}
+
+export async function interactiveClose(sessionKey: string) {
+  const sess = interactiveSessions.get(sessionKey);
+  interactiveSessions.delete(sessionKey);
+  await sess?.ctx.close().catch(() => {});
+  return { ok: true };
 }

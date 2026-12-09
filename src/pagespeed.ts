@@ -299,6 +299,38 @@ export function summarize(r: SpeedReport) {
   };
 }
 
+/** Compare two finished PageSpeed runs (Before vs. After) across matching devices. */
+export function compareRuns(before: SpeedRun, after: SpeedRun) {
+  const devices = after.reports.map((a) => {
+    const b = before.reports.find((x) => x.device === a.device);
+    if (!b) return { device: a.device, note: "No baseline report for this device.", afterScores: a.scores };
+    const scoreDiff = (k: keyof SpeedReport["scores"]) => {
+      const bv = b.scores[k], av = a.scores[k];
+      return { before: bv, after: av, delta: bv !== null && av !== null ? av - bv : null };
+    };
+    const metrics = a.lab.map((am) => {
+      const bm = b.lab.find((x) => x.id === am.id);
+      const deltaMs = bm?.value != null && am.value != null ? Math.round(am.value - bm.value) : null;
+      return { id: am.id, name: am.name, before: bm?.display ?? "-", after: am.display, deltaMs };
+    });
+    const afterIds = new Set(a.fixes.map((f) => f.id));
+    const beforeIds = new Set(b.fixes.map((f) => f.id));
+    return {
+      device: a.device,
+      scores: {
+        performance: scoreDiff("performance"),
+        accessibility: scoreDiff("accessibility"),
+        bestPractices: scoreDiff("bestPractices"),
+        seo: scoreDiff("seo"),
+      },
+      metrics,
+      resolvedFixes: b.fixes.filter((f) => !afterIds.has(f.id)).map((f) => ({ id: f.id, title: f.title })),
+      remainingFixes: a.fixes.map((f) => ({ id: f.id, title: f.title, assistantCanFix: f.assistant, newIssue: !beforeIds.has(f.id) })),
+    };
+  });
+  return { beforeId: before.id, afterId: after.id, url: after.url, devices };
+}
+
 // ------------------------------------------------------------------------------------------------ runs + history
 
 export interface SpeedDeps { apiKey: () => string; google?: typeof runGoogle; local?: typeof runLocal; fetchImpl?: typeof fetch }
