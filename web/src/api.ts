@@ -346,7 +346,15 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
         break;
       }
       case "error": items.push({ kind: "error", seq: e.seq, text: String(d.error ?? "Something went wrong.") }); break;
-      // "status" and "done" only drive the status pill; the final text already arrived as an assistant message.
+      case "status": {
+        // A job that ended (stopped, failed, interrupted by a server restart) never sends tool_end for the step it was
+        // in, so that step would spin forever. Once the job is over, nothing is running any more.
+        if (d.status === "paused" || d.status === "completed" || d.status === "failed" || d.status === "interrupted") {
+          for (const it of items) if (it.kind === "tool" && it.state === "running") { it.state = "failed"; it.error = "Stopped before it finished."; }
+        }
+        break;
+      }
+      // "done" only drives the status pill; the final text already arrived as an assistant message.
     }
   }
   return items;

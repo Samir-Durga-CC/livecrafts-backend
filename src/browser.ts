@@ -35,12 +35,27 @@ async function launch(): Promise<Browser> {
     return chromium.connectOverCDP(process.env.LC_BROWSER_WS_ENDPOINT);
   }
   const tries: Array<() => Promise<Browser>> = [];
-  if (process.env.LC_BROWSER_PATH) tries.push(() => chromium.launch({ executablePath: process.env.LC_BROWSER_PATH, headless: true }));
-  tries.push(() => chromium.launch({ channel: "msedge", headless: true }), () => chromium.launch({ channel: "chrome", headless: true }), () => chromium.launch({ headless: true }));
+  // Short timeouts: Playwright's default is 180s per launch, so a browser that hangs while starting would stall every
+  // browser tool (and Stop) for minutes before the connector fallback is even tried.
+  const timeout = 20_000;
+  if (process.env.LC_BROWSER_PATH) tries.push(() => chromium.launch({ executablePath: process.env.LC_BROWSER_PATH, headless: true, timeout }));
+  tries.push(() => chromium.launch({ channel: "msedge", headless: true, timeout }), () => chromium.launch({ channel: "chrome", headless: true, timeout }), () => chromium.launch({ headless: true, timeout }));
   let last: unknown;
   for (const t of tries) { try { return await t(); } catch (e) { last = e; } }
+  // Printed to stdout on purpose: on Hostinger the runtime log is the only place this is visible from outside.
+  const say = (msg: string) => console.log(`[browser pid ${process.pid}] ${msg}`);
+  say(`no local browser (${String((last as Error)?.message ?? last).split("\n")[0].slice(0, 160)}); connector connected=${connector.connected()} hasBrowser=${connector.hasBrowser()}`);
   if (connector.hasBrowser()) {
-    return chromium.connectOverCDP(await connector.cdpHttpUrl());
+    try {
+      const url = await connector.cdpHttpUrl();
+      say(`tunnel at ${url}, connecting over CDP`);
+      const b = await chromium.connectOverCDP(url, { timeout: 30_000 });
+      say("connected to Chrome on the person's computer");
+      return b;
+    } catch (e) {
+      say(`tunnel failed: ${String((e as Error)?.stack ?? e).slice(0, 600)}`);
+      throw e;
+    }
   }
   throw new Error("No browser available for page checks. Install Microsoft Edge or Google Chrome, set LC_BROWSER_PATH, or connect your computer (Integrations -> Your computer). (" + String((last as Error)?.message ?? last).split("\n")[0] + ")");
 }
