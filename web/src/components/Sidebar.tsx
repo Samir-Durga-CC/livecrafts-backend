@@ -45,6 +45,8 @@ export function Sidebar(p: SidebarProps) {
 
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
   const matches = (j: JobSummary) => titleOf(j, p.titles).toLowerCase().includes(q.toLowerCase());
+  // Active running/queued/approval jobs sit right up top so background work is immediately visible.
+  const activeJobs = p.jobs.filter((j) => (j.status === "running" || j.status === "queued" || j.status === "waiting_approval") && (!q || matches(j)));
   // Sessions under their project, newest first; pinned ones also sit on top, across projects.
   const byProject = useMemo(() => {
     const m = new Map<string, JobSummary[]>();
@@ -91,6 +93,12 @@ export function Sidebar(p: SidebarProps) {
           <span className="grow" />
           {!client && <button className="ghost-icon sm" title="New project" onClick={p.onNewProject}><Icon.Plus size={15} /></button>}
         </div>
+        {activeJobs.length > 0 && (
+          <div className="group">
+            <div className="group-head static"><span className="dot running" /><span>Running ({activeJobs.length})</span></div>
+            {activeJobs.map((j) => <Session key={`active-${j.id}`} j={j} {...p} />)}
+          </div>
+        )}
         {pinnedJobs.length > 0 && (
           <div className="group">
             <div className="group-head static"><Icon.Pin size={12} /><span>Pinned</span></div>

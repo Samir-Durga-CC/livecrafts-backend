@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Livecrafts — Image Lab</title>
+  <style>
+    :root { --bg: #141517; --card: #1d1f22; --border: #2e3238; --text: #f3f4f6; --muted: #9ca3af; --accent: #84cc16; --accent-dark: #1a2e05; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 24px; }
+    .wrap { max-width: 1140px; margin: 0 auto; display: grid; gap: 20px; grid-template-columns: 430px 1fr; }
+    @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+    label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin: 12px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+    input, select, textarea { width: 100%; background: #111214; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 9px 11px; font: inherit; font-size: 13px; }
+    textarea { min-height: 100px; resize: vertical; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    button { border: 0; border-radius: 8px; padding: 9px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .btn-primary { background: var(--accent); color: var(--accent-dark); width: 100%; margin-top: 14px; padding: 11px; }
+    .btn-primary:disabled { opacity: .5; cursor: wait; }
+    .btn-ghost { background: #26292e; color: var(--text); white-space: nowrap; }
+    .thumbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+    .thumb { position: relative; aspect-ratio: 1; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: #111214; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .thumb button { position: absolute; top: 3px; right: 3px; background: rgba(0,0,0,.75); color: #fff; padding: 2px 6px; font-size: 11px; border-radius: 6px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip { background: #26292e; color: #d1d5db; font-size: 11px; padding: 5px 9px; border-radius: 99px; cursor: pointer; border: 1px solid transparent; }
+    .chip:hover { border-color: var(--accent); }
+    .preview-box { min-height: 480px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px dashed var(--border); border-radius: 10px; background: #111214; overflow: hidden; position: relative; padding: 12px; }
+    .preview-box img { max-width: 100%; max-height: 540px; border-radius: 8px; }
+    .meta { margin-top: 12px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 14px; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; background: #26292e; color: #bef264; }
+    .err { color: #fca5a5; font-size: 13px; margin-top: 10px; white-space: pre-wrap; }
+    .ok { color: #86efac; font-size: 13px; margin-top: 10px; }
+    .hint { font-size: 11px; color: var(--muted); margin-top: 5px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Livecrafts Image Lab</h1>
+      <p class="sub">Test free AI image providers, device mockups, or Gemini image models side-by-side.</p>
+
+      <div id="statusBadge" class="badge">Checking config...</div>
+
+      <label>Provider</label>
+      <select id="provider" onchange="onProviderChange()">
+        <option value="pollinations">Pollinations AI (Free · No API Key)</option>
+        <option value="huggingface">Hugging Face Inference (Free Tier · HF_TOKEN)</option>
+        <option value="cloudflare">Cloudflare Workers AI (Free Tier · 10k neurons/day)</option>
+        <option value="mockup">Studio Mockup (Free · Pixel-Sharp Screenshots)</option>
+        <option value="gemini">Google Gemini (Paid Tier · Image Gen &amp; Edit)</option>
+      </select>
+
+      <div id="cfAccWrap" style="display:none;">
+        <label>Cloudflare Account ID</label>
+        <input id="cfAccountId" placeholder="Optional if CLOUDFLARE_ACCOUNT_ID is in .env" />
+      </div>
+
+      <div id="keyWrap" style="display:none;">
+        <label id="keyLabel">API Key / Token (optional if set in .env)</label>
+        <input id="apiKey" type="password" placeholder="Leave blank to use .env" />
+      </div>
+
+      <label id="modelLabel">Model / Preset</label>
+      <div class="row">
+        <select id="model"></select>
+        <button id="listBtn" class="btn-ghost" type="button" style="display:none;" onclick="listGeminiModels()">List Models</button>
+      </div>
+      <div id="providerHint" class="hint"></div>
+
+      <div id="uploadWrap">
+        <label>Input Screenshots / Reference Images (optional for AI, required for Mockup)</label>
+        <input id="files" type="file" accept="image/*" multiple onchange="addFiles(this.files)" />
+        <div id="thumbs" class="thumbs"></div>
+      </div>
+
+      <label id="promptLabel">Prompt</label>
+      <textarea id="prompt" placeholder="Describe the illustration, photo, or mockup title..."></textarea>
+      <div class="presets">
+        <span class="chip" onclick="usePreset('tech')">Modern SaaS hero photo</span>
+        <span class="chip" onclick="usePreset('retail')">Retail store AI analytics photo</span>
+        <span class="chip" onclick="usePreset('mockup')">Device mockup title</span>
+      </div>
+
+      <button id="genBtn" class="btn-primary" type="button" onclick="generate()">Generate Image</button>
+      <div id="msg"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+        <strong>Output</strong>
+        <div class="row">
+          <button id="dlBtn" class="btn-ghost" type="button" style="display:none" onclick="downloadImg()">Download</button>
+          <button id="wpBtn" class="btn-ghost" type="button" style="display:none" onclick="uploadWp()">Upload to WP Media</button>
+        </div>
+      </div>
+      <div id="preview" class="preview-box">
+        <span style="color:var(--muted);font-size:13px;">Generated image will appear here</span>
+      </div>
+      <div id="meta" class="meta"></div>
+    </div>
+  </div>
+
+  <script>
+    const inputs = [];
+    let lastResult = null;
+    let wpEnabled = false;
+
+    const PROVIDERS = {
+      pollinations: {
+        models: ["flux", "turbo"],
+        needKey: false,
+        hint: "Zero-key text-to-image for quick free testing (rate-limited by Pollinations).",
+      },
+      huggingface: {
+        models: ["black-forest-labs/FLUX.1-schnell", "stabilityai/stable-diffusion-xl-base-1.0"],
+        needKey: true,
+        keyLabel: "HF_TOKEN (huggingface.co/settings/tokens)",
+        hint: "Free Hugging Face serverless inference credits. Set HF_TOKEN in .env or paste above.",
+      },
+      cloudflare: {
+        models: ["@cf/black-forest-labs/flux-1-schnell", "@cf/stabilityai/stable-diffusion-xl-base-1.0", "@cf/bytedance/stable-diffusion-xl-lightning"],
+        needKey: true,
+        needCfAcc: true,
+        keyLabel: "CLOUDFLARE_API_TOKEN (Workers AI Read/Run)",
+        hint: "Free 10,000 neurons/day (~thousands of FLUX schnell images/month) with no credit card.",
+      },
+      mockup: {
+        models: ["angled-devices", "front-devices", "mobile-desk", "3col-collage", "diagonal-grid", "card"],
+        needKey: false,
+        hint: "Free built-in Playwright studio renderer (same engine as Livecrafts create_mockup): upload 1–6 screenshots above to build pixel-sharp WebP mockups.",
+      },
+      gemini: {
+        models: ["auto", "gemini-2.5-flash-image", "gemini-3.1-flash-image", "gemini-3-pro-image-preview"],
+        needKey: true,
+        listBtn: true,
+        keyLabel: "GEMINI_API_KEY (requires Tier 1 / Cloud Billing enabled)",
+        hint: "Supports both text-to-image and image-to-image (requires Google Cloud Billing linked; Free Tier quota is 0).",
+      },
+    };
+
+    const PRESETS = {
+      tech: "Minimalist modern SaaS analytics workspace in soft natural daylight, warm concrete desk, laptop on clean surface, editorial photography, no text or watermarks",
+      retail: "Modern retail boutique interior with warm architectural lighting and subtle ceiling CCTV camera, editorial photography, clean dark charcoal tones on top right, no text",
+      mockup: "Live Footfall & Crowd Analytics on Existing CCTV",
+    };
+    function usePreset(k) { document.getElementById("prompt").value = PRESETS[k]; }
+
+    function onProviderChange() {
+      const p = document.getElementById("provider").value;
+      const cfg = PROVIDERS[p];
+      document.getElementById("keyWrap").style.display = cfg.needKey ? "block" : "none";
+      document.getElementById("cfAccWrap").style.display = cfg.needCfAcc ? "block" : "none";
+      document.getElementById("listBtn").style.display = cfg.listBtn ? "inline-block" : "none";
+      if (cfg.keyLabel) document.getElementById("keyLabel").textContent = cfg.keyLabel;
+      document.getElementById("providerHint").textContent = cfg.hint;
+      document.getElementById("promptLabel").textContent = p === "mockup" ? "Title / Card Caption (optional)" : "Prompt";
+      document.getElementById("model").innerHTML = cfg.models.map(m => `<option value="${m}">${m}</option>`).join("");
+    }
+    onProviderChange();
+
+    async function init() {
+      const r = await fetch("/api/status").then(x => x.json());
+      wpEnabled = r.hasSite;
+      const parts = [];
+      if (r.hasHfToken) parts.push("HF_TOKEN ready");
+      if (r.hasCloudflare) parts.push("Cloudflare AI ready");
+      if (r.hasGeminiKey) parts.push("GEMINI_API_KEY ready");
+      if (!parts.length) parts.push("Pollinations & Studio Mockup ready (no key needed)");
+      if (r.hasSite) parts.push(`WP: ${r.siteUrl}`);
+      document.getElementById("statusBadge").textContent = parts.join(" · ");
+    }
+    init();
+
+    function addFiles(fileList) {
+      for (const f of fileList) {
+        if (inputs.length >= 6) break;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = String(reader.result);
+          const m = res.match(/^data:([^;]+);base64,(.+)$/);
+          if (m) { inputs.push({ name: f.name, mime: m[1], data: m[2], url: res }); renderThumbs(); }
+        };
+        reader.readAsDataURL(f);
+      }
+    }
+    function removeInput(i) { inputs.splice(i, 1); renderThumbs(); }
+    function renderThumbs() {
+      document.getElementById("thumbs").innerHTML = inputs.map((im, i) =>
+        `<div class="thumb"><img src="${im.url}" alt="${im.name}" /><button type="button" onclick="removeInput(${i})">×</button></div>`
+      ).join("");
+    }
+
+    async function listGeminiModels() {
+      const msg = document.getElementById("msg");
+      msg.className = ""; msg.textContent = "Checking models for your Gemini key...";
+      const r = await fetch("/api/models", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey: document.getElementById("apiKey").value }),
+      }).then(x => x.json());
+      if (!r.ok) { msg.className = "err"; msg.textContent = r.error; return; }
+      const sel = document.getElementById("model");
+      sel.innerHTML = `<option value="auto">auto</option>` + r.models.map(m => `<option value="${m.name}">${m.name}</option>`).join("");
+      msg.className = "ok"; msg.textContent = `Found ${r.models.length} image-capable model(s) on your Gemini key.`;
+    }
+
+    async function generate() {
+      const btn = document.getElementById("genBtn");
+      const msg = document.getElementById("msg");
+      btn.disabled = true; msg.className = ""; msg.textContent = "Generating...";
+      try {
+        const r = await fetch("/api/generate", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            provider: document.getElementById("provider").value,
+            cfAccountId: document.getElementById("cfAccountId").value,
+            apiKey: document.getElementById("apiKey").value,
+            model: document.getElementById("model").value,
+            prompt: document.getElementById("prompt").value,
+            images: inputs.map(x => ({ mime: x.mime, data: x.data })),
+          }),
+        }).then(x => x.json());
+        if (!r.ok) { msg.className = "err"; msg.textContent = r.error; return; }
+        lastResult = r;
+        document.getElementById("preview").innerHTML = `<img id="outImg" src="${r.dataUrl}" />`;
+        const img = document.getElementById("outImg");
+        img.onload = () => {
+          document.getElementById("meta").innerHTML = `<span>Model: <b>${r.model}</b></span><span>Time: <b>${(r.ms/1000).toFixed(2)}s</b></span><span>Size: <b>${img.naturalWidth}×${img.naturalHeight}</b> (${Math.round(r.bytes/1024)} KB)</span>${r.text ? `<span>Note: ${r.text}</span>` : ""}`;
+        };
+        document.getElementById("dlBtn").style.display = "inline-block";
+        if (wpEnabled) document.getElementById("wpBtn").style.display = "inline-block";
+        msg.className = "ok"; msg.textContent = "Done!";
+      } finally { btn.disabled = false; }
+    }
+
+    function downloadImg() {
+      if (!lastResult) return;
+      const a = document.createElement("a");
+      a.href = lastResult.dataUrl;
+      const ext = lastResult.mime.includes("webp") ? "webp" : lastResult.mime.includes("jpeg") ? "jpg" : "png";
+      a.download = `image-lab-${lastResult.model.replace(/[^a-z0-9_-]+/gi, "-")}.${ext}`;
+      a.click();
+    }
+
+    async function uploadWp() {
+      if (!lastResult) return;
+      const msg = document.getElementById("msg");
+      msg.className = ""; msg.textContent = "Uploading to WordPress Media Library...";
+      const ext = lastResult.mime.includes("webp") ? "webp" : lastResult.mime.includes("jpeg") ? "jpg" : "png";
+      const r = await fetch("/api/upload-wp", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataUrl: lastResult.dataUrl, filename: `image-lab-output.${ext}`, title: "Image Lab Output", alt: "Generated via Livecrafts Image Lab" }),
+      }).then(x => x.json());
+      if (!r.ok) { msg.className = "err"; msg.textContent = r.error; return; }
+      msg.className = "ok"; msg.textContent = `Uploaded to WordPress! Media ID: ${r.id} (${r.url})`;
+    }
+  </script>
+</body>
+</html>

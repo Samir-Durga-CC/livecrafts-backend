@@ -20,6 +20,16 @@ const DOING: Record<string, string> = {
   view_image: "Looking at the image", create_file: "Creating a theme file", load_skill: "Reading WordPress guidelines",
   list_changes: "Checking the changes", revert_change: "Reverting a change", propose_plan: "Preparing the plan",
   create_blog_post: "Creating the blog post", generate_image: "Generating the image", find_media: "Searching the Media Library", list_terms: "Reading categories and tags",
+  browser_open: "Opening browser", browser_click: "Clicking in browser", browser_fill: "Typing in browser",
+  browser_scroll: "Scrolling browser", browser_viewport: "Resizing browser", browser_eval: "Inspecting DOM", browser_close: "Closing browser",
+  upload_screenshot: "Uploading screenshot", create_mockup: "Rendering studio mockup",
+  run_command: "Running CLI command", wp_cli: "Running WP-CLI", wp_rest_read: "Reading WP REST", wp_rest_write: "Writing WP REST",
+  wp_option_get: "Reading WP option", wp_option_set: "Updating WP option",
+  hostinger_execute: "Running Hostinger action", spawn_subagent: "Running subagent", parallel_subagents: "Running parallel subagents",
+  fetch_url: "Scraping reference URL", screenshot_url: "Capturing reference URL", web_search: "Searching the web",
+  read_figma: "Reading Figma design", read_document: "Reading project document",
+  pagespeed_report: "Running PageSpeed test", pagespeed_compare: "Comparing PageSpeed runs",
+  install_plugin: "Installing plugin", activate_plugin: "Activating plugin", deactivate_plugin: "Deactivating plugin", update_plugin: "Updating plugin", rollback_plugin: "Rolling back plugin",
 };
 const DONE: Record<string, string> = {
   get_page_map: "Read the page", read_target: "Checked a stored value", find_text: "Searched the database",
@@ -34,7 +44,18 @@ const DONE: Record<string, string> = {
   view_image: "Looked at the image", create_file: "Created a theme file", load_skill: "Read WordPress guidelines",
   list_changes: "Checked the changes", revert_change: "Reverted a change", propose_plan: "Plan approved",
   create_blog_post: "Created the blog post", generate_image: "Generated the image", find_media: "Searched the Media Library", list_terms: "Read categories and tags",
+  browser_open: "Opened browser", browser_click: "Clicked element", browser_fill: "Filled field",
+  browser_scroll: "Scrolled page", browser_viewport: "Switched viewport", browser_eval: "Inspected DOM", browser_close: "Closed browser",
+  upload_screenshot: "Uploaded screenshot", create_mockup: "Created studio mockup",
+  run_command: "Ran CLI command", wp_cli: "Ran WP-CLI", wp_rest_read: "Read WP REST", wp_rest_write: "Wrote WP REST",
+  wp_option_get: "Read WP option", wp_option_set: "Updated WP option",
+  hostinger_execute: "Executed Hostinger action", spawn_subagent: "Subagent finished", parallel_subagents: "Parallel subagents finished",
+  fetch_url: "Scraped reference URL", screenshot_url: "Captured reference URL", web_search: "Searched the web",
+  read_figma: "Read Figma design", read_document: "Read document",
+  pagespeed_report: "PageSpeed report ready", pagespeed_compare: "Compared PageSpeed runs",
+  install_plugin: "Installed plugin", activate_plugin: "Activated plugin", deactivate_plugin: "Deactivated plugin", update_plugin: "Updated plugin", rollback_plugin: "Rolled back plugin",
 };
+const cleanToolName = (n: string) => n.replace(/^mcp__livecrafts__/, "");
 
 export function Thumb({ id, size = 56 }: { id: string; size?: number }) {
   const [src, setSrc] = useState("");
@@ -95,7 +116,7 @@ function Activity({ items, onOpen, onDeploy }: { items: ToolItem[]; onOpen?: (ur
   const [open, setOpen] = useState(false);
   const running = items.find((i) => i.state === "running");
   const failed = items.filter((i) => i.state === "failed").length;
-  const labels = [...new Set(items.filter((i) => i.state !== "running").map((i) => DONE[i.tool] ?? i.tool))];
+  const labels = [...new Set(items.filter((i) => i.state !== "running").map((i) => DONE[cleanToolName(i.tool)] ?? cleanToolName(i.tool)))];
   // Any tool that looked at the page, not just screenshot_page: whatever the assistant saw, the person sees too.
   const shots = items.filter((i) => i.ui?.screenshotId);
   const files = items.filter((i) => (i.tool === "edit_file" || i.tool === "restore_file" || i.tool === "create_file") && i.state === "ok" && i.ui?.path);
@@ -107,7 +128,7 @@ function Activity({ items, onOpen, onDeploy }: { items: ToolItem[]; onOpen?: (ur
       <button className="act-line" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="act-ico">{running ? <span className="spin" /> : failed ? <Icon.Close size={13} /> : <Icon.Check size={13} />}</span>
         <span className="act-text">
-          {running ? <span className="shimmer">{DOING[running.tool] ?? running.tool}…</span> : labels.join(" · ")}
+          {running ? <span className="shimmer">{DOING[cleanToolName(running.tool)] ?? cleanToolName(running.tool)}…</span> : labels.join(" · ")}
           {failed > 0 && <span className="act-fail"> · {failed} failed</span>}
         </span>
         <Icon.ChevronDown size={14} className={`act-chev ${open ? "up" : ""}`} />
@@ -117,7 +138,7 @@ function Activity({ items, onOpen, onDeploy }: { items: ToolItem[]; onOpen?: (ur
           {items.map((it) => (
             <details key={it.seq} className={`act-step ${it.state}`}>
               <summary>
-                <span className="act-dot" />{it.state === "running" ? DOING[it.tool] : DONE[it.tool] ?? it.tool}
+                <span className="act-dot" />{it.state === "running" ? (DOING[cleanToolName(it.tool)] ?? cleanToolName(it.tool)) : (DONE[cleanToolName(it.tool)] ?? cleanToolName(it.tool))}
                 {it.state === "failed" && it.error && <span className="act-err"> — {it.error}</span>}
               </summary>
               <pre>{JSON.stringify(it.input ?? {}, null, 2)}</pre>

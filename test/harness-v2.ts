@@ -5,9 +5,14 @@ import path from "node:path";
 import { Bridge } from "../src/bridge.js";
 import { FileStore } from "../src/files.js";
 import { APPROVAL_REQUIRED, makeTools } from "../src/tools.js";
+import { SiteFiles } from "../src/sitefiles.js";
+import { renderStudioMockup } from "../src/mockups.js";
 import { parseFigmaUrl, readFigma } from "../src/figma.js";
 import { compareRuns, type SpeedRun } from "../src/pagespeed.js";
-import { scrapeExternalUrl } from "../src/browser.js";
+import { closeBrowser, scrapeExternalUrl } from "../src/browser.js";
+import { JobRunner } from "../src/jobs.js";
+import { createApp } from "../src/server.js";
+import { JsonStore } from "../src/store.js";
 import { webSearch } from "../src/net.js";
 import { createLivecraftsMcpServer } from "../src/mcpServer.js";
 
@@ -143,6 +148,134 @@ try {
 
   await check("scrapeExternalUrl blocks private/loopback addresses", async () => {
     await assert.rejects(() => scrapeExternalUrl("http://127.0.0.1:8080/wp-admin"), /private|internal/i);
+  });
+
+  await check("browser_scroll, browser_viewport, upload_screenshot & create_mockup registered", () => {
+    const names = Object.keys(makeTools(bridge, files, { role: "owner", siteFiles: fakeSf, allowThemeWrites: true }));
+    for (const expected of ["browser_scroll", "browser_viewport", "upload_screenshot", "create_mockup"]) {
+      assert.ok(names.includes(expected), `should register ${expected}`);
+    }
+    for (const reqApproval of ["upload_screenshot", "create_mockup", "hostinger_execute", "run_command"]) {
+      assert.ok((APPROVAL_REQUIRED as readonly string[]).includes(reqApproval), `${reqApproval} must require approval`);
+    }
+  });
+
+  await check("owner fullAccess unlocks hostinger_execute & run_command while blocking developer/client", () => {
+    const fakeHg: any = { isReadOnly: async () => true, execute: async () => ({}), search: async () => "" };
+    const devNames = Object.keys(makeTools(bridge, files, { role: "developer", siteFiles: fakeSf, hostinger: fakeHg, fullAccess: true, allowCli: true }));
+    const clientNames = Object.keys(makeTools(bridge, files, { role: "client", siteFiles: fakeSf, hostinger: fakeHg, fullAccess: true, allowCli: true }));
+    const ownerDefault = Object.keys(makeTools(bridge, files, { role: "owner", siteFiles: fakeSf, hostinger: fakeHg, fullAccess: false, allowCli: false }));
+    const ownerFull = Object.keys(makeTools(bridge, files, { role: "owner", siteFiles: fakeSf, hostinger: fakeHg, fullAccess: true, allowCli: true }));
+
+    for (const blocked of ["hostinger_execute", "run_command"]) {
+      assert.ok(!devNames.includes(blocked), `developer must not see ${blocked}`);
+      assert.ok(!clientNames.includes(blocked), `client must not see ${blocked}`);
+      assert.ok(!ownerDefault.includes(blocked), `owner without fullAccess must not see ${blocked}`);
+      assert.ok(ownerFull.includes(blocked), `owner with fullAccess/allowCli must see ${blocked}`);
+    }
+  });
+
+  await check("SiteFiles enforces theme-only by default and unlocks plugin/functions in fullAccess", async () => {
+    const store: Record<string, string> = {
+      "wp-content/themes/demo/functions.php": "<?php\n// theme functions\n",
+      "wp-content/plugins/custom/custom.php": "<?php\n// plugin file\n",
+    };
+    const fakeRemote: any = {
+      list: async () => [],
+      readViaApi: async (p: string) => {
+        if (!(p in store)) throw new Error("missing");
+        return store[p];
+      },
+      readExact: async (p: string) => (p in store ? { content: store[p], sha1: "abc" } : null),
+      write: async (p: string, content: string) => { store[p] = content; return { change: { id: 1 } }; },
+      upload: async (p: string, content: string) => { store[p] = content; },
+    };
+    const restricted = new SiteFiles({ siteId: "s1", siteUrl: "https://example.test", remote: fakeRemote });
+    await assert.rejects(() => restricted.edit("wp-content/themes/demo/functions.php", "// theme functions", "// updated", []), /functions\.php/i);
+    await assert.rejects(() => restricted.edit("wp-content/plugins/custom/custom.php", "// plugin file", "// updated", []), /theme files/i);
+
+    const unlocked = new SiteFiles({
+      siteId: "s1", siteUrl: "https://example.test", remote: fakeRemote, fullAccess: true,
+      fetchImpl: async () => new Response("<html><body>Live ok</body></html>", { status: 200, headers: { "content-type": "text/html" } }),
+    });
+    const res1 = await unlocked.edit("wp-content/plugins/custom/custom.php", "// plugin file", "// updated plugin", "https://example.test/");
+    assert.equal(res1.ok, true);
+    assert.ok(store["wp-content/plugins/custom/custom.php"].includes("// updated plugin"));
+    const res2 = await unlocked.edit("wp-content/themes/demo/functions.php", "// theme functions", "// updated fn", "https://example.test/");
+    assert.equal(res2.ok, true);
+    assert.ok(store["wp-content/themes/demo/functions.php"].includes("// updated fn"));
+  });
+
+  await check("renderStudioMockup produces WebP bytes at exact preset sizes (550x630 and 845x700)", async () => {
+    const png1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+    const parseWebpSize = (buf: Buffer) => {
+      assert.equal(buf.subarray(0, 4).toString("ascii"), "RIFF");
+      assert.equal(buf.subarray(8, 12).toString("ascii"), "WEBP");
+      const chunk = buf.subarray(12, 16).toString("ascii");
+      if (chunk === "VP8X") {
+        const w = 1 + buf.readUIntLE(24, 3);
+        const h = 1 + buf.readUIntLE(27, 3);
+        return { w, h };
+      }
+      if (chunk === "VP8 ") {
+        const w = buf.readUInt16LE(26) & 0x3fff;
+        const h = buf.readUInt16LE(28) & 0x3fff;
+        return { w, h };
+      }
+      if (chunk === "VP8L") {
+        const b = buf.readUInt32LE(21);
+        return { w: (b & 0x3fff) + 1, h: ((b >> 14) & 0x3fff) + 1 };
+      }
+      throw new Error(`Unexpected WebP chunk ${chunk}`);
+    };
+    const card = await renderStudioMockup({ preset: "card", inputs: [{ buf: png1x1, mime: "image/png" }], title: "Test App" });
+    assert.equal(card.width, 550);
+    assert.equal(card.height, 630);
+    assert.deepEqual(parseWebpSize(card.buf), { w: 550, h: 630 });
+
+    const angled = await renderStudioMockup({ preset: "angled-devices", inputs: [{ buf: png1x1, mime: "image/png" }, { buf: png1x1, mime: "image/png" }] });
+    assert.equal(angled.width, 845);
+    assert.equal(angled.height, 700);
+    assert.deepEqual(parseWebpSize(angled.buf), { w: 845, h: 700 });
+    await closeBrowser();
+  });
+
+  await check("spawn_subagent and parallel_subagents are registered for owner/developer and hidden for client", () => {
+    const ownerTools = Object.keys(makeTools(bridge, files, { role: "owner", siteFiles: fakeSf }));
+    const clientTools = Object.keys(makeTools(bridge, files, { role: "client", siteFiles: fakeSf }));
+    assert.ok(ownerTools.includes("spawn_subagent"));
+    assert.ok(ownerTools.includes("parallel_subagents"));
+    assert.ok(!clientTools.includes("spawn_subagent"));
+    assert.ok(!clientTools.includes("parallel_subagents"));
+  });
+
+  await check("HTTP /mcp/:siteId & /background-tasks endpoints respond cleanly", async () => {
+    const siteStore = new JsonStore<any>(path.join(dir, "sites"));
+    const jobStore = new JsonStore<any>(path.join(dir, "jobs"));
+    siteStore.put({ id: "s_mcp", name: "MCP Site", url: "https://example.test", username: "u", appPassword: "p", createdAt: new Date().toISOString() });
+    const runner = new JobRunner(jobStore, siteStore, (() => ({} as any)) as any);
+    const app = createApp(runner, siteStore, files, { speed: null as any });
+    // Minimal speed stub if needed for background-tasks
+    await new Promise<void>((res) => app.listen(0, "127.0.0.1", () => res()));
+    const addr = app.address() as any;
+    const base = `http://127.0.0.1:${addr.port}`;
+    try {
+      const mcpRes = await fetch(`${base}/mcp/s_mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1.0" } } }),
+      });
+      assert.equal(mcpRes.status, 200);
+      const mcpJson: any = await mcpRes.json();
+      assert.equal(mcpJson?.result?.serverInfo?.name, "livecrafts");
+
+      const bgRes = await fetch(`${base}/background-tasks`);
+      assert.equal(bgRes.status, 200);
+      const bgJson: any = await bgRes.json();
+      assert.ok(Array.isArray(bgJson.jobs));
+    } finally {
+      await new Promise<void>((res) => app.close(() => res()));
+    }
   });
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });

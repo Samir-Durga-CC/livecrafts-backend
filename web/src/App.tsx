@@ -16,7 +16,8 @@ import { SitesDialog } from "./components/SitesDialog";
 import { ApprovalModePicker } from "./components/RequestChanges";
 import { ModelPicker, shortLabel } from "./components/ModelPicker";
 import { Icon } from "./icons";
-import type { AccountInfo, Project, ApprovalMode, ChangeRecord, JobEvent, JobSummary, Site } from "./types";
+import type { SpeedRunSummary } from "./speed";
+import type { AccountInfo, Project, ApprovalMode, BrowserFrame, ChangeRecord, JobEvent, JobSummary, Site, SubagentRun, TerminalEntry } from "./types";
 import { WRITE_TOOLS, groupRequests, prefs, titleOf, writeCount, type RequestGroup } from "./util";
 
 const params = new URLSearchParams(location.search);
@@ -52,14 +53,25 @@ export default function App() {
   const neverAskLayout = () => localStorage.setItem("lc_layout_picker", "off");
   // Which model answers: "" = the backend default (or the site's own, set in WordPress). Remembered per browser.
   const [pick, setPick] = useState<string>(() => localStorage.getItem("lc_model") ?? "");
-  const [panelTab, setPanelTab] = useState<PanelTab>(() => (localStorage.getItem("lc_tab") as PanelTab) || "preview");
+  const [panelTab, setPanelTab] = useState<PanelTab>(() => {
+    const raw = localStorage.getItem("lc_tab");
+    return raw === "changes" || raw === "terminal" ? raw : "browser";
+  });
+  const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("lc_theme") === "light" ? "light" : "dark"));
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem("lc_theme", theme); } catch { /* ignore */ }
+  }, [theme]);
   const [hostingerOk, setHostingerOk] = useState(false);
   const [baseLedger, setBaseLedger] = useState<ChangeRecord[]>([]);
   const [navigate, setNavigate] = useState<{ url: string; n: number } | undefined>();
+  const [liveFrameSignal, setLiveFrameSignal] = useState(0);
+  const [backgroundJobs, setBackgroundJobs] = useState<JobSummary[]>([]);
+  const [speedRuns, setSpeedRuns] = useState<SpeedRunSummary[]>([]);
   const [tokenReason, setTokenReason] = useState<string | undefined>();
   const [navOpen, setNavOpen] = useState(wide());
-  // Open by default only where the chat still has room beside it (laptops start with it closed: one click opens it).
-  const [panelOpen, setPanelOpen] = useState(window.innerWidth >= 1600);
+  // Multi-column IDE workbench: open right panel alongside chat on standard desktop screens (>= 1150px).
+  const [panelOpen, setPanelOpen] = useState(window.innerWidth >= 1150);
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
   const [toast, setToast] = useState("");
@@ -75,7 +87,10 @@ export default function App() {
     if (e instanceof ApiError && e.status === 401) { const had = !!getToken(); setToken(""); setSignIn(had ? "Your sign-in has ended. Sign in again." : ""); }
     else setProblem((e as Error).message);
   }, []);
-  const refreshJobs = useCallback(() => { api.jobs().then(setJobs).catch(() => {}); }, []);
+  const refreshJobs = useCallback(() => {
+    api.jobs().then(setJobs).catch(() => {});
+    api.backgroundTasks().then((r) => { setBackgroundJobs(r.jobs ?? []); setSpeedRuns(r.speedRuns ?? []); }).catch(() => {});
+  }, []);
   const refreshProjects = useCallback(() => { api.projects().then(setProjects).catch(() => {}); }, []);
   const refreshSites = useCallback(() => {
     api.sites().then(setSites).catch(() => {});
@@ -113,9 +128,14 @@ export default function App() {
     return followJob(jobId, (e) => {
       setEvents((cur) => [...cur, e]);
       if (e.type === "status") refreshJobs();
+      if (e.type === "browser_frame" && Date.now() - Date.parse(e.ts) < 15_000) {
+        setPanelTab("browser");
+        setLiveFrameSignal(Date.now());
+        if (window.innerWidth > 1100) setPanelOpen(true);
+      }
       // A change just landed on the live site: show it in the preview (not when an old chat is replayed).
       if (e.type === "tool_end" && e.data.ok && WRITE_TOOLS.includes(String(e.data.tool)) && Date.now() - Date.parse(e.ts) < 15_000) {
-        setPanelTab("preview"); if (window.innerWidth > 1100) setPanelOpen(true);
+        setPanelTab("browser"); if (window.innerWidth > 1100) setPanelOpen(true);
         // a new page/post: show that page in the preview
         if ((e.data.tool === "create_page" || e.data.tool === "create_post" || e.data.tool === "create_blog_post") && e.data.ui?.link) setNavigate({ url: String(e.data.ui.link), n: Date.now() });
       }
@@ -138,6 +158,75 @@ export default function App() {
   const groups = useMemo(() => groupRequests(timeline, ledger, status === "queued" || status === "running"), [timeline, ledger, status]);
   const changeCount = groups.filter((g) => g.changes.length).length;
   const reloadKey = useMemo(() => writeCount(timeline) + events.filter((e) => e.type === "change_update").length, [timeline, events]);
+  const browserFrames = useMemo<BrowserFrame[]>(() => {
+    const out: BrowserFrame[] = [];
+    for (const e of events) {
+      if (e.type === "browser_frame" && typeof e.data.screenshotId === "string") {
+        out.push({
+          seq: e.seq,
+          ts: e.ts,
+          screenshotId: e.data.screenshotId,
+          url: String(e.data.url ?? ""),
+          title: e.data.title ? String(e.data.title) : undefined,
+          viewport: e.data.viewport,
+          scrollY: typeof e.data.scrollY === "number" ? e.data.scrollY : undefined,
+          scrollHeight: typeof e.data.scrollHeight === "number" ? e.data.scrollHeight : undefined,
+          action: e.data.action,
+          click: e.data.click,
+          label: e.data.label ? String(e.data.label) : undefined,
+          device: e.data.device ? String(e.data.device) : undefined,
+        });
+      }
+    }
+    return out;
+  }, [events]);
+  const subagents = useMemo<SubagentRun[]>(() => {
+    const map = new Map<string, SubagentRun>();
+    for (const e of events) {
+      if (e.type === "subagent_start" && e.data.subagentId) {
+        map.set(String(e.data.subagentId), {
+          subagentId: String(e.data.subagentId),
+          role: String(e.data.role ?? "Subagent"),
+          kind: String(e.data.kind ?? "research"),
+          prompt: e.data.prompt ? String(e.data.prompt) : undefined,
+          status: "running",
+        });
+      } else if (e.type === "subagent_end" && e.data.subagentId) {
+        const id = String(e.data.subagentId);
+        const prev = map.get(id);
+        map.set(id, {
+          subagentId: id,
+          role: String(e.data.role ?? prev?.role ?? "Subagent"),
+          kind: String(e.data.kind ?? prev?.kind ?? "research"),
+          prompt: prev?.prompt,
+          status: e.data.status === "failed" ? "failed" : "completed",
+          summary: e.data.summary ? String(e.data.summary) : undefined,
+          ms: typeof e.data.ms === "number" ? e.data.ms : undefined,
+          toolsUsed: Array.isArray(e.data.toolsUsed) ? e.data.toolsUsed : undefined,
+          error: e.data.error ? String(e.data.error) : undefined,
+        });
+      }
+    }
+    return [...map.values()];
+  }, [events]);
+  const terminal = useMemo<TerminalEntry[]>(() => {
+    const out: TerminalEntry[] = [];
+    for (const e of events) {
+      if (e.type === "terminal_output") {
+        out.push({
+          seq: e.seq,
+          ts: e.ts,
+          tool: String(e.data.tool ?? "run_command"),
+          command: String(e.data.command ?? ""),
+          exitCode: Number(e.data.exitCode ?? 0),
+          cwd: e.data.cwd ? String(e.data.cwd) : undefined,
+          stdout: String(e.data.stdout ?? ""),
+          stderr: String(e.data.stderr ?? ""),
+        });
+      }
+    }
+    return out;
+  }, [events]);
   const togglePanel = (t: PanelTab) => { if (panelOpen && panelTab === t) setPanelOpen(false); else { setPanelTab(t); setPanelOpen(true); } };
   const working = status === "queued" || status === "running";
   const waiting = status === "waiting_approval";
@@ -175,7 +264,7 @@ export default function App() {
   }
   async function revert(g: RequestGroup) {
     setProblem(""); // confirmed inline in the Changes card
-    try { const r = await api.revertRequest(jobId, g.requestId); say(`Reverted ${r.reverted} change${r.reverted === 1 ? "" : "s"}`); setPanelTab("preview"); }
+    try { const r = await api.revertRequest(jobId, g.requestId); say(`Reverted ${r.reverted} change${r.reverted === 1 ? "" : "s"}`); setPanelTab("browser"); }
     catch (e) { guard(e); }
   }
   async function changeMode(m: ApprovalMode) {
@@ -184,7 +273,7 @@ export default function App() {
     if (jobId) await api.setApprovalMode(jobId, m).catch(guard);
     say(m === "auto" ? "Auto: changes run without asking" : m === "every" ? "Approve every change" : "One approval per request");
   }
-  const openInPreview = (url: string) => { setPanelTab("preview"); setPanelOpen(true); setNavigate({ url, n: Date.now() }); };
+  const openInPreview = (url: string) => { setPanelTab("browser"); setPanelOpen(true); setNavigate({ url, n: Date.now() }); };
   const copy = (t: string) => { navigator.clipboard?.writeText(t).then(() => say("Copied"), () => say("Copy failed")); };
   /** Open a project: its site, its default approval mode, and no session yet (the welcome of that project). */
   const openProject = (id: string, keepJob = false) => {
@@ -222,7 +311,7 @@ export default function App() {
 
   return (
     <div className="shell">
-      <div className={`app ${navOpen ? "nav-open" : ""} ${panelOpen ? "panel-open" : ""} ${panelOpen && panelTab === "preview" ? "panel-wide" : ""}`}>
+      <div className={`app ${navOpen ? "nav-open" : ""} ${panelOpen ? "panel-open" : ""} ${panelOpen && panelTab === "browser" ? "panel-wide" : ""}`}>
         {navOpen && !wide() && <div className="scrim" onClick={() => setNavOpen(false)} />}
         {navOpen && (
           <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}
@@ -241,7 +330,8 @@ export default function App() {
             {!live && jobId && <span className="pill warn">Reconnecting…</span>}
             {(status === "failed" || status === "interrupted") && <button className="pillbtn" onClick={() => api.resume(jobId).catch(guard)}><Icon.Retry size={15} /> Resume</button>}
             <span className="grow" />
-            <button className={`pillbtn ${panelOpen && panelTab === "preview" ? "on" : ""}`} disabled={!site} onClick={() => togglePanel("preview")} title="Live preview of the site"><Icon.Eye size={15} /> <span className="lbl">Preview</span></button>
+            <button className="pillbtn" onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))} title="Toggle Dark / Light IDE theme">{theme === "dark" ? "Light" : "Dark"}</button>
+            <button className={`pillbtn ${panelOpen && panelTab === "browser" ? "on" : ""}`} disabled={!site} onClick={() => togglePanel("browser")} title="Live Playwright Browser & Site Preview"><Icon.Globe size={15} /> <span className="lbl">Browser</span></button>
             <button className="pillbtn" disabled={!jobId} onClick={() => { copy(`${location.origin}${location.pathname}?site=${siteId}&job=${jobId}`); }}><Icon.Share size={15} /> <span className="lbl">Share</span></button>
             <button className={`pillbtn ${panelOpen && panelTab === "changes" ? "on" : ""}`} onClick={() => togglePanel("changes")} title="Changes made in this chat"><Icon.List size={15} /> <span className="lbl">Changes</span>{changeCount > 0 && <span className="count">{changeCount}</span>}</button>
             <div className="kebab-wrap" ref={kebabRef}>
@@ -275,7 +365,9 @@ export default function App() {
         </main>
 
         {panelOpen && <ChangesPanel tab={panelTab} onTab={setPanelTab} jobId={jobId} groups={groups} context={ctx} siteUrl={site?.url} siteId={site?.id} reloadKey={reloadKey} navigate={navigate} busy={working}
-          onRevert={revert} onOpen={openInPreview} onClose={() => setPanelOpen(false)} />}
+          onRevert={revert} onOpen={openInPreview} onClose={() => setPanelOpen(false)}
+          browserFrames={browserFrames} liveFrameSignal={liveFrameSignal} subagents={subagents} terminal={terminal}
+          backgroundJobs={backgroundJobs} speedRuns={speedRuns} onSelectJob={openJob} />}
       </div>
 
       {toast && <div className="toast">{toast}</div>}

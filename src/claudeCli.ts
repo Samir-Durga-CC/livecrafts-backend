@@ -437,7 +437,7 @@ const candidates = (): Bin[] => {
   if (pinned) return [asBin(pinned)];
   return process.platform === "win32"
     ? [asBin("claude.exe"), asBin("claude"), asBin("claude.cmd")]
-    : [asBin("claude")];
+    : [asBin("claude"), asBin(path.join(os.homedir(), ".local", "bin", "claude")), asBin("/usr/local/bin/claude")];
 };
 
 let binCache: { at: number; bin: Bin } | null = null;
@@ -799,4 +799,98 @@ export async function claudeCliStatus(force = false): Promise<CliStatus> {
   status.ready = status.installed && status.loggedIn;
   cached = { at: Date.now(), status };
   return status;
+}
+
+export interface ClaudeNativeMcpOpts {
+  model: string;
+  systemPrompt: string;
+  prompt: string;
+  mcpUrl: string;
+  mcpHeaders?: Record<string, string>;
+  effort?: string;
+  timeoutMs?: number;
+  abortSignal?: AbortSignal;
+  onTextDelta?: (delta: string) => void;
+  onTextEnd?: (text: string) => void;
+}
+
+/**
+ * Run a single continuous Claude Code CLI session wired directly to Livecrafts via StreamableHTTP MCP (--mcp-config).
+ * Eliminates per-step XML <tool_call> respawns: Claude drives its own native parallel tool loop & Agent subagents.
+ */
+export async function runClaudeNativeMcp(o: ClaudeNativeMcpOpts) {
+  const bin = await resolveBin();
+  const token = id("");
+  const sysFile = path.join(scratch(), `mcp-sys-${token}.txt`);
+  const mcpFile = path.join(scratch(), `mcp-cfg-${token}.json`);
+  fs.writeFileSync(sysFile, o.systemPrompt, "utf8");
+  fs.writeFileSync(mcpFile, JSON.stringify({
+    mcpServers: {
+      livecrafts: {
+        type: "http",
+        url: o.mcpUrl,
+        ...(o.mcpHeaders && Object.keys(o.mcpHeaders).length ? { headers: o.mcpHeaders } : {}),
+      },
+    },
+  }), "utf8");
+
+  const args = [
+    "--print",
+    "--model", o.model,
+    "--system-prompt-file", sysFile,
+    "--mcp-config", mcpFile,
+    "--strict-mcp-config",
+    "--permission-mode", "bypassPermissions",
+    "--allowedTools", "mcp__livecrafts__*,Agent",
+    "--no-session-persistence",
+    "--input-format", "stream-json",
+    "--output-format", "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    ...(o.effort ? ["--effort", o.effort] : []),
+  ];
+
+  let block = "";
+  let finalText = "";
+  let usage: any = null;
+  let cost = 0;
+  let errored = "";
+
+  try {
+    const out = await run(bin, args, stdinFor([{ type: "text", text: o.prompt }]), {
+      timeoutMs: o.timeoutMs ?? DEFAULTS.timeoutMs(),
+      abortSignal: o.abortSignal,
+    }, (ev) => {
+      if (!ev || typeof ev !== "object") return;
+      if (ev.type === "stream_event") {
+        const e = ev.event;
+        if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && typeof e.delta.text === "string") {
+          block += e.delta.text;
+          o.onTextDelta?.(e.delta.text);
+        } else if (e?.type === "content_block_stop" && block) {
+          o.onTextEnd?.(block);
+          block = "";
+        }
+        if (e?.type === "message_delta" && e.usage) usage = { ...(usage ?? {}), ...e.usage };
+      } else if (ev.type === "assistant" && ev.message) {
+        if (ev.message.usage) usage = { ...(usage ?? {}), ...ev.message.usage };
+      } else if (ev.type === "result") {
+        if (ev.usage) usage = { ...(usage ?? {}), ...ev.usage };
+        if (typeof ev.total_cost_usd === "number") cost = ev.total_cost_usd;
+        if (ev.is_error) errored = String(ev.result ?? ev.error ?? "Claude MCP run failed");
+        if (typeof ev.result === "string") finalText = ev.result;
+      }
+    });
+    if (block) o.onTextEnd?.(block);
+    if (errored) throw cliError(errored, out.code);
+    if (out.code !== 0 && !finalText.trim()) throw cliError(out.stderr || "Claude CLI exited with no output", out.code);
+    return {
+      text: finalText || block,
+      usage: usageOf(usage, cost || undefined),
+      costUsd: cost || undefined,
+    };
+  } finally {
+    try { fs.unlinkSync(sysFile); } catch { /* ignore */ }
+    try { fs.unlinkSync(mcpFile); } catch { /* ignore */ }
+  }
 }

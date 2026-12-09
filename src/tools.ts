@@ -1,3 +1,7 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
 import { tool } from "ai";
 import { z } from "zod";
 import { Bridge, BridgeError, type PostType } from "./bridge.js";
@@ -5,12 +9,15 @@ import type { FileStore } from "./files.js";
 import type { SiteFiles } from "./sitefiles.js";
 import type { HostingerClient } from "./hostinger.js";
 import type { Device } from "./browser.js";
-import { interactiveClick, interactiveClose, interactiveEval, interactiveFill, interactiveOpen, scrapeExternalUrl, screenshotExternalUrl } from "./browser.js";
+import { interactiveClick, interactiveClose, interactiveEval, interactiveFill, interactiveOpen, interactiveScroll, interactiveViewport, scrapeExternalUrl, screenshotExternalUrl, screenshotPath } from "./browser.js";
+import { config } from "./config.js";
+import { MOCKUP_PRESETS, renderStudioMockup } from "./mockups.js";
+import { runSubagentTask, runSubagentsBatch } from "./subagents.js";
 import type { Verifier } from "./verify.js";
 import { downloadImage, webSearch } from "./net.js";
 import type { Skills } from "./skills.js";
 import { makeComponentTools } from "./componentTools.js";
-import { generateImage, geminiImage, imageEditAvailable, type ImageShape, type InputImage } from "./images.js";
+import { generateImage, geminiImage, imageEditAvailable, imagesAvailable, type ImageShape, type InputImage } from "./images.js";
 import { chooseTerms } from "./terms.js";
 import { compareRuns, sameHost, summarize, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 import { pluginJobs } from "./pluginJobs.js";
@@ -25,6 +32,8 @@ import { documents } from "./documents.js";
  * real source (Elementor control, block markup, ACF field type ...), stores it and reads it back; the backend then
  * checks the page in a real browser (verify.ts) and hands the result to the model with the tool result.
  */
+
+const execFileAsync = promisify(execFile);
 
 /** Expected failures become a normal tool result the model can read and react to (instead of crashing the loop). */
 async function safe<T>(fn: () => Promise<T>): Promise<T | { ok: false; error: string; status?: number; code?: string; data?: unknown }> {
@@ -110,6 +119,13 @@ export interface ToolExtras {
   siteUrl?: string;
   projectId?: string;
   role?: "owner" | "developer" | "client";
+  fullAccess?: boolean;                 // owner-only: Hostinger write ops + plugin/functions file edits
+  allowCli?: boolean;                   // owner-only: run_command scratch/shell tool
+  browserKey?: string;                  // shared interactive browser session key (default: siteId)
+  modelId?: string;                     // resolved model spec for subagent workers
+  subagentRunner?: boolean;             // internal: prevent recursive subagent spawning
+  abortSignal?: AbortSignal;
+  onProgress?: (event: string, data: Record<string, unknown>) => void;
   /**
    * A voice session's memory of the site (sessions.ts): site_status, read_notes and get_page_map are read once and
    * then answered from here, instead of once per turn. Every write empties it, so a changed page is never read stale.
@@ -474,7 +490,10 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
 
   // ---------------------------------------------------------------- images: see them, import them
   const fetchOpts = { fetchImpl: extras.fetchImpl, skipHostCheck: !!extras.allowPrivateImageHosts };
-  const makeImage = extras.generateImage ?? generateImage;
+  const makeImage = extras.generateImage ?? (async (prompt: string, shape: ImageShape) => {
+    if (imagesAvailable() || !imageEditAvailable()) return generateImage(prompt, shape);
+    return geminiImage(`${prompt}\nAspect ratio: ${shape}.`);
+  });
   const media = {
     generate_image: tool({
       description:
@@ -542,11 +561,84 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       }),
     }),
     upload_media_from_chat: tool({
-      description: "Upload an image the person attached in the chat to the Media Library. Returns the attachment id (use it in make_change: block.image, acf image fields, el.setting image controls, _thumbnail_id). Needs approval.",
-      inputSchema: z.object({ fileId: z.string().describe("The id of the attached file (file_...)"), title: z.string().max(120).optional(), alt: z.string().max(200).optional() }),
+      description: "Upload an image attached in chat (file_...) or a captured browser screenshot (shot_...) to the WordPress Media Library. Returns the attachment id. Needs approval.",
+      inputSchema: z.object({ fileId: z.string().describe("The id of the attached file (file_...) or captured screenshot (shot_...)"), title: z.string().max(120).optional(), alt: z.string().max(200).optional() }),
       execute: async ({ fileId, title, alt }) => safe(async () => {
+        if (/^shot_[a-f0-9]+$/i.test(fileId)) {
+          const p = screenshotPath(fileId);
+          if (!p) return { ok: false, error: `Screenshot "${fileId}" was not found or expired.` };
+          const buf = fs.readFileSync(p);
+          return { ok: true, ...(await bridge.uploadMedia(buf, `${fileId}.png`, "image/png", title, alt)) };
+        }
         const { meta, buf } = files.read(fileId);
         return { ok: true, ...(await bridge.uploadMedia(buf, meta.filename, meta.mime, title, alt)) };
+      }),
+    }),
+    upload_screenshot: tool({
+      description: "Upload a captured Playwright browser screenshot (shot_...) directly to the WordPress Media Library and get its attachment id. Needs approval.",
+      inputSchema: z.object({ screenshotId: z.string().regex(/^shot_[a-f0-9]+$/i), title: z.string().max(120).optional(), alt: z.string().max(200).optional(), reason: reasonSchema }),
+      execute: async ({ screenshotId, title, alt }) => safe(async () => {
+        const p = screenshotPath(screenshotId);
+        if (!p) return { ok: false, error: `Screenshot "${screenshotId}" was not found or expired.` };
+        const buf = fs.readFileSync(p);
+        return { ok: true, ...(await bridge.uploadMedia(buf, `${screenshotId}.png`, "image/png", title, alt)) };
+      }),
+    }),
+    create_mockup: tool({
+      description:
+        "Compose 1-6 captured screenshots (shot_... or file_...) or Media Library images (mediaIds) into a crisp studio device mockup or collage WebP " +
+        "(presets: card=550x630, 3col-collage=845x700, diagonal-grid=845x700, angled-devices=845x700, front-devices=845x700, mobile-desk=845x700) with zero AI API keys. " +
+        "Saves the .webp file and uploads it to the WordPress Media Library by default. Needs approval.",
+      inputSchema: z.object({
+        preset: z.enum(MOCKUP_PRESETS),
+        screenshotIds: z.array(z.string()).max(6).default([]).describe("Browser screenshot ids (shot_...) or chat image ids (file_...)"),
+        mediaIds: z.array(z.number().int().positive()).max(6).default([]).describe("WordPress Media Library attachment ids"),
+        title: z.string().max(120).optional(),
+        subtitle: z.string().max(160).optional(),
+        brandName: z.string().max(60).optional(),
+        accent: z.string().max(20).optional().describe("Hex accent colour, e.g. #2563eb"),
+        alt: z.string().max(200).optional(),
+        upload: z.boolean().default(true).describe("Upload the WebP mockup to WordPress Media Library"),
+        reason: reasonSchema,
+      }),
+      execute: async ({ preset, screenshotIds, mediaIds, title, subtitle, brandName, accent, alt, upload }) => safe(async () => {
+        const inputs: Array<{ buf: Uint8Array | Buffer; mime: string }> = [];
+        for (const id of screenshotIds) {
+          if (/^shot_[a-f0-9]+$/i.test(id)) {
+            const p = screenshotPath(id);
+            if (!p) return { ok: false, error: `Screenshot "${id}" was not found or expired.` };
+            inputs.push({ buf: fs.readFileSync(p), mime: "image/png" });
+          } else {
+            const f = files.read(id);
+            if (f.meta.kind !== "image") return { ok: false, error: `${f.meta.filename} is not an image.` };
+            inputs.push({ buf: f.buf, mime: f.meta.mime });
+          }
+        }
+        for (const id of mediaIds) {
+          const m = await bridge.mediaInfo(id);
+          if (!m?.source_url) return { ok: false, error: `Media Library item ${id} was not found.` };
+          const got = await downloadImage(m.source_url, { fetchImpl: extras.fetchImpl, skipHostCheck: extras.allowPrivateImageHosts });
+          inputs.push({ buf: got.buf, mime: got.mime });
+        }
+        if (!inputs.length) return { ok: false, error: "Provide at least one screenshotId (shot_.../file_...) or mediaId." };
+
+        const rendered = await renderStudioMockup({ preset, inputs, title, subtitle, brandName, accent });
+        const slug = (title || preset).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "mockup";
+        const filename = `${slug}-${preset}${rendered.ext}`;
+        const saved = files.save(rendered.buf, filename, rendered.mime);
+        const up = upload !== false ? await bridge.uploadMedia(rendered.buf, filename, rendered.mime, title ?? `${preset} mockup`, alt ?? title ?? `${preset} showcase`) : null;
+        return {
+          ok: true,
+          preset,
+          width: rendered.width,
+          height: rendered.height,
+          mime: rendered.mime,
+          bytes: rendered.buf.length,
+          fileId: saved.id,
+          ...(up ?? {}),
+          imageForModel: saved.id,
+          imageCaption: `Studio mockup (${preset}, ${rendered.width}x${rendered.height} WebP)`,
+        };
       }),
     }),
     upload_media_from_url: tool({
@@ -591,6 +683,11 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       inputSchema: z.object({ url: z.string().optional(), text: z.string().optional().describe("Only the element with this text"), selector: z.string().optional(), device: deviceSchema, fullPage: z.boolean().optional(), view: viewSchema }),
       execute: async (a) => safe(async () => {
         const r: any = await b.screenshot(a);
+        if (r?.screenshotId) {
+          extras.onProgress?.("browser_frame", {
+            screenshotId: r.screenshotId, url: r.url ?? bridge.homeUrl, target: r.target, device: r.device ?? a.device ?? "desktop", action: "screenshot",
+          });
+        }
         return r?.screenshotId ? { ...r, imageForModel: r.screenshotId, imageCaption: `Screenshot of ${r.target ?? "the page"} on ${r.device ?? "desktop"} (${r.url ?? ""})` } : r;
       }),
     }),
@@ -634,8 +731,10 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     }),
   } : {};
 
-  // ---- role-based access control: client accounts stay in safe draft-only mode; owner/developer get full access
+  // ---- role-based access control: client accounts stay in safe draft-only mode; owner/developer get full access; owner+fullAccess gets hostinger/CLI writes
   const fullAccess = extras.role !== "client";
+  const ownerFullAccess = (extras.role === undefined || extras.role === "owner") && (extras.fullAccess ?? config.fullAccess);
+  const ownerCliAccess = (extras.role === undefined || extras.role === "owner") && (extras.allowCli ?? extras.fullAccess ?? config.allowCli);
 
   // ---- plugin lifecycle (Livecrafts plugin 0.19+ / 1.3+): list, install, activate, deactivate, update, rollback
   const pluginTools = {
@@ -734,6 +833,13 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       inputSchema: z.object({ query: z.string() }),
       execute: async ({ query }) => safe(async () => ({ ok: true, results: (await hg.search(query, 6)).slice(0, 12_000) })),
     }),
+    ...(ownerFullAccess ? {
+      hostinger_execute: tool({
+        description: "LIVE AT ONCE (owner full-access): run a Hostinger API write or management operation found via hostinger_search (domains, DNS, SSL, websites, databases). Needs approval.",
+        inputSchema: z.object({ operation: z.string().min(2).max(120), params: z.record(z.string(), z.any()).default({}), reason: reasonSchema }),
+        execute: async ({ operation, params }) => safe(async () => ({ ok: true, result: await hg.execute(operation, params ?? {}) })),
+      }),
+    } : {}),
   } : {};
 
   // Rung 3: WordPress Abilities (WP 6.9+ core REST, or the MCP Adapter plugin). They run LIVE, outside the drafts.
@@ -830,7 +936,20 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   };
 
   // ---- universal WordPress admin & interactive Playwright control (owner / developer full-access mode)
-  const browserKey = `${extras.siteId ?? "default"}:${extras.ref?.() || "session"}`;
+  const browserKey = extras.browserKey || extras.siteId || "default";
+  const emitBrowserFrame = (r: any, extra: Record<string, unknown> = {}) => {
+    if (r?.screenshotId) {
+      extras.onProgress?.("browser_frame", {
+        screenshotId: r.screenshotId,
+        url: r.url,
+        title: r.title,
+        viewport: r.viewport,
+        scrollY: r.scrollY,
+        scrollHeight: r.scrollHeight,
+        ...extra,
+      });
+    }
+  };
   const universalTools = fullAccess ? {
     wp_option_get: tool({
       description: "Read any WordPress wp_options entry (e.g. blogname, permalink_structure, elementor_disable_color_schemes, plugin settings).",
@@ -861,29 +980,36 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     wp_cli: tool({
       description: "LIVE AT ONCE: run a WP-CLI command on the WordPress server (when `wp` CLI and proc_open are available), e.g. 'cache flush', 'rewrite flush', 'elementor flush_css'. Needs approval.",
       inputSchema: z.object({ command: z.string().min(2).max(400), reason: reasonSchema }),
-      execute: async ({ command }) => safe(() => bridge.wpCli(command)),
+      execute: async ({ command }) => safe(async () => {
+        const res = await bridge.wpCli(command);
+        extras.onProgress?.("terminal_output", { tool: "wp_cli", command: `wp ${command}`, exitCode: res?.exitCode ?? (res?.ok === false ? 1 : 0), stdout: String(res?.output ?? res?.stdout ?? "").slice(0, 4000), stderr: String(res?.error ?? "").slice(0, 2000) });
+        return res;
+      }),
     }),
     browser_open: tool({
-      description: "Open a URL in a stateful Playwright browser session (your site's wp-admin or a public page), returning interactive elements and a screenshot.",
+      description: "Open a URL in a stateful Playwright browser session (your site's wp-admin or a public page), returning interactive elements and a screenshot streamed live to the Browser workbench.",
       inputSchema: z.object({ url: z.string().url(), device: deviceSchema }),
       execute: async ({ url, device }) => safe(async () => {
         const r = await interactiveOpen(browserKey, url, extras.siteUrl || bridge.homeUrl, device ?? "desktop");
+        emitBrowserFrame(r, { action: "open", label: url });
         return { ...r, imageForModel: r.screenshotId, imageCaption: `Browser: ${r.url}` };
       }),
     }),
     browser_click: tool({
-      description: "Click an element by CSS/Playwright selector in the open interactive browser session and return the updated page + screenshot. Needs approval.",
+      description: "Click an element by CSS/Playwright selector in the open interactive browser session and stream the live click coordinate + updated screenshot to the Browser workbench. Needs approval.",
       inputSchema: z.object({ selector: z.string().min(1).max(300), reason: reasonSchema }),
       execute: async ({ selector }) => safe(async () => {
         const r = await interactiveClick(browserKey, selector);
+        emitBrowserFrame(r, { action: "click", click: r.click, label: selector });
         return { ...r, imageForModel: r.screenshotId, imageCaption: `After click (${selector}): ${r.url}` };
       }),
     }),
     browser_fill: tool({
-      description: "Fill an input/textarea by CSS/Playwright selector in the open interactive browser session (optionally press Enter). Needs approval.",
+      description: "Fill an input/textarea by CSS/Playwright selector in the open interactive browser session (optionally press Enter) and stream the updated screenshot. Needs approval.",
       inputSchema: z.object({ selector: z.string().min(1).max(300), value: z.string().max(5000), submit: z.boolean().default(false), reason: reasonSchema }),
       execute: async ({ selector, value, submit }) => safe(async () => {
         const r = await interactiveFill(browserKey, selector, value, !!submit);
+        emitBrowserFrame(r, { action: "fill", click: r.click, label: `${selector} = ${value.slice(0, 40)}` });
         return { ...r, imageForModel: r.screenshotId, imageCaption: `After fill (${selector}): ${r.url}` };
       }),
     }),
@@ -892,11 +1018,62 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       inputSchema: z.object({ script: z.string().min(1).max(4000) }),
       execute: async ({ script }) => safe(() => interactiveEval(browserKey, script)),
     }),
+    browser_scroll: tool({
+      description: "Scroll the open interactive browser page (supports both window and inner SPA scroll containers like #/welcome) and capture a clean scrollbar-free screenshot.",
+      inputSchema: z.object({
+        selector: z.string().max(300).optional().describe("Optional CSS selector of an inner scroll container; omit to auto-detect"),
+        to: z.enum(["top", "bottom", "next"]).optional().describe("Scroll jump target (next = +85% viewport height)"),
+        y: z.number().int().min(0).optional(),
+        deltaY: z.number().int().optional(),
+      }),
+      execute: async (a) => safe(async () => {
+        const r = await interactiveScroll(browserKey, a);
+        emitBrowserFrame(r, { action: "scroll", scrolled: r.scrolled, label: `Scroll y=${r.scrolled.y}` });
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `Scrolled (y=${r.scrolled.y}/${r.scrolled.maxScroll}): ${r.url}` };
+      }),
+    }),
+    browser_viewport: tool({
+      description: "Switch the open interactive browser session between desktop (1366x850), tablet (820x1180), and mobile (390x844) and capture a screenshot.",
+      inputSchema: z.object({ device: z.enum(["desktop", "tablet", "mobile"]) }),
+      execute: async ({ device }) => safe(async () => {
+        const r = await interactiveViewport(browserKey, device);
+        emitBrowserFrame(r, { action: "viewport", device, label: `Viewport: ${device}` });
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `Viewport ${device}: ${r.url}` };
+      }),
+    }),
     browser_close: tool({
       description: "Close the interactive Playwright browser session.",
       inputSchema: z.object({}),
       execute: async () => safe(() => interactiveClose(browserKey)),
     }),
+    ...(ownerCliAccess ? {
+      run_command: tool({
+        description: "Run a shell command (bash, node, python3, curl, ssh/wp) inside the site's sandboxed scratch workspace. Owner-only full-access CLI tool. Timeout 60s. Needs approval.",
+        inputSchema: z.object({ command: z.string().min(1).max(4000), timeoutSec: z.number().int().min(1).max(120).default(60), reason: reasonSchema }),
+        execute: async ({ command, timeoutSec }) => safe(async () => {
+          const siteFolder = (extras.siteId || "default").replace(/[^a-zA-Z0-9._-]/g, "_");
+          const cwd = path.join(config.dataDir, "scratch", siteFolder);
+          fs.mkdirSync(cwd, { recursive: true });
+          const clipOut = (s: string) => s.length > 12_000 ? `${s.slice(0, 12_000)}\n...(truncated ${s.length - 12_000} chars)` : s;
+          try {
+            const { stdout, stderr } = await execFileAsync("/bin/bash", ["-lc", command], {
+              cwd,
+              timeout: Math.min(120, Math.max(1, timeoutSec ?? 60)) * 1000,
+              maxBuffer: 2 * 1024 * 1024,
+            });
+            const res = { ok: true, exitCode: 0, cwd, stdout: clipOut(stdout), stderr: clipOut(stderr) };
+            extras.onProgress?.("terminal_output", { tool: "run_command", command, exitCode: 0, cwd, stdout: stdout.slice(0, 4000), stderr: stderr.slice(0, 2000) });
+            return res;
+          } catch (e: any) {
+            const outStr = String(e?.stdout ?? "");
+            const errStr = String(e?.stderr ?? e?.message ?? e);
+            const code = typeof e?.code === "number" ? e.code : 1;
+            extras.onProgress?.("terminal_output", { tool: "run_command", command, exitCode: code, cwd, stdout: outStr.slice(0, 4000), stderr: errStr.slice(0, 2000) });
+            return { ok: false, exitCode: code, cwd, stdout: clipOut(outStr), stderr: clipOut(errStr) };
+          }
+        }),
+      }),
+    } : {}),
   } : {};
 
   const sk = extras.skills;
@@ -986,7 +1163,66 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   const componentTools = makeComponentTools({ bridge, safe, postIdOf, checked, changeView, parseValue, ref, pageUrl: () => extras.pageUrl?.(), skillsLoaded, design: extras.browser?.design ? (url?: string) => extras.browser!.design!({ url, device: "desktop" }) as Promise<any> : undefined,
     screenshot: extras.browser?.screenshot ? (a: { url?: string; selector?: string; device?: Device; view?: "draft" | "live" }) => extras.browser!.screenshot!(a) as Promise<any> : undefined });
 
-  return inOrder({ ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools });
+  const workerToolsForSubagent = () => {
+    const raw = makeTools(bridge, files, {
+      ...extras,
+      role: "client",
+      allowThemeWrites: false,
+      fullAccess: false,
+      allowCli: false,
+      subagentRunner: true,
+      planTool: false,
+      layoutPicker: false,
+    });
+    const allowed: Record<string, any> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (!WRITE_TOOLS.has(k) && k !== "ask_person" && k !== "offer_layouts" && k !== "propose_plan" && k !== "upload_media_from_chat" && k !== "upload_media_from_url") {
+        allowed[k] = v;
+      }
+    }
+    return allowed;
+  };
+
+  const subagentTools = !extras.subagentRunner && fullAccess ? {
+    spawn_subagent: tool({
+      description: "Delegate ONE focused research, browser audit, Figma/URL analysis, PageSpeed check, or content drafting task to a specialized worker subagent in its own clean context window.",
+      inputSchema: z.object({
+        role: z.string().min(2).max(60).describe("Short job title, e.g. 'Competitor Research' or 'PageSpeed Auditor'"),
+        kind: z.enum(["research", "audit", "content", "mockup", "speed"]).default("research"),
+        prompt: z.string().min(10).max(4000).describe("Clear autonomous task description and what structured findings to return"),
+      }),
+      execute: async ({ role, kind, prompt }) => safe(() => runSubagentTask({ role, kind, prompt }, {
+        siteName: bridge.site.name,
+        siteUrl: extras.siteUrl || bridge.homeUrl,
+        modelId: extras.modelId,
+        files,
+        workerTools: workerToolsForSubagent(),
+        onProgress: extras.onProgress,
+        abortSignal: extras.abortSignal,
+      })),
+    }),
+    parallel_subagents: tool({
+      description: "Fan out 2–6 independent tasks (e.g. scraping multiple reference URLs, auditing multiple pages, checking Figma + PageSpeed, or drafting multiple post outlines) in parallel across concurrent subagents.",
+      inputSchema: z.object({
+        tasks: z.array(z.object({
+          role: z.string().min(2).max(60),
+          kind: z.enum(["research", "audit", "content", "mockup", "speed"]).default("research"),
+          prompt: z.string().min(10).max(4000),
+        })).min(2).max(6),
+      }),
+      execute: async ({ tasks }) => safe(() => runSubagentsBatch(tasks, {
+        siteName: bridge.site.name,
+        siteUrl: extras.siteUrl || bridge.homeUrl,
+        modelId: extras.modelId,
+        files,
+        workerTools: workerToolsForSubagent(),
+        onProgress: extras.onProgress,
+        abortSignal: extras.abortSignal,
+      })),
+    }),
+  } : {};
+
+  return inOrder({ ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
 }
 
 /**
@@ -1018,7 +1254,7 @@ export function inOrder<T extends Record<string, any>>(tools: T): T {
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", "browser_click", "browser_fill",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", "browser_click", "browser_fill", "hostinger_execute", "run_command",
 ] as const;
 
 /** Tools that change the site (they create history entries). */

@@ -4,6 +4,9 @@ import { config } from "./config.js";
 import { JsonStore, newId } from "./store.js";
 import { files } from "./files.js";
 import type { AgentFactory, JobContext } from "./agent.js";
+import { systemPrompt } from "./agent.js";
+import { claudeCliStatus, runClaudeNativeMcp } from "./claudeCli.js";
+import { connector } from "./connector.js";
 import { quickCommand, undoReply } from "./quick.js";
 import { blockingChange, reconcile, recordsFor, revertChange, type ChangeRecord } from "./changes.js";
 import { imageMarker } from "./vision.js";
@@ -57,7 +60,43 @@ export class JobRunner {
   private stopRequested = new Set<string>();
   /** Per-site queue lock: jobs across different sites run concurrently, while jobs on the same site run sequentially. */
   private siteLocks = new Map<string, Promise<void>>();
+  /** Set by server.ts once listening so Claude CLI can attach directly via StreamableHTTP MCP. */
+  public localServerUrl = "";
+  public internalMcpToken = "";
   private current(id: string): Job { return this.live.get(id) ?? this.mustGet(id); }
+
+  /** Emit a live event (e.g. from direct interactive browser clicks or HTTP MCP tools) onto a running/idle job stream. */
+  emitExternal(jobId: string, type: JobEvent["type"], data: Record<string, unknown>) {
+    const job = this.live.get(jobId) ?? this.jobs.get(jobId);
+    if (job) this.emit(job, type, data);
+  }
+
+  /** Record a tool execution executed over HTTP MCP onto the active job timeline & change ledger. */
+  recordMcpToolStart(jobId: string, toolName: string, input: any) {
+    const job = this.live.get(jobId) ?? this.jobs.get(jobId);
+    if (!job) return;
+    this.emit(job, "tool_start", { tool: toolName, input });
+  }
+
+  recordMcpToolEnd(jobId: string, toolName: string, input: any, value: any, ok: boolean, error?: string) {
+    const job = this.live.get(jobId) ?? this.jobs.get(jobId);
+    if (!job) return;
+    const recs = !ok ? [] : recordsFor(toolName, input, value);
+    const rec = recs.at(-1);
+    for (const r of recs) {
+      r.requestId = job.requestSeq ?? 1;
+      r.request = lastRequestText(job);
+      job.changes = [...(job.changes ?? []), r];
+    }
+    this.emit(job, "tool_end", {
+      tool: toolName,
+      ok,
+      error,
+      ui: ok ? uiSummary(toolName, value) : undefined,
+      changeId: rec?.id,
+    });
+    for (const r of recs) this.emit(job, "change", { change: r });
+  }
 
   constructor(private jobs: JsonStore<Job>, private sites: JsonStore<Site>, private factory: AgentFactory) {}
 
@@ -407,6 +446,7 @@ export class JobRunner {
       // WordPress widget - a site editor is not a Livecrafts account and must not act in anyone's Jira.
       const jiraWho = job.accountId ?? (job.actor ? "" : "_root");
       const jiraConn = project?.jira?.projectKey && jiraWho ? secrets.jira(jiraWho) : null;
+      const abortSignal = AbortSignal.any([AbortSignal.timeout(config.jobTimeoutMs), ctl.abort.signal]);
       const ctx: JobContext = {
         jira: jiraConn && project?.jira ? { connection: jiraConn, projectKey: project.jira.projectKey } : undefined,
         persona,
@@ -422,7 +462,69 @@ export class JobRunner {
         voice: job.voice,
         cache,
         shouldStop: () => ctl.stop,
+        abortSignal,
+        onProgress: (ev, data) => this.emit(this.current(jobId), ev as JobEvent["type"], data),
       };
+
+      const requestedModel = ctx.model || persona?.model || (job.voice && config.voiceModel) || config.model;
+      const canNativeMcp =
+        requestedModel.startsWith("claudecli:") &&
+        !!this.localServerUrl &&
+        !connector.connected() &&
+        process.env.LC_CLAUDE_NATIVE_MCP !== "0" &&
+        (mode === "auto" || (mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1)));
+
+      if (canNativeMcp) {
+        const cli = await claudeCliStatus(false).catch(() => null);
+        if (cli?.ready) {
+          const cliModelName = requestedModel.slice("claudecli:".length);
+          const isOwner = !acc?.role || acc.role === "owner";
+          const ownerFullAccess = isOwner && config.fullAccess;
+          const sys = systemPrompt(site, {
+            files: true,
+            themeWrites: config.allowThemeWrites,
+            fullAccess: ownerFullAccess,
+            allowCli: isOwner && config.allowCli,
+            browser: true,
+            hostinger: !!secrets.hostingerToken(),
+            skills: "",
+            mode,
+            persona,
+            account: ctx.account,
+            project: ctx.project,
+            jira: ctx.jira ? { projectKey: ctx.jira.projectKey, site: ctx.jira.connection.siteUrl } : undefined,
+            siteContext: ctx.siteContext,
+            pageUrl: ctx.pageUrl,
+          }) + "\n\nNATIVE MCP MODE: All Livecrafts WordPress, interactive Playwright browser, mockup, PageSpeed, and CLI tools are exposed directly as `mcp__livecrafts__*` tools in this native session. Call them directly (and use your Agent subagent tool for parallel tasks). Do NOT write <tool_call> tags.";
+
+          const hist = job.messages.map((m: any) => {
+            const c = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : JSON.stringify(m.content);
+            return `## ${String(m.role).toUpperCase()}\n${c}`;
+          }).join("\n\n");
+
+          const headers: Record<string, string> = this.internalMcpToken ? { "X-Livecrafts-Internal": this.internalMcpToken } : {};
+          const mcpRes = await runClaudeNativeMcp({
+            model: cliModelName,
+            systemPrompt: sys,
+            prompt: hist,
+            mcpUrl: `${this.localServerUrl}/mcp/${site.id}?jobId=${encodeURIComponent(job.id)}`,
+            mcpHeaders: headers,
+            abortSignal,
+            onTextDelta: (d) => this.broadcast(job, "text_delta", { text: d }),
+            onTextEnd: (txt) => { if (txt.trim()) this.emit(job, "text", { text: txt }); },
+          });
+          const t = tokensOf(mcpRes.usage);
+          recordUsage({ at: new Date().toISOString(), site: site.id, job: job.id, request: job.requestSeq ?? 1, user: job.actor?.login, account: job.accountId, model: requestedModel, step: 1, ...t, ms: 0, finish: "stop" });
+          job.usage = { input: (job.usage?.input ?? 0) + t.input, output: (job.usage?.output ?? 0) + t.output, calls: (job.usage?.calls ?? 0) + 1 };
+          const answer = (mcpRes.text ?? "").trim() || "Done.";
+          job.messages.push({ role: "assistant", content: [{ type: "text", text: answer }] } as ModelMessage);
+          job.result = answer;
+          this.emit(job, "done", { text: job.result });
+          this.setStatus(job, "completed");
+          return;
+        }
+      }
+
       const { agent, model } = this.factory(site, ctx);
       const saveProgress = () => { job.partial = { steps: [...stepMessages], tools: [...toolResults] }; this.jobs.put(job); };
       let step = 0;

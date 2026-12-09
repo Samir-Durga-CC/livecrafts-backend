@@ -80,6 +80,44 @@ export interface JobSummary {
 
 export interface JobEvent { seq: number; ts: string; type: string; data: Record<string, any> }
 
+export interface BrowserFrame {
+  seq: number;
+  ts: string;
+  screenshotId: string;
+  url: string;
+  title?: string;
+  viewport?: { w: number; h: number };
+  scrollY?: number;
+  scrollHeight?: number;
+  action?: "open" | "click" | "fill" | "scroll" | "viewport" | "screenshot";
+  click?: { x?: number; y?: number; width?: number; height?: number; selector?: string };
+  label?: string;
+  device?: string;
+}
+
+export interface SubagentRun {
+  subagentId: string;
+  role: string;
+  kind: string;
+  prompt?: string;
+  status: "running" | "completed" | "failed";
+  summary?: string;
+  ms?: number;
+  toolsUsed?: string[];
+  error?: string;
+}
+
+export interface TerminalEntry {
+  seq: number;
+  ts: string;
+  tool: string;
+  command: string;
+  exitCode: number;
+  cwd?: string;
+  stdout: string;
+  stderr: string;
+}
+
 export interface UploadedFile { id: string; filename: string; mime: string; bytes: number }
 
 /** What the chat actually draws, built from the raw job events. */

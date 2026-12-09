@@ -99,6 +99,8 @@ export interface SiteFileDeps {
   backups?: JsonStore<Backup>;
   /** Which chat and request make the edit (stored with the change in the site's history). */
   ref?: () => string;
+  /** Owner-only full-access mode: allow wp-content/plugins/ and functions.php edits. */
+  fullAccess?: boolean;
 }
 
 interface Health { ok: boolean; reason?: string; complete?: boolean }
@@ -124,10 +126,18 @@ export class SiteFiles {
     return text;
   }
 
-  /** Exact content: from the plugin if it can, else (static files) from the public URL. */
+  /** Exact content: from the plugin if it can, else via hosting API (when fullAccess) or public URL. */
   private async current(rel: string): Promise<{ content: string; sha1: string | null; exact: boolean }> {
     const r = this.d.remote.readExact ? await this.d.remote.readExact(rel) : null;
     if (r) return { content: r.content, sha1: r.sha1, exact: true };
+    if (this.d.fullAccess) {
+      try {
+        const content = await this.d.remote.readViaApi(rel, 1, 50_000);
+        return { content, sha1: null, exact: false };
+      } catch {
+        if (STATIC_EDITABLE.test(rel)) return { content: await this.readPublic(rel), sha1: null, exact: false };
+      }
+    }
     if (!STATIC_EDITABLE.test(rel)) throw new Error(`Editing ${rel} needs the Livecrafts plugin 0.7 or newer on the site (it reads and checks template files safely). Ask the person to update the plugin.`);
     return { content: await this.readPublic(rel), sha1: null, exact: false };
   }
@@ -147,18 +157,25 @@ export class SiteFiles {
   async read(rel0: string, fromLine?: number, maxLines?: number) {
     const rel = cleanPath(rel0);
     if (!READABLE.test(rel)) throw new Error("Only files inside wp-content/themes or wp-content/plugins can be read.");
-    const exact = THEME_FILE.test(rel) && this.d.remote.readExact ? await this.d.remote.readExact(rel).catch((e) => { if (/File not found/.test(String(e?.message))) throw e; return null; }) : null;
+    const allowedPath = this.d.fullAccess ? READABLE.test(rel) : THEME_FILE.test(rel);
+    const exact = allowedPath && this.d.remote.readExact ? await this.d.remote.readExact(rel).catch((e) => { if (/File not found/.test(String(e?.message))) throw e; return null; }) : null;
     const text = exact ? exact.content : STATIC_EXT.test(rel) ? await this.readPublic(rel) : null;
     if (text === null) {
-      return { ok: true, path: rel, editable: false, note: "Read through the hosting API (may be partial). Update the Livecrafts plugin to 0.7+ to edit template files.", content: (await this.d.remote.readViaApi(rel, fromLine, maxLines)).slice(0, 60_000) };
+      return { ok: true, path: rel, editable: !!this.d.fullAccess && READABLE.test(rel) && (STATIC_EDITABLE.test(rel) || TEMPLATE_EDITABLE.test(rel)), note: "Read through the hosting API (may be partial). Update the Livecrafts plugin to 0.7+ to edit template files.", content: (await this.d.remote.readViaApi(rel, fromLine, maxLines)).slice(0, 60_000) };
     }
     const lines = text.split("\n");
     const from = Math.max(1, fromLine ?? 1), to = Math.min(lines.length, from - 1 + (maxLines ?? 600));
-    const editable = THEME_FILE.test(rel) && (STATIC_EDITABLE.test(rel) || (!!exact && TEMPLATE_EDITABLE.test(rel)));
+    const editable = allowedPath && (STATIC_EDITABLE.test(rel) || ((!!exact || !!this.d.fullAccess) && TEMPLATE_EDITABLE.test(rel)));
     return { ok: true, path: rel, totalLines: lines.length, fromLine: from, toLine: to, editable, content: lines.slice(from - 1, to).join("\n") };
   }
 
   private checkEditable(rel: string) {
+    if (this.d.fullAccess) {
+      if (!READABLE.test(rel) || !(STATIC_EDITABLE.test(rel) || TEMPLATE_EDITABLE.test(rel))) {
+        throw new Error(`Full-access file edits allow wp-content/(themes|plugins)/…php|html|css|js|json|txt|svg. "${rel}" is not allowed.`);
+      }
+      return;
+    }
     if (!THEME_FILE.test(rel) || !(STATIC_EDITABLE.test(rel) || TEMPLATE_EDITABLE.test(rel))) {
       throw new Error(`Only theme files can be edited (wp-content/themes/<theme>/…php|html|css|js|json|txt|svg). "${rel}" is not allowed.`);
     }
@@ -182,14 +199,16 @@ export class SiteFiles {
     return this.apply(rel, before, after, cur.sha1, cur.exact, false, healthUrls);
   }
 
-  /** Create a NEW theme file (e.g. a template part for a new section). Refused if it already exists. */
+  /** Create a NEW theme/plugin file. Refused if it already exists. */
   async create(rel0: string, content: string, healthUrls: string | string[]) {
     const rel = cleanPath(rel0);
     this.checkEditable(rel);
-    if (!this.d.remote.readExact || !this.d.remote.write) throw new Error("Creating files needs the Livecrafts plugin 0.7 or newer.");
-    const existing = await this.d.remote.readExact(rel).catch((e) => { if (/File not found/.test(String(e?.message))) return null; throw e; });
+    if (!this.d.fullAccess && (!this.d.remote.readExact || !this.d.remote.write)) throw new Error("Creating files needs the Livecrafts plugin 0.7 or newer.");
+    const existing = this.d.remote.readExact
+      ? await this.d.remote.readExact(rel).catch((e) => { if (/File not found/.test(String(e?.message))) return null; throw e; })
+      : null;
     if (existing) throw new Error(`${rel} already exists - use edit_file to change it.`);
-    return this.apply(rel, "", content, "new", true, true, healthUrls);
+    return this.apply(rel, "", content, "new", !!this.d.remote.write, true, healthUrls);
   }
 
   private async apply(rel: string, before: string, after: string, expectedSha1: string | null, exact: boolean, created: boolean, healthUrls: string | string[]) {

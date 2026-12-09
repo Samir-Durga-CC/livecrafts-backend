@@ -45,7 +45,9 @@ import { canUseSite, verifyWidgetToken, type Caller } from "./auth.js";
 import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
-import { analyzeDesign, closeBrowser, screenshotPath } from "./browser.js";
+import { analyzeDesign, closeBrowser, interactiveClick, interactiveClickAt, interactiveOpen, interactiveScroll, interactiveTypeActive, interactiveViewport, screenshotPath } from "./browser.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { fitFromDesign } from "./library/templates.js";
 import { speak, siteWordsFromMap, transcribe, voiceInfo } from "./voice.js";
 import { Dictation, DICTATE_RATE, dictateModel } from "./dictation.js";
@@ -54,6 +56,8 @@ import { createSession as createRealtimeSession, realtimeAvailable, realtimeMode
 import { defaultSpeedRuns, needsLocalRun, runSummary, runView, sameHost, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 
 export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: FileStore, opts: { speed?: SpeedRuns } = {}) {
+  const internalMcpToken = nodeCrypto.randomBytes(24).toString("hex");
+  runner.internalMcpToken = internalMcpToken;
   /** What the Section Gallery measured on each site (content box, theme container class, brand). */
   const sectionLayouts = new JsonStore<{ id: string; layout: SiteLayout; at: string }>(path.join(config.dataDir, "section-layouts"));
   const speed = opts.speed ?? defaultSpeedRuns();
@@ -208,12 +212,18 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     const url = new URL(req.url ?? "/", "http://x");
     const route = `${req.method} ${url.pathname}`;
     try {
-      const isApi = /^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"; // "/admin" itself is the page
+      const isApi = /^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"; // "/admin" itself is the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
       // Who is calling: the chat in the WordPress widget (signed per-person token, only its own site) or the app / admin.
       let caller: Caller = { via: "admin" };
+      const internalHdr = String(req.headers["x-livecrafts-internal"] ?? "");
+      const internalBuf = Buffer.from(internalHdr);
+      const expectedBuf = Buffer.from(internalMcpToken);
+      const isInternalMcp = internalHdr.length > 0 && internalBuf.length === expectedBuf.length && nodeCrypto.timingSafeEqual(internalBuf, expectedBuf);
       const widgetToken = String(req.headers["x-livecrafts-widget"] ?? "");
-      if (widgetToken) {
+      if (isInternalMcp) {
+        caller = { via: "admin" };
+      } else if (widgetToken) {
         // No sign-in (owner's decision): the chat works with or without the plugin's token. A valid token only adds who
         // made the change (credit in the history); a missing, expired or invalid one is NOT an error. The widget still
         // only gets the chat routes. Access control is the network: keep the backend on localhost or behind a tunnel.
@@ -693,6 +703,77 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         catch { return send(res, 404, { error: "Unknown file" }); }
       }
 
+      // ---- live background task tracker (active/recent agent jobs, PageSpeed runs, plugin updates)
+      if (route === "GET /background-tasks") {
+        const visibleSites = sites.list().filter((s) => canUseSite(caller, s.id));
+        const activeJobs = runner.list()
+          .filter((j) => canUseSite(caller, j.siteId) && (j.status === "running" || j.status === "queued" || j.status === "waiting_approval"))
+          .map(publicJob);
+        const speedRuns = visibleSites.flatMap((s) => speed.history(s.id, undefined, 5).filter((r) => r.status === "running").map(runSummary));
+        return send(res, 200, { jobs: activeJobs, speedRuns });
+      }
+
+      // ---- StreamableHTTP MCP endpoint: /mcp/:siteId (for Claude CLI --mcp-config, Antigravity, Codex, Cursor)
+      const mcpMatch = url.pathname.match(/^\/mcp\/([\w-]+)$/);
+      if (mcpMatch) {
+        const ms = sites.get(mcpMatch[1]);
+        if (!ms || !canUseSite(caller, ms.id)) return send(res, 404, { error: "Unknown site" });
+        const mcpJobId = url.searchParams.get("jobId") || undefined;
+        const role = caller.via === "account" ? caller.account.role : "owner";
+        const isOwner = role === "owner";
+        const body = req.method === "POST" ? await readJson(req) : undefined;
+        const { server: mcp } = createLivecraftsMcpServer(ms, {
+          files,
+          allowThemeWrites: config.allowThemeWrites,
+          fullAccess: isOwner && config.fullAccess,
+          allowCli: isOwner && config.allowCli,
+          role,
+          browserKey: ms.id,
+          ref: mcpJobId ? `${mcpJobId}#mcp` : "mcp-http",
+          onProgress: mcpJobId ? (ev, d) => runner.emitExternal(mcpJobId, ev as any, d) : undefined,
+          onToolStart: mcpJobId ? (t, inp) => runner.recordMcpToolStart(mcpJobId, t, inp) : undefined,
+          onToolEnd: mcpJobId ? (t, inp, val, ok, err) => runner.recordMcpToolEnd(mcpJobId, t, inp, val, ok, err) : undefined,
+        });
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+        res.on("close", () => { void transport.close().catch(() => {}); void mcp.close().catch(() => {}); });
+        await mcp.connect(transport);
+        await transport.handleRequest(req, res, body);
+        return;
+      }
+
+      // ---- direct interactive Playwright control from the Workbench Browser pane
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/(open|click|type|scroll|viewport)$/);
+      if (m && req.method === "POST") {
+        if (caller.via === "widget" || (caller.via === "account" && caller.account.role === "client")) return send(res, 403, { error: "Interactive browser control is limited to owner/developer accounts." });
+        const j = runner.get(m[1]);
+        const s = j ? sites.get(j.siteId) : undefined;
+        if (!j || !s || !canUseSite(caller, s.id)) return send(res, 404, { error: "Unknown job or site" });
+        const b = await readJson(req);
+        const action = m[2];
+        const bKey = s.id;
+        let out: any;
+        if (action === "open") {
+          const targetUrl = String(b.url || s.url).trim();
+          out = await interactiveOpen(bKey, targetUrl, s.url, b.device ?? "desktop");
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "open", label: targetUrl });
+        } else if (action === "click") {
+          out = typeof b.x === "number" && typeof b.y === "number"
+            ? await interactiveClickAt(bKey, b.x, b.y)
+            : await interactiveClick(bKey, String(b.selector ?? ""));
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "click", click: out.click, label: out.click?.selector });
+        } else if (action === "type") {
+          out = await interactiveTypeActive(bKey, String(b.text ?? ""), !!b.submit);
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "fill", label: String(b.text ?? "").slice(0, 40) });
+        } else if (action === "scroll") {
+          out = await interactiveScroll(bKey, { selector: b.selector, to: b.to, y: b.y, deltaY: b.deltaY });
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "scroll", scrolled: out.scrolled, label: `Scroll y=${out.scrolled?.y}` });
+        } else {
+          out = await interactiveViewport(bKey, b.device ?? "desktop");
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "viewport", device: b.device, label: `Viewport: ${b.device}` });
+        }
+        return send(res, 200, out);
+      }
+
       // ---- jobs
       if (route === "GET /jobs") return send(res, 200, runner.list().filter((j) => canUseSite(caller, j.siteId)).map(publicJob));
       if (route === "POST /jobs") {
@@ -895,6 +976,10 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
   process.on("uncaughtException", (e) => { crashLog("CRASH", e); process.exit(1); });
   process.on("SIGTERM", shutdown);
   const onListening = () => {
+    const addr = server.address();
+    if (addr && typeof addr !== "string") {
+      runner.localServerUrl = `http://127.0.0.1:${addr.port}`;
+    }
     console.log(typeof config.port === "number"
       ? `Livecrafts backend on http://${config.host}:${config.port}  (model: ${config.model})`
       : `Livecrafts backend on socket ${config.port}  (model: ${config.model})`);

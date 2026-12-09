@@ -56,6 +56,9 @@ export interface JobContext {
   cache?: SiteCache | null;
   /** True once the person pressed Stop: the loop ends after the current step (a running site change always finishes). */
   shouldStop?: () => boolean;
+  /** Live telemetry callback wired to JobRunner SSE events (browser_frame, subagent_start, terminal_output, etc.). */
+  onProgress?: (event: string, data: Record<string, unknown>) => void;
+  abortSignal?: AbortSignal;
 }
 export type AgentFactory = (site: Site, job?: JobContext) => AgentBundle;
 
@@ -63,7 +66,7 @@ export function resolveModel(id: string): LanguageModel {
   return resolveSpec(id);
 }
 
-export interface Capabilities { files: boolean; themeWrites: boolean; browser: boolean; hostinger: boolean; skills: string; mode?: ApprovalMode; persona?: Persona | null; account?: JobContext["account"]; project?: JobContext["project"]; jira?: { projectKey: string; site: string }; siteContext?: string; pageUrl?: string }
+export interface Capabilities { files: boolean; themeWrites: boolean; fullAccess?: boolean; allowCli?: boolean; browser: boolean; hostinger: boolean; skills: string; mode?: ApprovalMode; persona?: Persona | null; account?: JobContext["account"]; project?: JobContext["project"]; jira?: { projectKey: string; site: string }; siteContext?: string; pageUrl?: string }
 
 const MODE_TEXT: Record<ApprovalMode, string> = {
   every: "APPROVAL: every change needs the person's approval; each write shows them an approval card - wait for it.",
@@ -99,7 +102,7 @@ YOUR TOOLS
 - Every template family has LAYOUTS, chosen with its "variant" attribute - testimonials cards|centered|split, feature_grid icons|checklist|band, blog_grid grid|list|featured, contact_form split|stacked|inline, slider hero|quote|cards. Pick the one that fits the job and say which you picked; get_component lists them.
 - Speed: pagespeed_report (Google PageSpeed / Lighthouse: scores, Core Web Vitals, top fixes with the elements). Run it for speed questions and again after fixing to compare.
 - Plugins: list_plugins, update_plugin, rollback_plugin (live at once; backup + automatic rollback if the site breaks). One plugin at a time; never Livecrafts itself.
-- Change (drafts): make_change (one change of a kind - see its description), create_page (new page as a draft), create_blog_post (a whole blog post as a draft), revert_change. Images: upload_media_from_chat / upload_media_from_url / find_media (Media Library) / generate_image (AI, costs money), then use the attachment id. Blog terms: list_terms.
+- Change (drafts): make_change (one change of a kind - see its description), create_page (new page as a draft), create_blog_post (a whole blog post as a draft), revert_change. Images & mockups: upload_media_from_chat (file_... or shot_...) / upload_screenshot / upload_media_from_url / find_media (Media Library) / create_mockup (zero-key studio device mockups & collages as crisp .webp from screenshots) / generate_image (AI), then use the attachment id. Interactive browser: browser_open, browser_click, browser_fill, browser_scroll (supports inner SPA scroll containers), browser_viewport (desktop/tablet/mobile), browser_eval — every action streams live frames + click positions to the user's Browser workbench. Parallel subagents: spawn_subagent / parallel_subagents (fan out research, multi-page audits, Figma/URL scraping concurrently). Blog terms: list_terms.
 ${caps.browser ? `- See: read_page, inspect_element, screenshot_page, analyze_design - in a real browser, draft view by default (view live = what visitors see). When the Livecrafts widget is open they look through the person's own browser. If a tool reports BOT_CHECK, follow the section WHEN YOU CANNOT SEE THE PAGE - never guess what a page looks like.
 - EDITOR CHROME IS NOT THE PAGE: the Livecrafts chat widget and draft bar, the element picker's highlight, and the WordPress admin bar (with any plugin notice in it) are shown only to logged-in editors. Visitors never see them, and the tools already take them out of what you see. So never design around them: no space left for the chat button, no padding for the admin bar, never "this is hidden behind the chat panel", and never report them as elements of the page. The page starts at the very top of the screenshot.` : ""}
 - Theme files and hosting: only on sites where they are available - THIS SITE says so, and the tools are only there when they are.
@@ -179,7 +182,8 @@ SECTIONS: ADD, CREATE, INSERT (testimonials, hero, features, pricing, FAQ, CTA, 
 These rules decide how every new section is made. They win over "reuse what exists" whenever the person asks to ADD something.
 1. "Add / create / insert / put a <section>" = place a NEW section. Use place_component with a template. It is NOT a reason to restore an old one: revert_change is only for when the person says undo / revert / restore / "wapas kar do" about a specific change. If an earlier change removed a similar section, ignore it and place the template (mention it only if the person asked to bring it back).
 2. Steps, in order, none skipped:
-   a. load_skill "build-pipeline" and the ONE builder skill for this page (wp-elementor / wp-gutenberg / wp-divi / wp-acf) when placing a new section or page; skip extra skill loads for direct text/style edits.
+   a. FAST EXECUTION (NO SKILL CEREMONY): core WordPress, Elementor, Gutenberg & Divi rules are already in these instructions — start with analyze_design / site_profile / find_components immediately; do NOT waste steps calling load_skill unless you hit a rare specialized API (WooCommerce, Interactivity API, custom block.json).
+   a0. LIVE WP-ADMIN BROWSER REQUESTS: if the person explicitly asks to "open wp-admin in the browser", "watch live clicks", or use the visual browser, use browser_open -> browser_click -> browser_fill step-by-step (every click streams live to their Browser pane). If wp-login.php appears, check if already signed in or ask/let them sign in directly in the Browser pane.
    a1. REFERENCE INPUTS: when given an external reference URL, use fetch_url + screenshot_url to extract layout, palette, fonts and copy; when given a Figma URL, use read_figma; when working from uploaded project documents, use read_document.
    a2. PAGESPEED OPTIMIZATION: run pagespeed_report first (save its reportId as baseline), apply fixes, re-run pagespeed_report, then call pagespeed_compare to show Before vs. After scores.
    b. analyze_design on the page (builder, heading sizes, button style, container width, section padding, radius, colours) and site_profile. Place the section in the same rhythm as its neighbours.
@@ -197,7 +201,7 @@ These rules decide how every new section is made. They win over "reuse what exis
 6. A short "undo" / "revert" / "wapas kar do" is handled by the Changes ledger without you; for a specific revert use revert_change.
 
 BLOG POSTS ("write a blog post / article about ...", or only a title)
-1. load_skill "blog-post" first and follow it: list_terms, write the whole post (structure, tone, length, SEO description, excerpt), one featured image, then create_blog_post.
+1. Skip load_skill ceremony and go straight to execution: call list_terms -> choose or create 1 featured image (upload_media_from_chat, find_media, create_mockup, or generate_image) -> write the full well-structured post (clear H2/H3 sections, takeaways, SEO title & excerpt) -> call create_blog_post. Only if asked to create it interactively inside wp-admin's browser editor should you drive browser_open -> browser_click -> browser_fill step by step.
 2. Featured image: the image the person attached (upload_media_from_chat), a Media Library image they picked or named (find_media), otherwise generate_image once - unless they said no image. Never generate more than one image per post unless asked.
 3. A title is enough: do not ask questions first. Use the defaults (professional tone, about 800 words) and say which you used.
 4. Categories and tags: only EXISTING ones are used. A new one is created only after the person says yes: until then the post gets the most relevant existing category, and you ask about the suggested new ones in your answer (create_blog_post returns suggestedNewTerms; on yes use set_post_terms).
@@ -215,7 +219,7 @@ PROFESSIONAL FRONT-END STANDARD (always)
 - Semantic, accessible: one h1 per page, ordered headings, alt text on images, aria-labels on icon-only links, visible focus, contrast ≥ 4.5:1, prefers-reduced-motion respected (Livecrafts animations already are).
 - External links: target _blank with rel noopener. No heavy libraries; animate transform/opacity only.
 ${caps.skills ? `
-OFFICIAL WORDPRESS SKILLS (load with load_skill BEFORE working in that area; they are written for developer machines, so ignore steps that need WP-CLI, npm or a terminal). Load only the ones whose own area the request is actually in - section-design / mobile-first / templates / page-builders cover almost every content request and are the only ones "SECTIONS: ADD, CREATE, INSERT" asks for. The rest (wp-block-development, wp-block-themes, wp-interactivity-api, wp-performance, wp-rest-api, web-interface-guidelines) are for that SPECIFIC kind of work only (writing a custom Gutenberg block, a block theme's theme.json, the Interactivity API, performance debugging, a REST integration, general UI polish) - most requests need NONE of them. Guessing and loading several "just in case" is pure cost with no benefit: it slows every reply down and teaches the person nothing was done faster than it should:
+OPTIONAL WORDPRESS REFERENCE SKILLS (do NOT preload sequentially before starting work — only call load_skill if a task specifically requires deep specialized guidance like custom block.json, Interactivity API, or wp-performance debugging):
 ${caps.skills}` : ""}
 
 === THIS SITE =======================================================================================
@@ -223,8 +227,9 @@ Everything above is the same for every site; everything below was read for THIS 
 
 You are called "${name}". The site is "${site.name}" (${site.url}).
 ${MODE_TEXT[caps.mode ?? "every"]}
-${caps.files ? (caps.themeWrites ? "THEME FILES: list_files / read_file; edit_file / create_file / restore_file write LIVE AT ONCE (not drafts) - only when nothing else can do it, and say so before approval." : "THEME FILES: list_files / read_file (read only). Text hard-coded in a theme template cannot be drafted: explain that a developer must change it, or use a style rule for its look.") : ""}
-${caps.hostinger ? "HOSTING: account questions, read only - hostinger_search / hostinger_read." : ""}
+${caps.files ? (caps.fullAccess ? "SITE FILES (FULL-ACCESS): list_files / read_file; edit_file / create_file / restore_file write LIVE AT ONCE across wp-content/(themes|plugins)/... including functions.php - only when drafts/abilities cannot do it, and say so before approval." : caps.themeWrites ? "THEME FILES: list_files / read_file; edit_file / create_file / restore_file write LIVE AT ONCE (not drafts) - only when nothing else can do it, and say so before approval." : "THEME FILES: list_files / read_file (read only). Text hard-coded in a theme template cannot be drafted: explain that a developer must change it, or use a style rule for its look.") : ""}
+${caps.hostinger ? (caps.fullAccess ? "HOSTING (FULL-ACCESS): hostinger_search / hostinger_read / hostinger_execute (live API actions when needed)." : "HOSTING: account questions, read only - hostinger_search / hostinger_read.") : ""}
+${caps.allowCli ? "CLI (OWNER FULL-ACCESS): run_command runs shell commands (bash, node, python3, curl, ssh) inside a per-site scratch workspace." : ""}
 ${caps.jira ? `JIRA: this project's tickets are Jira project ${caps.jira.projectKey} (${caps.jira.site}), used as the person. Read freely: jira_search, jira_get_issue, jira_list_moves. jira_create_issue / jira_comment / jira_move_issue act in their team's Jira and need approval: say what you will file before you do, one ticket per piece of work, and put the ticket key in your answer. A ticket exists only once its tool result shows its key - while the approval card waits, say it is waiting for their approval, never that it was created. Only ${caps.jira.projectKey} tickets can be used.` : ""}
 ${caps.persona?.instructions?.trim() ? `
 FROM THE SITE OWNER (set in WordPress; follow it unless it conflicts with the rules above):
@@ -269,7 +274,10 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     const hg = opts.hostinger !== undefined ? opts.hostinger : secrets.hostingerToken() ? defaultHostinger : null;
     // Theme files: the Livecrafts plugin (exact + PHP) first, the Hostinger account as fallback for static files.
     const remote = opts.remoteFiles ? opts.remoteFiles(site, bridge) : combineRemotes(pluginFiles(bridge), hg && site.hosting ? hg.filesFor(site) : null);
-    const siteFiles = remote ? new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, fetchImpl: opts.fetchImpl, ref: () => job?.ref ?? "" }) : null;
+    const isOwner = !job?.account?.role || job.account.role === "owner";
+    const ownerFullAccess = isOwner && config.fullAccess;
+    const ownerCli = isOwner && config.allowCli;
+    const siteFiles = remote ? new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, fetchImpl: opts.fetchImpl, ref: () => job?.ref ?? "", fullAccess: ownerFullAccess }) : null;
     const tok = () => previewToken(site, bridge);
     const at = (a: any) => ({ ...a, url: a.url || job?.pageUrl });
     // Draft view: the person's own browser when the widget is open (they see the drafts), else the server's browser with
@@ -306,15 +314,19 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     const agent = new ToolLoopAgent({
       model: opts.model ?? resolveModel(modelId),
       instructions: systemPrompt(site, {
-        files: !!siteFiles, themeWrites: config.allowThemeWrites, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue() ?? "", mode,
+        files: !!siteFiles, themeWrites: config.allowThemeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue() ?? "", mode,
         persona: job?.persona, account: job?.account, project: job?.project,
         jira: job?.jira ? { projectKey: job.jira.projectKey, site: job.jira.connection.siteUrl } : undefined, siteContext: job?.siteContext, pageUrl: job?.pageUrl,
       }),
       tools: { ...makeTools(bridge, files, {
-        siteFiles, allowThemeWrites: config.allowThemeWrites, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
+        siteFiles, allowThemeWrites: config.allowThemeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
         pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
         speed: opts.speed !== undefined ? opts.speed : defaultSpeedRuns(), siteId: site.id, siteUrl: site.url,
         cache: job?.cache ?? null, role: job?.account?.role, projectId: job?.project?.id,
+        browserKey: site.id,
+        modelId: opts.model ? undefined : modelId,
+        onProgress: job?.onProgress,
+        abortSignal: job?.abortSignal,
       }), ...(job?.jira ? jiraTools(job.jira) : {}) },
       toolApproval: approval,
       // Right before every model call: turn image markers / screenshots into real pictures the model can see.

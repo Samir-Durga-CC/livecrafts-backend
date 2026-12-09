@@ -45,13 +45,29 @@ export function resolveMcpSite(argv = process.argv.slice(2)): Site {
   return all[0];
 }
 
-export function createLivecraftsMcpServer(site: Site, opts: { allowThemeWrites?: boolean } = {}) {
+export interface LivecraftsMcpOptions {
+  allowThemeWrites?: boolean;
+  fullAccess?: boolean;
+  allowCli?: boolean;
+  role?: "owner" | "developer" | "client";
+  files?: FileStore;
+  browserKey?: string;
+  ref?: string;
+  onProgress?: (event: string, data: Record<string, unknown>) => void;
+  onToolStart?: (toolName: string, input: any) => void;
+  onToolEnd?: (toolName: string, input: any, result: any, ok: boolean, error?: string) => void;
+}
+
+export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions = {}) {
   const server = new McpServer({ name: "livecrafts", version: "1.0.0" });
-  const files = new FileStore();
+  const files = opts.files ?? new FileStore();
   const bridge = new Bridge(site);
   const hg = secrets.hostingerToken() ? hostinger : null;
+  const fullAccess = opts.fullAccess ?? config.fullAccess;
+  const allowCli = opts.allowCli ?? config.allowCli;
+  const allowThemeWrites = opts.allowThemeWrites ?? config.allowThemeWrites;
   const remote = combineRemotes(pluginFiles(bridge), hg ? hg.filesFor(site) : null);
-  const siteFiles = new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, ref: () => "mcp" });
+  const siteFiles = new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, ref: () => opts.ref ?? "mcp", fullAccess });
   const skills = new Skills();
   const tok = () => bridge.previewToken().then((r) => r.token);
   const optTok = () => tok().catch(() => undefined);
@@ -78,18 +94,22 @@ export function createLivecraftsMcpServer(site: Site, opts: { allowThemeWrites?:
 
   const tools = makeTools(bridge, files, {
     siteFiles,
-    allowThemeWrites: opts.allowThemeWrites ?? config.allowThemeWrites,
+    allowThemeWrites,
+    fullAccess,
+    allowCli,
     hostinger: hg,
     browser,
     verifier,
     skills,
     planTool: false,
     layoutPicker: false,
-    ref: () => "mcp",
+    ref: () => opts.ref ?? "mcp",
     speed: defaultSpeedRuns(),
     siteId: site.id,
     siteUrl: site.url,
-    role: "owner",
+    role: opts.role ?? "owner",
+    browserKey: opts.browserKey ?? site.id,
+    onProgress: opts.onProgress,
   });
 
   // Skip interactive chat-only UI forms (ask_person / offer_layouts) when running as an MCP server.
@@ -103,7 +123,10 @@ export function createLivecraftsMcpServer(site: Site, opts: { allowThemeWrites?:
       name,
       { description: String((t as any).description ?? name), inputSchema: (t as any).inputSchema },
       async (args: any) => {
+        opts.onToolStart?.(name, args ?? {});
         const res = await (t as any).execute(args ?? {}, {});
+        const ok = (res as any)?.ok !== false;
+        opts.onToolEnd?.(name, args ?? {}, res, ok, ok ? undefined : String((res as any)?.error ?? ""));
         const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
           { type: "text", text: JSON.stringify(res, null, 2) },
         ];

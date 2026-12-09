@@ -37,7 +37,23 @@ export interface PendingApproval {
 export interface JobEvent {
   seq: number;
   ts: string;
-  type: "status" | "user" | "text_delta" | "tool_start" | "tool_end" | "text" | "approval_request" | "approval_response" | "error" | "done" | "change" | "change_update";
+  type:
+    | "status"
+    | "user"
+    | "text_delta"
+    | "tool_start"
+    | "tool_end"
+    | "text"
+    | "approval_request"
+    | "approval_response"
+    | "error"
+    | "done"
+    | "change"
+    | "change_update"
+    | "browser_frame"
+    | "subagent_start"
+    | "subagent_end"
+    | "terminal_output";
   data: Record<string, unknown>;
 }
 

@@ -610,6 +610,14 @@ async function interactiveSnap(page: Page) {
   const dir = path.join(config.dataDir, "screens");
   fs.mkdirSync(dir, { recursive: true });
   const id = newId("shot");
+  await page.evaluate(() => {
+    if (!document.getElementById("__lc_no_sb")) {
+      const s = document.createElement("style");
+      s.id = "__lc_no_sb";
+      s.textContent = "*{scrollbar-width:none!important}::-webkit-scrollbar{display:none!important}";
+      (document.head || document.documentElement).appendChild(s);
+    }
+  }).catch(() => {});
   await page.screenshot({ path: path.join(dir, id + ".png"), fullPage: false, timeout: 20_000 });
   const info = await page.evaluate(() => {
     const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
@@ -624,42 +632,128 @@ async function interactiveSnap(page: Page) {
         text: (text(el) || h.placeholder || h.value || el.getAttribute("aria-label") || "").slice(0, 80),
       };
     });
-    return { title: document.title, url: location.href, interactive, textPreview: (document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 3000) };
+    return {
+      title: document.title,
+      url: location.href,
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      scrollY: Math.round(window.scrollY),
+      scrollHeight: Math.round(document.documentElement?.scrollHeight ?? 0),
+      interactive,
+      textPreview: (document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 3000),
+    };
   });
   return { ok: true, screenshotId: id, ...info };
 }
 
+function authStatePath(siteUrl?: string): string | undefined {
+  if (!siteUrl) return undefined;
+  try {
+    const host = new URL(siteUrl + "/").hostname.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const dir = path.join(config.dataDir, "browser-auth");
+    fs.mkdirSync(dir, { recursive: true });
+    return path.join(dir, `${host}.json`);
+  } catch {
+    return undefined;
+  }
+}
+
+async function saveSessionAuth(sess: { ctx: BrowserContext; authFile?: string }) {
+  if (!sess.authFile) return;
+  await sess.ctx.storageState({ path: sess.authFile }).catch(() => {});
+}
+
 export async function interactiveOpen(sessionKey: string, url: string, siteUrl?: string, device: Device = "desktop") {
   const u = await assertUrlAllowed(url, siteUrl);
-  let sess = interactiveSessions.get(sessionKey);
+  let sess = interactiveSessions.get(sessionKey) as (typeof interactiveSessions extends Map<any, infer V> ? V & { authFile?: string } : any) | undefined;
   if (!sess || sess.page.isClosed()) {
     const b = await getBrowser();
-    const ctx = await b.newContext({ viewport: DEVICES[device] });
+    const authFile = authStatePath(siteUrl || u.origin);
+    const hasAuth = authFile && fs.existsSync(authFile);
+    const ctx = await b.newContext({
+      viewport: DEVICES[device],
+      ignoreHTTPSErrors: true,
+      ...(hasAuth ? { storageState: authFile } : {}),
+    });
     await ctx.addInitScript("window.__name = window.__name || ((f) => f);");
     const page = await ctx.newPage();
-    sess = { ctx, page };
+    sess = { ctx, page, authFile };
     interactiveSessions.set(sessionKey, sess);
   }
   await sess.page.goto(u.href, { waitUntil: "domcontentloaded", timeout: 25_000 });
-  await sess.page.waitForTimeout(800);
-  return interactiveSnap(sess.page);
+  await sess.page.waitForLoadState("load", { timeout: 6_000 }).catch(() => {});
+  await sess.page.waitForTimeout(450);
+  await saveSessionAuth(sess);
+  const snap = await interactiveSnap(sess.page);
+  const needsLogin = /wp-login\.php/i.test(snap.url) || (await sess.page.locator("#user_login").count().catch(() => 0)) > 0;
+  return { ...snap, action: "open" as const, needsLogin };
 }
 
 export async function interactiveClick(sessionKey: string, selector: string) {
-  const sess = interactiveSessions.get(sessionKey);
+  const sess = interactiveSessions.get(sessionKey) as any;
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
-  await sess.page.locator(selector).first().click({ timeout: 10_000 });
-  await sess.page.waitForTimeout(800);
-  return interactiveSnap(sess.page);
+  const loc = sess.page.locator(selector).first();
+  await loc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {});
+  const box = await loc.boundingBox().catch(() => null);
+  await loc.click({ timeout: 10_000 });
+  await sess.page.waitForLoadState("domcontentloaded", { timeout: 4_000 }).catch(() => {});
+  await sess.page.waitForTimeout(600);
+  await saveSessionAuth(sess);
+  const snap = await interactiveSnap(sess.page);
+  const click = box
+    ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: Math.round(box.width), height: Math.round(box.height), selector }
+    : { selector };
+  return { ...snap, action: "click" as const, click };
+}
+
+export async function interactiveClickAt(sessionKey: string, x: number, y: number) {
+  const sess = interactiveSessions.get(sessionKey) as any;
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  const rx = Math.max(0, Math.round(x));
+  const ry = Math.max(0, Math.round(y));
+  await sess.page.mouse.click(rx, ry);
+  await sess.page.waitForLoadState("domcontentloaded", { timeout: 4_000 }).catch(() => {});
+  await sess.page.waitForTimeout(550);
+  await saveSessionAuth(sess);
+  const snap = await interactiveSnap(sess.page);
+  return { ...snap, action: "click" as const, click: { x: rx, y: ry, selector: `point(${rx},${ry})` } };
 }
 
 export async function interactiveFill(sessionKey: string, selector: string, value: string, submit = false) {
-  const sess = interactiveSessions.get(sessionKey);
+  const sess = interactiveSessions.get(sessionKey) as any;
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   const loc = sess.page.locator(selector).first();
+  await loc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {});
+  const box = await loc.boundingBox().catch(() => null);
   await loc.fill(value, { timeout: 10_000 });
-  if (submit) { await loc.press("Enter"); await sess.page.waitForTimeout(800); }
-  return interactiveSnap(sess.page);
+  if (submit) {
+    await loc.press("Enter");
+    await sess.page.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => {});
+    await sess.page.waitForTimeout(700);
+  } else {
+    await sess.page.waitForTimeout(250);
+  }
+  await saveSessionAuth(sess);
+  const snap = await interactiveSnap(sess.page);
+  const click = box
+    ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: Math.round(box.width), height: Math.round(box.height), selector }
+    : { selector };
+  return { ...snap, action: "fill" as const, click };
+}
+
+export async function interactiveTypeActive(sessionKey: string, text: string, submit = false) {
+  const sess = interactiveSessions.get(sessionKey) as any;
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  await sess.page.keyboard.type(text, { delay: 12 });
+  if (submit) {
+    await sess.page.keyboard.press("Enter");
+    await sess.page.waitForLoadState("domcontentloaded", { timeout: 4_000 }).catch(() => {});
+    await sess.page.waitForTimeout(600);
+  } else {
+    await sess.page.waitForTimeout(200);
+  }
+  await saveSessionAuth(sess);
+  const snap = await interactiveSnap(sess.page);
+  return { ...snap, action: "fill" as const };
 }
 
 export async function interactiveEval(sessionKey: string, script: string) {
@@ -667,6 +761,76 @@ export async function interactiveEval(sessionKey: string, script: string) {
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   const result = await sess.page.evaluate((code: string) => (0, eval)(code), script);
   return { ok: true, url: sess.page.url(), result };
+}
+
+export async function interactiveScroll(
+  sessionKey: string,
+  opts: { selector?: string; y?: number; deltaY?: number; to?: "top" | "bottom" | "next" } = {},
+) {
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess) throw new Error("No active browser session. Call browser_open first.");
+  const scrolled = await sess.page.evaluate((o) => {
+    let target: HTMLElement | null = null;
+    if (o.selector) {
+      target = document.querySelector<HTMLElement>(o.selector);
+      if (!target) throw new Error(`Scroll target not found: ${o.selector}`);
+    } else {
+      const docEl = document.scrollingElement as HTMLElement | null;
+      const docScrollable = docEl ? docEl.scrollHeight > window.innerHeight + 20 : false;
+      if (docScrollable) {
+        target = docEl;
+      } else {
+        let best: HTMLElement | null = null;
+        let bestArea = 0;
+        for (const el of Array.from(document.querySelectorAll<HTMLElement>("*"))) {
+          const st = getComputedStyle(el);
+          if ((st.overflowY === "auto" || st.overflowY === "scroll" || st.overflowY === "overlay") && el.scrollHeight > el.clientHeight + 30) {
+            const area = el.clientWidth * el.clientHeight;
+            if (area > bestArea) {
+              bestArea = area;
+              best = el;
+            }
+          }
+        }
+        target = best || docEl || document.documentElement;
+      }
+    }
+
+    const isDoc = !target || target === document.scrollingElement || target === document.documentElement || target === document.body;
+    const cur = isDoc ? window.scrollY : target!.scrollTop;
+    const clientH = isDoc ? window.innerHeight : target!.clientHeight;
+    const maxY = Math.max(0, (isDoc ? (document.scrollingElement?.scrollHeight ?? 0) : target!.scrollHeight) - clientH);
+    let nextY = cur;
+    if (o.to === "top") nextY = 0;
+    else if (o.to === "bottom") nextY = maxY;
+    else if (typeof o.y === "number") nextY = o.y;
+    else if (typeof o.deltaY === "number") nextY = cur + o.deltaY;
+    else nextY = cur + Math.round(clientH * 0.85);
+    nextY = Math.max(0, Math.min(maxY, Math.round(nextY)));
+
+    if (isDoc) window.scrollTo({ top: nextY, behavior: "instant" as ScrollBehavior });
+    else target!.scrollTop = nextY;
+
+    return {
+      target: isDoc ? "window" : target!.tagName.toLowerCase() + (target!.id ? `#${target!.id}` : target!.className ? `.${String(target!.className).trim().split(/\s+/)[0]}` : ""),
+      y: nextY,
+      maxScroll: Math.round(maxY),
+      clientHeight: Math.round(clientH),
+    };
+  }, opts);
+  await sess.page.waitForTimeout(250);
+  const snap = await interactiveSnap(sess.page);
+  return { ...snap, scrolled };
+}
+
+export async function interactiveViewport(sessionKey: string, device: Device) {
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess) throw new Error("No active browser session. Call browser_open first.");
+  const spec = DEVICES[device] ?? DEVICES.desktop;
+  await sess.page.setViewportSize(spec);
+  await sess.page.waitForTimeout(250);
+  const snap = await interactiveSnap(sess.page);
+  return { ...snap, device };
 }
 
 export async function interactiveClose(sessionKey: string) {
