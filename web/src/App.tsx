@@ -70,8 +70,9 @@ export default function App() {
   const [speedRuns, setSpeedRuns] = useState<SpeedRunSummary[]>([]);
   const [tokenReason, setTokenReason] = useState<string | undefined>();
   const [navOpen, setNavOpen] = useState(wide());
-  // Multi-column IDE workbench: open right panel alongside chat on standard desktop screens (>= 1150px).
   const [panelOpen, setPanelOpen] = useState(window.innerWidth >= 1150);
+  const [panelExpanded, setPanelExpanded] = useState(false);
+  const [panelWidth, setPanelWidth] = useState<number>(() => Number(localStorage.getItem("lc_panel_w") || 0));
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
   const [toast, setToast] = useState("");
@@ -311,7 +312,10 @@ export default function App() {
 
   return (
     <div className="shell">
-      <div className={`app ${navOpen ? "nav-open" : ""} ${panelOpen ? "panel-open" : ""} ${panelOpen && panelTab === "browser" ? "panel-wide" : ""}`}>
+      <div
+        className={`app ${navOpen ? "nav-open" : ""} ${panelOpen ? "panel-open" : ""} ${panelOpen && panelTab === "browser" ? "panel-wide" : ""} ${panelOpen && panelExpanded ? "panel-expanded" : ""}`}
+        style={panelOpen && panelTab === "browser" && !panelExpanded && panelWidth ? ({ "--panel-w": `${panelWidth}px` } as React.CSSProperties) : undefined}
+      >
         {navOpen && !wide() && <div className="scrim" onClick={() => setNavOpen(false)} />}
         {navOpen && (
           <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}
@@ -365,7 +369,10 @@ export default function App() {
         </main>
 
         {panelOpen && <ChangesPanel tab={panelTab} onTab={setPanelTab} jobId={jobId} groups={groups} context={ctx} siteUrl={site?.url} siteId={site?.id} reloadKey={reloadKey} navigate={navigate} busy={working}
-          onRevert={revert} onOpen={openInPreview} onClose={() => setPanelOpen(false)}
+          onRevert={revert} onOpen={openInPreview} onClose={() => { setPanelOpen(false); setPanelExpanded(false); }}
+          expanded={panelExpanded}
+          onToggleExpand={() => setPanelExpanded((v) => { const next = !v; if (next && window.innerWidth < 1450) setNavOpen(false); return next; })}
+          onResizeWidth={(px) => { setPanelWidth(px); try { localStorage.setItem("lc_panel_w", String(px)); } catch { /* ignore */ } }}
           browserFrames={browserFrames} liveFrameSignal={liveFrameSignal} subagents={subagents} terminal={terminal}
           backgroundJobs={backgroundJobs} speedRuns={speedRuns} onSelectJob={openJob} />}
       </div>

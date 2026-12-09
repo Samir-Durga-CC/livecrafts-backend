@@ -62,7 +62,9 @@ const asBin = (p) => process.platform === "win32" && /\.(cmd|bat)$/i.test(p)
   : { cmd: p, prefix: [], label: p };
 const candidates = () => process.env.LC_CLAUDE_BIN
   ? [asBin(process.env.LC_CLAUDE_BIN)]
-  : process.platform === "win32" ? [asBin("claude.exe"), asBin("claude"), asBin("claude.cmd")] : [asBin("claude")];
+  : process.platform === "win32"
+    ? [asBin("claude.exe"), asBin("claude"), asBin("claude.cmd")]
+    : [asBin("claude"), asBin(path.join(os.homedir(), ".local", "bin", "claude")), asBin("/usr/local/bin/claude")];
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "livecrafts-connector-"));
 const childEnv = () => ({ ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });

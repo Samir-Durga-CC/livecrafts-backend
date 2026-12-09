@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "../icons";
 import type { Context } from "./Composer";
 import { LiveBrowserPane } from "./LiveBrowserPane";
@@ -23,6 +23,9 @@ export function ChangesPanel({
   onRevert,
   onOpen,
   onClose,
+  expanded,
+  onToggleExpand,
+  onResizeWidth,
   browserFrames,
   liveFrameSignal,
   subagents,
@@ -44,6 +47,9 @@ export function ChangesPanel({
   onRevert: (g: RequestGroup) => Promise<void>;
   onOpen: (url: string) => void;
   onClose: () => void;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onResizeWidth: (px: number) => void;
   browserFrames: BrowserFrame[];
   liveFrameSignal: number;
   subagents: SubagentRun[];
@@ -53,12 +59,35 @@ export function ChangesPanel({
   onSelectJob: (id: string) => void;
 }) {
   const count = groups.filter((g) => g.changes.length).length;
-  const [dockOpen, setDockOpen] = useState({ subagents: true, bg: true });
   const runningSub = subagents.filter((s) => s.status === "running").length;
   const totalBg = backgroundJobs.length + speedRuns.length;
+  const [openDock, setOpenDock] = useState<"" | "subagents" | "bg">("");
+
+  // Auto-open whichever dock actually has active work, and keep both collapsed into one slim bar when empty so the Browser stage stays tall.
+  useEffect(() => {
+    if (runningSub > 0) setOpenDock("subagents");
+    else if (totalBg > 0 && openDock === "") setOpenDock("bg");
+  }, [runningSub, totalBg]);
+
+  const startDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(380, Math.min(window.innerWidth - 360, window.innerWidth - ev.clientX - 6));
+      onResizeWidth(Math.round(next));
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  };
 
   return (
-    <aside className={`rpanel ${tab === "browser" ? "is-preview" : ""}`}>
+    <aside className={`rpanel ${tab === "browser" ? "is-preview" : ""} ${expanded ? "is-expanded" : ""}`}>
+      <div className="rpanel-resizer" onMouseDown={startDrag} title="Drag to resize workbench panel" />
       <div className="rpanel-head">
         <div className="rtabs" role="tablist">
           <button role="tab" aria-selected={tab === "browser"} className={tab === "browser" ? "on" : ""} onClick={() => onTab("browser")}>
@@ -71,7 +100,12 @@ export function ChangesPanel({
             <Icon.Code size={14} /> Terminal {terminal.length > 0 && <span className="count">{terminal.length}</span>}
           </button>
         </div>
-        <button className="ghost-icon" onClick={onClose} aria-label="Close"><Icon.Close size={17} /></button>
+        <div className="rpanel-acts">
+          <button className="ghost-icon" onClick={onToggleExpand} title={expanded ? "Restore panel size" : "Expand Browser panel"}>
+            {expanded ? <Icon.Collapse size={16} /> : <Icon.Expand size={16} />}
+          </button>
+          <button className="ghost-icon" onClick={onClose} aria-label="Close"><Icon.Close size={17} /></button>
+        </div>
       </div>
 
       <div className="rpanel-stage">
@@ -123,72 +157,71 @@ export function ChangesPanel({
         )}
       </div>
 
-      {/* Bottom docked inspector: mirrors Antigravity's live Subagents + Background Tasks rail */}
+      {/* Slim interactive footer bar that expands only when clicked or when tasks/subagents are running */}
       <div className="wb-dock">
-        <div className="wb-sec">
-          <button className="wb-head" onClick={() => setDockOpen((d) => ({ ...d, subagents: !d.subagents }))}>
-            {dockOpen.subagents ? <Icon.ChevronDown size={13} /> : <Icon.ChevronRight size={13} />}
+        <div className="wb-bar">
+          <button className={`wb-tab ${openDock === "subagents" ? "on" : ""}`} onClick={() => setOpenDock((d) => (d === "subagents" ? "" : "subagents"))}>
+            {runningSub > 0 && <span className="spin" />}
             <span>Subagents</span>
             <span className={`count ${runningSub > 0 ? "live" : ""}`}>{subagents.length}</span>
           </button>
-          {dockOpen.subagents && (
-            <div className="wb-body">
-              {!subagents.length ? (
-                <div className="wb-empty">Parallel workers (`spawn_subagent`) appear here when running.</div>
-              ) : (
-                subagents.map((s) => (
-                  <div key={s.subagentId} className={`wb-item ${s.status}`}>
-                    <span className="wb-ico">
-                      {s.status === "running" ? <span className="spin" /> : s.status === "completed" ? <Icon.Check size={12} /> : <Icon.Close size={12} />}
-                    </span>
-                    <div className="wb-meta">
-                      <b>{s.role}</b>
-                      <small>{s.status === "running" ? (s.prompt || s.kind) : s.ms ? `${(s.ms / 1000).toFixed(1)}s · ${(s.toolsUsed?.length ?? 0)} tools` : s.kind}</small>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="wb-sec">
-          <button className="wb-head" onClick={() => setDockOpen((d) => ({ ...d, bg: !d.bg }))}>
-            {dockOpen.bg ? <Icon.ChevronDown size={13} /> : <Icon.ChevronRight size={13} />}
+          <button className={`wb-tab ${openDock === "bg" ? "on" : ""}`} onClick={() => setOpenDock((d) => (d === "bg" ? "" : "bg"))}>
+            {totalBg > 0 && <span className="spin" />}
             <span>Background Tasks</span>
             <span className={`count ${totalBg > 0 ? "live" : ""}`}>{totalBg}</span>
           </button>
-          {dockOpen.bg && (
-            <div className="wb-body">
-              {!totalBg ? (
-                <div className="wb-empty">No active background tasks right now.</div>
-              ) : (
-                <>
-                  {backgroundJobs.map((j) => (
-                    <button key={j.id} className={`wb-item btn-item ${j.id === jobId ? "current" : ""} ${j.status}`} onClick={() => onSelectJob(j.id)}>
-                      <span className="wb-ico">
-                        {(j.status === "running" || j.status === "queued") ? <span className="spin" /> : <Icon.Shield size={12} />}
-                      </span>
-                      <div className="wb-meta">
-                        <b>{j.prompt.slice(0, 48) || "Session"}</b>
-                        <small>{j.status.replace("_", " ")}</small>
-                      </div>
-                    </button>
-                  ))}
-                  {speedRuns.map((r) => (
-                    <div key={r.id} className="wb-item running">
-                      <span className="wb-ico"><span className="spin" /></span>
-                      <div className="wb-meta">
-                        <b>PageSpeed: {r.url.replace(/^https?:\/\//, "").slice(0, 36)}</b>
-                        <small>{r.devices.join(" + ")}</small>
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-          )}
         </div>
+
+        {openDock === "subagents" && (
+          <div className="wb-body">
+            {!subagents.length ? (
+              <div className="wb-empty">No parallel subagents in this session yet.</div>
+            ) : (
+              subagents.map((s) => (
+                <div key={s.subagentId} className={`wb-item ${s.status}`}>
+                  <span className="wb-ico">
+                    {s.status === "running" ? <span className="spin" /> : s.status === "completed" ? <Icon.Check size={12} /> : <Icon.Close size={12} />}
+                  </span>
+                  <div className="wb-meta">
+                    <b>{s.role}</b>
+                    <small>{s.status === "running" ? (s.prompt || s.kind) : s.ms ? `${(s.ms / 1000).toFixed(1)}s · ${(s.toolsUsed?.length ?? 0)} tools` : s.kind}</small>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {openDock === "bg" && (
+          <div className="wb-body">
+            {!totalBg ? (
+              <div className="wb-empty">No active background tasks right now.</div>
+            ) : (
+              <>
+                {backgroundJobs.map((j) => (
+                  <button key={j.id} className={`wb-item btn-item ${j.id === jobId ? "current" : ""} ${j.status}`} onClick={() => onSelectJob(j.id)}>
+                    <span className="wb-ico">
+                      {(j.status === "running" || j.status === "queued") ? <span className="spin" /> : <Icon.Shield size={12} />}
+                    </span>
+                    <div className="wb-meta">
+                      <b>{j.prompt.slice(0, 48) || "Session"}</b>
+                      <small>{j.status.replace("_", " ")}</small>
+                    </div>
+                  </button>
+                ))}
+                {speedRuns.map((r) => (
+                  <div key={r.id} className="wb-item running">
+                    <span className="wb-ico"><span className="spin" /></span>
+                    <div className="wb-meta">
+                      <b>PageSpeed: {r.url.replace(/^https?:\/\//, "").slice(0, 36)}</b>
+                      <small>{r.devices.join(" + ")}</small>
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );

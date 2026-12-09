@@ -149,7 +149,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   };
 
   /** Answered without LC_API_TOKEN: the app asks /health whether it needs a token, and the connector program is only code. */
-  const PUBLIC_ROUTES = new Set(["GET /health", "GET /connector.mjs", ...AUTH_PUBLIC_ROUTES]);
+  const PUBLIC_ROUTES = new Set(["GET /health", "GET /connector.mjs", "GET /integrations/connector/script", ...AUTH_PUBLIC_ROUTES]);
   const rootKeyMatches = (t: string) => { const a = Buffer.from(t), b = Buffer.from(config.apiToken); return !!config.apiToken && a.length === b.length && nodeCrypto.timingSafeEqual(a, b); };
   const WIDGET_ROUTES = /^(GET \/(health|sites|models|models\/usage|voice)|POST \/sites|POST \/voice\/(transcribe|speak|realtime\/session)|GET \/voice\/stream|GET \/sites\/[\w-]+\/(assistant|eyes|media|terms|pagespeed|templates|templates\/render|sections|sections\/preview)|POST \/sites\/[\w-]+\/sections\/(add|site)|(POST \/sites\/[\w-]+\/pagespeed|GET \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+|PUT \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+\/fix|GET \/sites\/[\w-]+\/plugins(\/(history|versions|jobs\/plj_[a-f0-9]+))?|POST \/sites\/[\w-]+\/plugins\/(update|rollback))|POST \/sites\/[\w-]+\/eyes\/eye_[a-f0-9]+|POST \/files|GET \/(files|screens)\/[\w-]+|GET \/jobs|POST \/jobs|(GET|DELETE) \/jobs\/[\w-]+|POST \/jobs\/[\w-]+\/(messages|approvals|stop|resume)|PUT \/jobs\/[\w-]+\/approval-mode|GET \/jobs\/[\w-]+\/(events|changes\/lc_\d+\/diff)|POST \/jobs\/[\w-]+\/(changes\/lc_\d+\/revert|requests\/\d+\/revert))$/;
 
@@ -265,9 +265,15 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
 
       if (route === "GET /health") return send(res, 200, { ok: true, model: config.model, authRequired: !!config.apiToken || !accounts.isEmpty(), accounts: !accounts.isEmpty(), instance: process.pid });
       // The connector program itself: public, it is only code - what it may do is decided by the token it is started with.
-      if (route === "GET /connector.mjs") {
-        res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Disposition": 'attachment; filename="livecrafts-connector.mjs"' });
-        return res.end(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "connector.mjs")));
+      if (route === "GET /connector.mjs" || route === "GET /integrations/connector/script") {
+        const body = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "connector.mjs"));
+        res.writeHead(200, {
+          "Content-Type": route === "GET /integrations/connector/script" ? "text/plain; charset=utf-8" : "application/javascript; charset=utf-8",
+          "Content-Length": body.length,
+          "Cache-Control": "no-cache",
+          ...(route === "GET /connector.mjs" ? {} : { "Content-Disposition": 'inline; filename="livecrafts-connector.mjs"' }),
+        });
+        return res.end(body);
       }
 
       // ---- accounts and the admin panel (adminRoutes.ts)

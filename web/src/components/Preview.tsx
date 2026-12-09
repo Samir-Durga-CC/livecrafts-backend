@@ -99,7 +99,6 @@ export function Preview({ siteUrl, siteId, pageUrl, reloadKey, navigate }: { sit
         </div>
         {loading && <div className="pv-loading"><span className="spin" /> Loading the live page…</div>}
       </div>
-      <p className="pv-note">{view === "draft" ? (tokenErr ? `The draft view is not available (${tokenErr}) - showing the live page. ` : "Draft view: with the changes not deployed yet. ") : "Live view: what visitors see. "}Real site at {DEVICES[device].label.toLowerCase()} width ({w}px). It reloads after every approved change. Blank? The site may block being shown inside other pages — use <Icon.External size={11} /> to open it.</p>
     </div>
   );
 }

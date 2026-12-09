@@ -49,9 +49,10 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
   }
 
   const origin = location.origin;
+  const scriptUrl = `${origin}/integrations/connector/script`;
   const cmds = [
-    { id: "get", label: "Download it (Windows PowerShell)", text: `irm ${origin}/connector.mjs -OutFile livecrafts-connector.mjs` },
-    { id: "get-mac", label: "…or on macOS / Linux", text: `curl -fsSo livecrafts-connector.mjs ${origin}/connector.mjs` },
+    { id: "get", label: "Download it (Windows PowerShell)", text: `irm ${scriptUrl} -OutFile livecrafts-connector.mjs` },
+    { id: "get-mac", label: "…or on macOS / Linux", text: `curl -fsSL ${scriptUrl} -o livecrafts-connector.mjs` },
     { id: "run", label: "Start it, in the same folder", text: `node livecrafts-connector.mjs --server ${origin} --token ${token}` },
   ];
   const c = info?.claude;
@@ -116,7 +117,10 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
               </div>
             </div>
           ))}
-          <p className="muted small"><span className="spin" /> Waiting for your computer to connect… leave its window open while you use Livecrafts.</p>
+          <div className="dialog-actions left">
+            <a className="btn sm" href={scriptUrl} download="livecrafts-connector.mjs"><Icon.Upload size={14} /> Download livecrafts-connector.mjs</a>
+          </div>
+          <p className="muted small"><span className="spin" /> Waiting for your computer to connect… leave its window open while you use Livecrafts. (Already in the repo? Run <code>node tools/connector.mjs</code> directly.)</p>
         </>
       )}
 
