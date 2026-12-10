@@ -730,6 +730,8 @@ interface InteractiveSession {
 
 const interactiveSessions = new Map<string, InteractiveSession>();
 const remoteSessions = new Set<string>();
+/** A remote session's auth file: the browser is on the person's computer, so the login is kept here. */
+const remoteAuthFiles = new Map<string, string>();
 type StreamListener = (frame: { dataBase64: string; width: number; height: number; url: string; ts: number }) => void;
 const streamListeners = new Map<string, Set<StreamListener>>();
 
@@ -929,6 +931,34 @@ async function interactiveSnap(page: Page) {
   return { ok: true, screenshotId: id, ...info };
 }
 
+/** Cookies saved earlier for this site, in the shape the connector sets through CDP. */
+function savedCookies(authFile?: string): any[] {
+  if (!authFile || !fs.existsSync(authFile)) return [];
+  try {
+    const st = JSON.parse(fs.readFileSync(authFile, "utf8"));
+    return Array.isArray(st.cookies) ? st.cookies : [];
+  } catch { return []; }
+}
+
+/**
+ * Ask the remote browser for its cookies and write them where a local session would.
+ *
+ * WHY: a remote session returned before authStatePath() was ever read or written, so logging in to wp-admin on the
+ * person's own browser was forgotten the moment the session closed - they had to type it again every time. The file
+ * is the same one the local and Steel paths use, so a login made on either is reused by the other.
+ */
+async function saveRemoteAuth(sessionKey: string): Promise<void> {
+  const authFile = remoteAuthFiles.get(sessionKey);
+  if (!authFile) return;
+  try {
+    const res: any = await connector.browserCmd("cookies", { sessionKey });
+    const cookies = Array.isArray(res?.cookies) ? res.cookies : [];
+    if (!cookies.length) return;
+    fs.mkdirSync(path.dirname(authFile), { recursive: true });
+    fs.writeFileSync(authFile, JSON.stringify({ cookies, origins: [] }, null, 2), { mode: 0o600 });
+  } catch { /* best effort: never fail a browser action because the login could not be saved */ }
+}
+
 function authStatePath(siteUrl?: string): string | undefined {
   if (!siteUrl) return undefined;
   try {
@@ -951,7 +981,10 @@ export async function interactiveOpen(sessionKey: string, url: string, siteUrl?:
   let sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) {
     if (useRemoteSession(sessionKey)) {
-      const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, ...(DEVICES[device] ?? DEVICES.desktop) });
+      const authFile = authStatePath(siteUrl || u.origin);
+      if (authFile) remoteAuthFiles.set(sessionKey, authFile);
+      const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, cookies: savedCookies(authFile), ...(DEVICES[device] ?? DEVICES.desktop) });
+      await saveRemoteAuth(sessionKey);
       return normalizeRemoteSnap(res);
     }
     const authFile = authStatePath(siteUrl || u.origin);
@@ -982,7 +1015,9 @@ export async function interactiveOpen(sessionKey: string, url: string, siteUrl?:
       } catch (e) {
         if (e instanceof NoLocalBrowserError && connector.hasBrowser()) {
           remoteSessions.add(sessionKey);
-          const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, ...spec });
+          if (authFile) remoteAuthFiles.set(sessionKey, authFile);
+          const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, cookies: savedCookies(authFile), ...spec });
+          await saveRemoteAuth(sessionKey);
           return normalizeRemoteSnap(res);
         }
         throw e;
@@ -1032,6 +1067,7 @@ export async function interactiveHover(sessionKey: string, selector: string) {
 export async function interactiveClick(sessionKey: string, selector: string) {
   if (useRemoteSession(sessionKey)) {
     const res = await connector.browserCmd("click", { sessionKey, selector });
+    await saveRemoteAuth(sessionKey);
     return normalizeRemoteSnap(res);
   }
   const sess = interactiveSessions.get(sessionKey);
@@ -1063,6 +1099,7 @@ export async function interactiveClickAt(sessionKey: string, x: number, y: numbe
   const ry = Math.max(0, Math.round(y));
   if (useRemoteSession(sessionKey)) {
     const res = await connector.browserCmd("clickAt", { sessionKey, x: rx, y: ry });
+    await saveRemoteAuth(sessionKey);
     return normalizeRemoteSnap(res);
   }
   const sess = interactiveSessions.get(sessionKey);
@@ -1081,6 +1118,7 @@ export async function interactiveClickAt(sessionKey: string, x: number, y: numbe
 export async function interactiveFill(sessionKey: string, selector: string, value: string, submit = false) {
   if (useRemoteSession(sessionKey)) {
     const res = await connector.browserCmd("fill", { sessionKey, selector, value, submit });
+    await saveRemoteAuth(sessionKey);
     return normalizeRemoteSnap(res);
   }
   const sess = interactiveSessions.get(sessionKey);
@@ -1136,6 +1174,7 @@ export async function interactivePress(sessionKey: string, key: string) {
   // must work there too - without it the agent can fill wp-admin and then never send it.
   if (useRemoteSession(sessionKey)) {
     const res = await connector.browserCmd("press", { sessionKey, key });
+    await saveRemoteAuth(sessionKey);
     return normalizeRemoteSnap(res);
   }
   const sess = interactiveSessions.get(sessionKey);
@@ -1152,6 +1191,7 @@ export async function interactivePress(sessionKey: string, key: string) {
 export async function interactiveTypeActive(sessionKey: string, text: string, submit = false) {
   if (useRemoteSession(sessionKey)) {
     const res = await connector.browserCmd("type", { sessionKey, text, submit });
+    await saveRemoteAuth(sessionKey);
     return normalizeRemoteSnap(res);
   }
   const sess = interactiveSessions.get(sessionKey) as any;
@@ -1260,7 +1300,9 @@ export async function interactiveViewport(sessionKey: string, device: Device) {
 
 export async function interactiveClose(sessionKey: string) {
   if (remoteSessions.has(sessionKey)) {
+    await saveRemoteAuth(sessionKey);
     remoteSessions.delete(sessionKey);
+    remoteAuthFiles.delete(sessionKey);
     if (connector.hasBrowser()) {
       await connector.browserCmd("close", { sessionKey }).catch(() => {});
     }

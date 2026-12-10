@@ -369,6 +369,11 @@ function runJob(id, job, timeoutMs) {
     const tab = await ensurePage(key, params.device || "desktop");
     const sid = tab.sessionId;
     if (action === "open") {
+      if (Array.isArray(params.cookies) && params.cookies.length) {
+        // Restore a login saved earlier, so wp-admin opens already signed in.
+        await cdpCall("Network.setCookies", { cookies: params.cookies }, sid).catch(() => {});
+      }
+
       await cdpCall("Page.navigate", { url: String(params.url) }, sid);
       await sleep(1200);
       return { ...(await snapTab(sid)), action: "open" };
@@ -412,6 +417,16 @@ function runJob(id, job, timeoutMs) {
         await sleep(800);
       } else await sleep(250);
       return { ...(await snapTab(sid)), action: "fill" };
+    }
+    if (action === "cookies") {
+      // Handing the login back to the backend so it is not typed again next time.
+      const got = await cdpCall("Network.getAllCookies", {}, sid);
+      return { action: "cookies", cookies: (got?.cookies ?? []).map((c) => ({
+        name: c.name, value: c.value, domain: c.domain, path: c.path,
+        expires: typeof c.expires === "number" ? c.expires : -1,
+        httpOnly: !!c.httpOnly, secure: !!c.secure,
+        sameSite: c.sameSite === "Lax" || c.sameSite === "Strict" || c.sameSite === "None" ? c.sameSite : "Lax",
+      })) };
     }
     if (action === "press") {
       // Keys the agent needs on a real form: Enter to submit, Tab between fields, Escape to dismiss.
