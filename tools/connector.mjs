@@ -413,6 +413,39 @@ function runJob(id, job, timeoutMs) {
       } else await sleep(250);
       return { ...(await snapTab(sid)), action: "fill" };
     }
+    if (action === "press") {
+      // Keys the agent needs on a real form: Enter to submit, Tab between fields, Escape to dismiss.
+      const KEYS = {
+        Enter: { code: "Enter", vk: 13 }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 },
+        Backspace: { code: "Backspace", vk: 8 }, Delete: { code: "Delete", vk: 46 },
+        ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowUp: { code: "ArrowUp", vk: 38 },
+        ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 },
+      };
+      const name = String(params.key ?? "Enter");
+      const k = KEYS[name];
+      if (!k) throw new Error(`Key not supported: ${name}. Use one of ${Object.keys(KEYS).join(", ")}.`);
+      await cdpCall("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: k.code, windowsVirtualKeyCode: k.vk }, sid);
+      await cdpCall("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: k.code, windowsVirtualKeyCode: k.vk }, sid);
+      await sleep(name === "Enter" ? 900 : 250);
+      return { ...(await snapTab(sid)), action: "press" };
+    }
+    if (action === "select") {
+      // A <select> is changed by value, then told so: a real page listens for "change", not for a click.
+      const ok = await evalTab(sid, `((o) => {
+        const el = document.querySelector(o.selector);
+        if (!el || el.tagName !== "SELECT") return false;
+        const want = String(o.value);
+        const opt = [...el.options].find((x) => x.value === want || x.label === want || x.text.trim() === want);
+        if (!opt) return false;
+        el.value = opt.value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })(${JSON.stringify({ selector: String(params.selector ?? ""), value: String(params.value ?? "") })})`);
+      if (!ok) throw new Error(`Could not set ${params.selector} to "${params.value}" (no such dropdown or option).`);
+      await sleep(300);
+      return { ...(await snapTab(sid)), action: "select" };
+    }
     if (action === "scroll") {
       const scrolled = await evalTab(sid, `((o) => {
         let target = o.selector ? document.querySelector(o.selector) : null;

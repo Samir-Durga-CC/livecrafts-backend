@@ -1112,6 +1112,10 @@ export async function interactiveFill(sessionKey: string, selector: string, valu
 }
 
 export async function interactiveSelect(sessionKey: string, selector: string, value: string) {
+  if (useRemoteSession(sessionKey)) {
+    const res = await connector.browserCmd("select", { sessionKey, selector, value });
+    return normalizeRemoteSnap(res);
+  }
   const sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   await ensureScreencast(sessionKey);
@@ -1128,6 +1132,12 @@ export async function interactiveSelect(sessionKey: string, selector: string, va
 }
 
 export async function interactivePress(sessionKey: string, key: string) {
+  // Remote browser (the person's computer via the connector): Enter is how a login form is submitted, so this
+  // must work there too - without it the agent can fill wp-admin and then never send it.
+  if (useRemoteSession(sessionKey)) {
+    const res = await connector.browserCmd("press", { sessionKey, key });
+    return normalizeRemoteSnap(res);
+  }
   const sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   await ensureScreencast(sessionKey);
