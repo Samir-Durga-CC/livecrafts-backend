@@ -25,7 +25,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const CONFIG = process.env.LC_CONNECTOR_CONFIG || path.join(os.homedir(), ".livecrafts-connector.json");
 const MAX_PARALLEL = 3;
 const EFFORTS = new Set(["", "low", "medium", "high", "xhigh", "max"]);
@@ -191,59 +191,263 @@ function runJob(id, job, timeoutMs) {
   };
   const browserPath = findBrowser();
   let chromeChild = null, chromeWsUrl = "", chromeStartP = null, cdpProfile = "";
-  const cdpSockets = new Map();
+  let chromeWs = null, chromeWsReadyP = null, cdpSeq = 1;
+  const cdpPending = new Map();
+  const cdpTargets = new Map(); // sessionKey -> { targetId, sessionId, width, height }
 
-  async function ensureChrome() {
-    if (!browserPath) throw new Error("No local Chrome/Edge found for remote browser relay.");
-    if (chromeWsUrl && chromeChild && !chromeChild.killed && chromeChild.exitCode === null) return chromeWsUrl;
-    if (chromeStartP) return chromeStartP;
-    chromeStartP = (async () => {
-      cdpProfile = fs.mkdtempSync(path.join(os.tmpdir(), "lc-cdp-"));
-      const args = [
-        ...(visibleBrowser ? [] : ["--headless=new"]),
-        "--remote-debugging-port=0",
-        `--user-data-dir=${cdpProfile}`,
-        "--no-first-run",
-        "--no-default-browser-check",
-        ...(process.platform === "linux" ? ["--no-sandbox"] : []),
-      ];
-      const ch = spawn(browserPath, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: !visibleBrowser });
-      chromeChild = ch;
-      const wsUrl = await new Promise((res, rej) => {
-        let buf = "";
-        const timer = setTimeout(() => rej(new Error("Chrome DevTools did not start in time: " + buf.slice(0, 300))), 15_000);
-        ch.stderr.on("data", (d) => {
-          buf += d;
-          const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-          if (m) { clearTimeout(timer); res(m[1]); }
+  async function ensureChromeWs() {
+    if (!browserPath) throw new Error("No local Chrome/Edge found for remote browser.");
+    if (chromeWs && chromeWs.readyState === WebSocket.OPEN) return chromeWs;
+    if (chromeWsReadyP) return chromeWsReadyP;
+    chromeWsReadyP = (async () => {
+      if (!chromeWsUrl || !chromeChild || chromeChild.killed || chromeChild.exitCode !== null) {
+        cdpProfile = fs.mkdtempSync(path.join(os.tmpdir(), "lc-cdp-"));
+        const args = [
+          ...(visibleBrowser ? [] : ["--headless=new"]),
+          "--remote-debugging-port=0",
+          `--user-data-dir=${cdpProfile}`,
+          "--no-first-run",
+          "--no-default-browser-check",
+          ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+        ];
+        const ch = spawn(browserPath, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: !visibleBrowser });
+        chromeChild = ch;
+        chromeWsUrl = await new Promise((res, rej) => {
+          let buf = "";
+          const timer = setTimeout(() => rej(new Error("Chrome DevTools did not start in time: " + buf.slice(0, 300))), 15_000);
+          ch.stderr.on("data", (d) => {
+            buf += d;
+            const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+            if (m) { clearTimeout(timer); res(m[1]); }
+          });
+          ch.once("exit", (code) => { clearTimeout(timer); rej(new Error(`Chrome exited early (${code}): ${buf.slice(0, 300)}`)); });
         });
-        ch.once("exit", (code) => { clearTimeout(timer); rej(new Error(`Chrome exited early (${code}): ${buf.slice(0, 300)}`)); });
+        ch.once("exit", () => {
+          chromeWsUrl = ""; chromeChild = null; chromeWs = null; cdpTargets.clear();
+          try { fs.rmSync(cdpProfile, { recursive: true, force: true }); } catch {}
+        });
+      }
+      const lws = new WebSocket(chromeWsUrl);
+      await new Promise((res, rej) => {
+        const timer = setTimeout(() => rej(new Error("Timed out connecting to Chrome DevTools WebSocket.")), 10_000);
+        lws.onopen = () => { clearTimeout(timer); res(); };
+        lws.onerror = () => { clearTimeout(timer); rej(new Error("Could not open Chrome DevTools WebSocket.")); };
       });
-      ch.once("exit", () => {
-        chromeWsUrl = "";
-        chromeChild = null;
-        try { fs.rmSync(cdpProfile, { recursive: true, force: true }); } catch {}
-      });
-      chromeWsUrl = wsUrl;
-      log(`Browser relay ready (${path.basename(browserPath)}${visibleBrowser ? ", visible" : ""}).`);
-      return wsUrl;
-    })().finally(() => { chromeStartP = null; });
-    return chromeStartP;
+      lws.onmessage = (ev) => {
+        let m;
+        try { m = JSON.parse(String(ev.data)); } catch { return; }
+        if (m.id && cdpPending.has(m.id)) {
+          const p = cdpPending.get(m.id);
+          cdpPending.delete(m.id);
+          clearTimeout(p.t);
+          if (m.error) p.rej(new Error(m.error.message || JSON.stringify(m.error)));
+          else p.res(m.result);
+        }
+      };
+      lws.onclose = () => {
+        chromeWs = null;
+        cdpTargets.clear();
+        for (const [mid, p] of cdpPending) { cdpPending.delete(mid); clearTimeout(p.t); p.rej(new Error("Chrome closed.")); }
+      };
+      chromeWs = lws;
+      log(`Browser ready (${path.basename(browserPath)}${visibleBrowser ? ", visible" : ""}).`);
+      return lws;
+    })().finally(() => { chromeWsReadyP = null; });
+    return chromeWsReadyP;
   }
 
-  async function openCdpSession(sid) {
-    try {
-      const targetUrl = await ensureChrome();
-      const lws = new WebSocket(targetUrl);
-      cdpSockets.set(sid, lws);
-      lws.onopen = () => send({ type: "cdp_ready", sid });
-      lws.onmessage = (ev) => send({ type: "cdp_msg", sid, data: String(ev.data) });
-      lws.onclose = () => { cdpSockets.delete(sid); send({ type: "cdp_close", sid }); };
-      lws.onerror = () => {};
-    } catch (e) {
-      cdpSockets.delete(sid);
-      send({ type: "cdp_error", sid, error: String(e?.message ?? e) });
+  function cdpCall(method, params = {}, sessionId = undefined, timeoutMs = 20_000) {
+    return (async () => {
+      const lws = await ensureChromeWs();
+      const mid = cdpSeq++;
+      return new Promise((res, rej) => {
+        const t = setTimeout(() => { cdpPending.delete(mid); rej(new Error(`CDP timeout: ${method}`)); }, timeoutMs);
+        cdpPending.set(mid, { res, rej, t });
+        lws.send(JSON.stringify({ id: mid, method, params, ...(sessionId ? { sessionId } : {}) }));
+      });
+    })();
+  }
+
+  const DEV_SPEC = { desktop: { width: 1366, height: 850, mobile: false }, tablet: { width: 820, height: 1180, mobile: false }, mobile: { width: 390, height: 844, mobile: false } };
+
+  async function ensurePage(sessionKey, device = "desktop") {
+    let tab = cdpTargets.get(sessionKey);
+    if (tab) return tab;
+    const { targetId } = await cdpCall("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await cdpCall("Target.attachToTarget", { targetId, flatten: true });
+    await cdpCall("Page.enable", {}, sessionId);
+    await cdpCall("Runtime.enable", {}, sessionId);
+    const sp = DEV_SPEC[device] || DEV_SPEC.desktop;
+    await cdpCall("Emulation.setDeviceMetricsOverride", { width: sp.width, height: sp.height, deviceScaleFactor: 1, mobile: sp.mobile }, sessionId);
+    tab = { targetId, sessionId, width: sp.width, height: sp.height, device };
+    cdpTargets.set(sessionKey, tab);
+    return tab;
+  }
+
+  async function evalTab(sid, expression) {
+    const r = await cdpCall("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sid);
+    if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || "Script error");
+    return r?.result?.value;
+  }
+
+  async function snapTab(sid) {
+    await evalTab(sid, `(() => { if (!document.getElementById("__lc_no_sb")) { const s = document.createElement("style"); s.id = "__lc_no_sb"; s.textContent = "*{scrollbar-width:none!important}::-webkit-scrollbar{display:none!important}"; (document.head || document.documentElement).appendChild(s); } })()`).catch(() => {});
+    const info = await evalTab(sid, `(() => {
+      const text = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+      const interactive = [...document.querySelectorAll("a[href],button,input,select,textarea")].slice(0, 60).map((el, idx) => ({
+        i: idx, tag: el.tagName.toLowerCase(), id: el.id || undefined, name: el.name || undefined, type: el.type || undefined,
+        text: (text(el) || el.placeholder || el.value || el.getAttribute("aria-label") || "").slice(0, 80),
+      }));
+      return {
+        title: document.title, url: location.href,
+        viewport: { w: window.innerWidth, h: window.innerHeight },
+        scrollY: Math.round(window.scrollY), scrollHeight: Math.round(document.documentElement?.scrollHeight ?? 0),
+        needsLogin: /wp-login\\.php/i.test(location.href) || !!document.querySelector("#user_login"),
+        interactive, textPreview: (document.body?.innerText ?? "").replace(/\\s+/g, " ").trim().slice(0, 3000),
+      };
+    })()`);
+    const { data } = await cdpCall("Page.captureScreenshot", { format: "png" }, sid);
+    return { ok: true, pngBase64: data, ...info };
+  }
+
+  const FIND_EL_JS = `(sel) => {
+    let el = null;
+    if (/^text=/i.test(sel)) {
+      const q = sel.slice(5).trim().toLowerCase();
+      el = [...document.querySelectorAll("a,button,input,label,span,div")].find(n => (n.innerText || n.value || "").toLowerCase().includes(q));
+    } else if (/:has-text\\(/i.test(sel)) {
+      const m = sel.match(/^(.*?):has-text\\((["'])(.*?)\\2\\)/i);
+      const base = m?.[1]?.trim() || "*";
+      const q = (m?.[3] || "").toLowerCase();
+      el = [...document.querySelectorAll(base)].find(n => (n.innerText || n.textContent || "").toLowerCase().includes(q));
+    } else {
+      el = document.querySelector(sel);
     }
+    if (!el) return null;
+    el.scrollIntoView({ block: "center", inline: "center" });
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), width: Math.round(r.width), height: Math.round(r.height), tag: el.tagName };
+  }`;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function handleBrowserCmd(action, params = {}) {
+    const key = String(params.sessionKey || "default");
+    if (action === "close") {
+      const tab = cdpTargets.get(key);
+      cdpTargets.delete(key);
+      if (tab) await cdpCall("Target.closeTarget", { targetId: tab.targetId }).catch(() => {});
+      return { ok: true };
+    }
+    if (action === "screenshotUrl" || action === "scrapeUrl") {
+      const sp = DEV_SPEC[params.device || "desktop"] || DEV_SPEC.desktop;
+      const { targetId } = await cdpCall("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await cdpCall("Target.attachToTarget", { targetId, flatten: true });
+      try {
+        await cdpCall("Page.enable", {}, sessionId);
+        await cdpCall("Runtime.enable", {}, sessionId);
+        await cdpCall("Emulation.setDeviceMetricsOverride", { width: sp.width, height: sp.height, deviceScaleFactor: 1, mobile: sp.mobile }, sessionId);
+        await cdpCall("Page.navigate", { url: String(params.url) }, sessionId);
+        await sleep(1600);
+        if (action === "screenshotUrl") {
+          const snap = await snapTab(sessionId);
+          return { ok: true, url: snap.url, device: params.device || "desktop", pngBase64: snap.pngBase64 };
+        }
+        return await evalTab(sessionId, `(() => {
+          const text = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+          const headings = [...document.querySelectorAll("h1,h2,h3")].slice(0, 30).map(h => ({ tag: h.tagName.toLowerCase(), text: text(h).slice(0, 140) }));
+          const sections = [...document.querySelectorAll("header,nav,main,section,footer")].slice(0, 20).map(s => ({ tag: s.tagName.toLowerCase(), id: s.id || undefined, heading: text(s.querySelector("h1,h2,h3")).slice(0, 100), preview: text(s).slice(0, 280) }));
+          const links = [...document.querySelectorAll("a[href]")].slice(0, 40).map(a => ({ text: text(a).slice(0, 60), href: a.href })).filter(x => x.text);
+          const bs = getComputedStyle(document.body || document.documentElement);
+          return { ok: true, url: location.href, title: document.title, fonts: [bs.fontFamily], colors: [bs.color, bs.backgroundColor], headings, sections, links, text: (document.body?.innerText ?? "").replace(/\\n{3,}/g, "\\n\\n").trim().slice(0, 12000) };
+        })()`);
+      } finally {
+        await cdpCall("Target.closeTarget", { targetId }).catch(() => {});
+      }
+    }
+
+    const tab = await ensurePage(key, params.device || "desktop");
+    const sid = tab.sessionId;
+    if (action === "open") {
+      await cdpCall("Page.navigate", { url: String(params.url) }, sid);
+      await sleep(1200);
+      return { ...(await snapTab(sid)), action: "open" };
+    }
+    if (action === "click") {
+      const box = await evalTab(sid, `(${FIND_EL_JS})(${JSON.stringify(String(params.selector))})`);
+      if (!box) throw new Error(`Element not found: ${params.selector}`);
+      await cdpCall("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y }, sid);
+      await cdpCall("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", clickCount: 1 }, sid);
+      await cdpCall("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", clickCount: 1 }, sid);
+      await sleep(900);
+      return { ...(await snapTab(sid)), action: "click", click: { x: box.x, y: box.y, width: box.width, height: box.height, selector: params.selector } };
+    }
+    if (action === "clickAt") {
+      const x = Math.max(0, Math.round(Number(params.x) || 0)), y = Math.max(0, Math.round(Number(params.y) || 0));
+      await cdpCall("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sid);
+      await cdpCall("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, sid);
+      await cdpCall("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, sid);
+      await sleep(800);
+      return { ...(await snapTab(sid)), action: "click", click: { x, y, selector: `point(${x},${y})` } };
+    }
+    if (action === "fill") {
+      const box = await evalTab(sid, `(${FIND_EL_JS})(${JSON.stringify(String(params.selector))})`);
+      if (!box) throw new Error(`Input not found: ${params.selector}`);
+      await cdpCall("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", clickCount: 1 }, sid);
+      await cdpCall("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", clickCount: 1 }, sid);
+      await evalTab(sid, `(() => { const el = document.activeElement; if (el && "value" in el) { el.value = ""; el.dispatchEvent(new Event("input", { bubbles: true })); } })()`);
+      await cdpCall("Input.insertText", { text: String(params.value ?? "") }, sid);
+      if (params.submit) {
+        await cdpCall("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sid);
+        await cdpCall("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sid);
+        await sleep(900);
+      } else await sleep(300);
+      return { ...(await snapTab(sid)), action: "fill", click: { x: box.x, y: box.y, width: box.width, height: box.height, selector: params.selector } };
+    }
+    if (action === "type") {
+      await cdpCall("Input.insertText", { text: String(params.text ?? "") }, sid);
+      if (params.submit) {
+        await cdpCall("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sid);
+        await cdpCall("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sid);
+        await sleep(800);
+      } else await sleep(250);
+      return { ...(await snapTab(sid)), action: "fill" };
+    }
+    if (action === "scroll") {
+      const scrolled = await evalTab(sid, `((o) => {
+        let target = o.selector ? document.querySelector(o.selector) : null;
+        if (!target) {
+          const docEl = document.scrollingElement;
+          target = (docEl && docEl.scrollHeight > window.innerHeight + 20) ? docEl
+            : [...document.querySelectorAll("*")].filter(el => /auto|scroll|overlay/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 30)
+                .sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight))[0] || docEl || document.documentElement;
+        }
+        const isDoc = !target || target === document.scrollingElement || target === document.documentElement || target === document.body;
+        const cur = isDoc ? window.scrollY : target.scrollTop;
+        const ch = isDoc ? window.innerHeight : target.clientHeight;
+        const maxY = Math.max(0, (isDoc ? document.scrollingElement.scrollHeight : target.scrollHeight) - ch);
+        let y = o.to === "top" ? 0 : o.to === "bottom" ? maxY : typeof o.y === "number" ? o.y : typeof o.deltaY === "number" ? cur + o.deltaY : cur + Math.round(ch * 0.85);
+        y = Math.max(0, Math.min(maxY, Math.round(y)));
+        if (isDoc) window.scrollTo(0, y); else target.scrollTop = y;
+        return { target: isDoc ? "window" : target.tagName.toLowerCase(), y, maxScroll: Math.round(maxY), clientHeight: Math.round(ch) };
+      })(${JSON.stringify(params)})`);
+      await sleep(250);
+      return { ...(await snapTab(sid)), scrolled };
+    }
+    if (action === "viewport") {
+      const dev = String(params.device || "desktop");
+      const sp = DEV_SPEC[dev] || DEV_SPEC.desktop;
+      await cdpCall("Emulation.setDeviceMetricsOverride", { width: sp.width, height: sp.height, deviceScaleFactor: 1, mobile: sp.mobile }, sid);
+      tab.width = sp.width; tab.height = sp.height; tab.device = dev;
+      await sleep(250);
+      return { ...(await snapTab(sid)), device: dev };
+    }
+    if (action === "eval") {
+      const result = await evalTab(sid, String(params.script || ""));
+      const url = await evalTab(sid, "location.href");
+      return { ok: true, url, result };
+    }
+    throw new Error(`Unknown browser action: ${action}`);
   }
 
   async function connect() {
@@ -270,15 +474,18 @@ function runJob(id, job, timeoutMs) {
       else if (m.type === "rejected") { log("Refused: " + m.reason); stopping = true; }
       else if (m.type === "run") runJob(String(m.id), m.job, m.timeoutMs);
       else if (m.type === "cancel") { const ch = running.get(String(m.id)); if (ch) { try { ch.kill(); } catch {} } }
-      else if (m.type === "cdp_open") void openCdpSession(String(m.sid));
-      else if (m.type === "cdp_msg") { const s = cdpSockets.get(String(m.sid)); if (s?.readyState === WebSocket.OPEN) s.send(String(m.data)); }
-      else if (m.type === "cdp_close") { const sid = String(m.sid); const s = cdpSockets.get(sid); cdpSockets.delete(sid); try { s?.close(); } catch {} }
+      else if (m.type === "browser_cmd") {
+        const bid = String(m.id ?? "");
+        handleBrowserCmd(String(m.action ?? ""), m.params ?? {})
+          .then((result) => send({ type: "browser_res", id: bid, ok: true, result }))
+          .catch((err) => send({ type: "browser_res", id: bid, ok: false, error: String(err?.message ?? err) }));
+      }
     };
     ws.onclose = (e) => {
       for (const ch of running.values()) { try { ch.kill(); } catch {} }
       running.clear();
-      for (const s of cdpSockets.values()) { try { s.close(); } catch {} }
-      cdpSockets.clear();
+      try { chromeWs?.close(); } catch {}
+      cdpTargets.clear();
       if (stopping || e.code === 4003) { log(e.reason || "Disconnected."); process.exit(1); }
       log(`Disconnected${e.reason ? ` (${e.reason})` : ""} - trying again in ${Math.round(backoff / 1000)}s.`);
       setTimeout(connect, backoff);
@@ -290,7 +497,7 @@ function runJob(id, job, timeoutMs) {
   process.on("SIGINT", () => {
     stopping = true;
     log("Stopping.");
-    for (const s of cdpSockets.values()) { try { s.close(); } catch {} }
+    try { chromeWs?.close(); } catch {}
     try { chromeChild?.kill(); } catch {}
     try { ws?.close(1000, "Stopped on the computer."); } catch {}
     setTimeout(() => process.exit(0), 300);

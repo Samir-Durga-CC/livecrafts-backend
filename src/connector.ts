@@ -1,9 +1,5 @@
 import crypto from "node:crypto";
-import { fork, type ChildProcess } from "node:child_process";
 import type { IncomingMessage } from "node:http";
-import { createRequire } from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { CliJob, CliStatus, Run, RunOpts } from "./claudeCli.js";
@@ -79,27 +75,14 @@ function cleanHello(h: any): ConnectorHello {
   };
 }
 
-/** One Playwright CDP connection, relayed between the tunnel child and Chrome on the connected computer. */
-interface CdpSession {
-  opened: boolean;
-  buffered: string[];
-  send: (data: string) => void;
-  close: (code: number, reason: string) => void;
-  ready?: () => void;
-  fail?: (e: Error) => void;
-}
-
 class Connector {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
   private ws: WebSocket | null = null;
   private hello: ConnectorHello | null = null;
   private since = 0;
   private pending = new Map<string, Pending>();
+  private browserPending = new Map<string, { res: (r: any) => void; rej: (e: Error) => void; timer: NodeJS.Timeout }>();
   private ping: NodeJS.Timeout | null = null;
-  private cdpChild: ChildProcess | null = null;
-  private cdpStart: Promise<number> | null = null;
-  private cdpPort = 0;
-  private cdpSessions = new Map<string, CdpSession>();
 
   /** Called by the server for an upgrade to /connector. */
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
@@ -133,11 +116,10 @@ class Connector {
         this.ws = null; this.hello = null;
         if (this.ping) { clearInterval(this.ping); this.ping = null; }
         for (const [id, p] of this.pending) this.settle(id, p, () => p.reject(new Error("Your computer disconnected from Livecrafts in the middle of this step. Start the connector again and retry.")));
-        // The tunnel child stays up (it is cheap); only the sessions that went through this connection end.
-        for (const [sid, s] of this.cdpSessions) {
-          this.cdpSessions.delete(sid);
-          s.ready = undefined;
-          if (s.fail) s.fail(new Error("Connector disconnected.")); else s.close(1011, "Connector disconnected");
+        for (const [bid, bp] of this.browserPending) {
+          this.browserPending.delete(bid);
+          clearTimeout(bp.timer);
+          bp.rej(new Error("Your computer disconnected during the browser action."));
         }
       });
     });
@@ -155,21 +137,13 @@ class Connector {
     let m: any;
     try { m = JSON.parse(String(data)); } catch { return; }
     if (m?.type === "status") { this.hello = cleanHello(m.hello); return; }
-    if (m?.type === "cdp_ready" || m?.type === "cdp_msg" || m?.type === "cdp_close" || m?.type === "cdp_error") {
-      if (m.type !== "cdp_msg") console.log(`[cdp tunnel pid ${process.pid}] computer says ${m.type} ${m.sid}${m.error ? ": " + String(m.error).slice(0, 300) : ""}`);
-      const s = this.cdpSessions.get(String(m.sid ?? ""));
-      if (!s) return;
-      if (m.type === "cdp_ready") { s.ready?.(); s.ready = undefined; s.fail = undefined; }
-      else if (m.type === "cdp_error") {
-        const err = new Error(String(m.error || "Remote Chrome failed to start."));
-        if (s.fail) s.fail(err); else { this.cdpSessions.delete(String(m.sid)); s.close(1011, err.message.slice(0, 120)); }
-        s.ready = undefined; s.fail = undefined;
-      } else if (m.type === "cdp_msg" && typeof m.data === "string") {
-        s.send(m.data);
-      } else if (m.type === "cdp_close") {
-        this.cdpSessions.delete(String(m.sid));
-        s.close(1000, "Remote Chrome closed");
-      }
+    if (m?.type === "browser_res") {
+      const bp = this.browserPending.get(String(m.id ?? ""));
+      if (!bp) return;
+      this.browserPending.delete(String(m.id));
+      clearTimeout(bp.timer);
+      if (m.ok) bp.res(m.result);
+      else bp.rej(new Error(String(m.error || "Remote browser action failed.")));
       return;
     }
     const p = this.pending.get(String(m?.id ?? ""));
@@ -192,87 +166,20 @@ class Connector {
   /** Does the connected computer have Chrome/Edge available for remote Playwright automation? */
   hasBrowser() { return this.connected() && !!this.hello?.browser?.available; }
 
-  /**
-   * The loopback CDP endpoint Playwright connects to, tunnelled to Chrome on the person's computer over /connector.
-   * It lives in a forked child (cdpProxyChild.mjs): under Hostinger's lsnode no server inside this process can get a
-   * real 127.0.0.1 port (lsnode takes over listen()), so an in-process proxy either never answered or had no port.
-   */
-  async cdpHttpUrl(): Promise<string> {
-    if (!this.hasBrowser()) throw new Error("No browser available on your connected computer.");
-    if (this.cdpChild && this.cdpChild.connected && this.cdpPort) return `http://127.0.0.1:${this.cdpPort}`;
-    if (!this.cdpStart) this.cdpStart = this.startCdpChild().finally(() => { this.cdpStart = null; });
-    const port = await this.cdpStart;
-    return `http://127.0.0.1:${port}`;
-  }
-
-  private startCdpChild(): Promise<number> {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const child = fork(path.join(here, "cdpProxyChild.mjs"), [], {
-      execArgv: [], // plain node: no tsx, no inherited loaders
-      env: { ...process.env, NODE_OPTIONS: "", LC_WS_PATH: createRequire(import.meta.url).resolve("ws") },
-      stdio: ["ignore", "inherit", "inherit", "ipc"],
+  /** Run a browser action directly on the connected computer over /connector WebSocket (zero loopback TCP ports needed on Hostinger). */
+  browserCmd<T = any>(action: string, params: Record<string, unknown> = {}, timeoutMs = 45_000): Promise<T> {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Your computer is not connected."));
+    if (!this.hasBrowser()) return Promise.reject(new Error("No Chrome/Edge browser found on your connected computer."));
+    const id = "br_" + crypto.randomBytes(6).toString("hex");
+    return new Promise<T>((res, rej) => {
+      const timer = setTimeout(() => {
+        this.browserPending.delete(id);
+        rej(new Error(`Remote browser action "${action}" timed out after ${Math.round(timeoutMs / 1000)}s.`));
+      }, timeoutMs);
+      this.browserPending.set(id, { res, rej, timer });
+      ws.send(JSON.stringify({ type: "browser_cmd", id, action, params }));
     });
-    this.cdpChild = child;
-    child.on("message", (m: any) => this.onCdpChildMessage(child, m));
-    child.on("exit", (code, sig) => {
-      console.log(`[cdp tunnel pid ${process.pid}] child exited code=${code} signal=${sig}`);
-      if (this.cdpChild !== child) return;
-      this.cdpChild = null; this.cdpPort = 0;
-      for (const [sid, s] of this.cdpSessions) { this.cdpSessions.delete(sid); s.fail?.(new Error("The local browser tunnel stopped.")); }
-    });
-    return new Promise<number>((resolve, reject) => {
-      const timer = setTimeout(() => { try { child.kill(); } catch {} reject(new Error("The local browser tunnel did not start within 10s.")); }, 10_000);
-      const onPort = (m: any) => {
-        if (m?.t !== "port") return;
-        clearTimeout(timer); child.off("message", onPort);
-        if (!m.port) { try { child.kill(); } catch {} return reject(new Error("The local browser tunnel has no port.")); }
-        this.cdpPort = Number(m.port);
-        resolve(this.cdpPort);
-      };
-      child.on("message", onPort);
-      child.once("error", (e) => { clearTimeout(timer); reject(e); });
-      child.once("exit", (code) => { clearTimeout(timer); reject(new Error(`The local browser tunnel exited (${code}) before it started.`)); });
-    });
-  }
-
-  private onCdpChildMessage(child: ChildProcess, m: any) {
-    const sid = String(m?.sid ?? "");
-    const toChild = (o: Record<string, unknown>) => { try { if (child.connected) child.send(o); } catch { /* child gone */ } };
-    if (m?.t !== "msg") console.log(`[cdp tunnel pid ${process.pid}] child says ${m?.t}${sid ? " " + sid : ""}${m?.t === "port" ? " " + m.port : ""}`);
-    if (m?.t === "open") {
-      const upstream = this.ws;
-      if (!upstream || upstream.readyState !== WebSocket.OPEN) { toChild({ t: "close", sid, code: 1011, reason: "Connector offline" }); return; }
-      const entry: CdpSession = {
-        opened: false,
-        buffered: [],
-        send: (data) => toChild({ t: "msg", sid, data }),
-        close: (code, reason) => toChild({ t: "close", sid, code, reason }),
-      };
-      const timer = setTimeout(() => entry.fail?.(new Error("Remote browser timed out starting.")), 20_000);
-      entry.ready = () => {
-        clearTimeout(timer);
-        entry.opened = true;
-        for (const msg of entry.buffered.splice(0)) this.ws?.send(JSON.stringify({ type: "cdp_msg", sid, data: msg }));
-      };
-      entry.fail = (err) => {
-        clearTimeout(timer);
-        this.cdpSessions.delete(sid);
-        entry.close(1011, err.message.slice(0, 120));
-      };
-      this.cdpSessions.set(sid, entry);
-      upstream.send(JSON.stringify({ type: "cdp_open", sid }));
-    } else if (m?.t === "msg" && typeof m.data === "string") {
-      const s = this.cdpSessions.get(sid);
-      if (!s) return;
-      if (!s.opened) { s.buffered.push(m.data); return; }
-      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: "cdp_msg", sid, data: m.data }));
-    } else if (m?.t === "close") {
-      const s = this.cdpSessions.get(sid);
-      if (!s) return;
-      this.cdpSessions.delete(sid);
-      s.ready = undefined; s.fail = undefined;
-      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: "cdp_close", sid }));
-    }
   }
 
   /** One step on the person's computer - the same contract as running the CLI here. */

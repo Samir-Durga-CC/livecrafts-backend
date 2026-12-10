@@ -30,34 +30,35 @@ let browserP: Promise<Browser> | null = null;
  */
 const contexts = new Map<string, Promise<BrowserContext>>();
 
+class NoLocalBrowserError extends Error {
+  constructor(detail: string) {
+    super(
+      "No browser available for page checks. Install Microsoft Edge or Google Chrome, set LC_BROWSER_PATH, or connect your computer (Integrations -> Your computer). (" +
+        detail +
+        ")",
+    );
+    this.name = "NoLocalBrowserError";
+  }
+}
+
 async function launch(): Promise<Browser> {
+  if (process.env.LC_DISABLE_LOCAL_BROWSER === "1") {
+    throw new NoLocalBrowserError("disabled by LC_DISABLE_LOCAL_BROWSER");
+  }
   if (process.env.LC_BROWSER_WS_ENDPOINT) {
     return chromium.connectOverCDP(process.env.LC_BROWSER_WS_ENDPOINT);
   }
   const tries: Array<() => Promise<Browser>> = [];
   // Short timeouts: Playwright's default is 180s per launch, so a browser that hangs while starting would stall every
-  // browser tool (and Stop) for minutes before the connector fallback is even tried.
+  // browser tool (and Stop) for minutes before failing over to the remote connector.
   const timeout = 20_000;
   if (process.env.LC_BROWSER_PATH) tries.push(() => chromium.launch({ executablePath: process.env.LC_BROWSER_PATH, headless: true, timeout }));
   tries.push(() => chromium.launch({ channel: "msedge", headless: true, timeout }), () => chromium.launch({ channel: "chrome", headless: true, timeout }), () => chromium.launch({ headless: true, timeout }));
   let last: unknown;
   for (const t of tries) { try { return await t(); } catch (e) { last = e; } }
   // Printed to stdout on purpose: on Hostinger the runtime log is the only place this is visible from outside.
-  const say = (msg: string) => console.log(`[browser pid ${process.pid}] ${msg}`);
-  say(`no local browser (${String((last as Error)?.message ?? last).split("\n")[0].slice(0, 160)}); connector connected=${connector.connected()} hasBrowser=${connector.hasBrowser()}`);
-  if (connector.hasBrowser()) {
-    try {
-      const url = await connector.cdpHttpUrl();
-      say(`tunnel at ${url}, connecting over CDP`);
-      const b = await chromium.connectOverCDP(url, { timeout: 30_000 });
-      say("connected to Chrome on the person's computer");
-      return b;
-    } catch (e) {
-      say(`tunnel failed: ${String((e as Error)?.stack ?? e).slice(0, 600)}`);
-      throw e;
-    }
-  }
-  throw new Error("No browser available for page checks. Install Microsoft Edge or Google Chrome, set LC_BROWSER_PATH, or connect your computer (Integrations -> Your computer). (" + String((last as Error)?.message ?? last).split("\n")[0] + ")");
+  console.log(`[browser pid ${process.pid}] no local browser (${String((last as Error)?.message ?? last).split("\n")[0].slice(0, 160)}); connector connected=${connector.connected()} hasBrowser=${connector.hasBrowser()}`);
+  throw new NoLocalBrowserError(String((last as Error)?.message ?? last).split("\n")[0]);
 }
 
 export async function getBrowser() {
@@ -550,7 +551,15 @@ export async function scrapeExternalUrl(url: string) {
   let u: URL;
   try { u = new URL(url.trim()); } catch { throw new Error("Provide a valid http(s) URL."); }
   await assertPublic(u);
-  const b = await getBrowser();
+  let b: Browser;
+  try {
+    b = await getBrowser();
+  } catch (e) {
+    if (e instanceof NoLocalBrowserError && connector.hasBrowser()) {
+      return await connector.browserCmd("scrapeUrl", { url: u.href });
+    }
+    throw e;
+  }
   const ctx = await b.newContext({ viewport: DEVICES.desktop });
   await ctx.addInitScript("window.__name = window.__name || ((f) => f);");
   try {
@@ -598,7 +607,16 @@ export async function screenshotExternalUrl(url: string, device: Device = "deskt
   let u: URL;
   try { u = new URL(url.trim()); } catch { throw new Error("Provide a valid http(s) URL."); }
   await assertPublic(u);
-  const b = await getBrowser();
+  let b: Browser;
+  try {
+    b = await getBrowser();
+  } catch (e) {
+    if (e instanceof NoLocalBrowserError && connector.hasBrowser()) {
+      const res = await connector.browserCmd("screenshotUrl", { url: u.href, device, ...(DEVICES[device] ?? DEVICES.desktop) });
+      return normalizeRemoteSnap(res);
+    }
+    throw e;
+  }
   const ctx = await b.newContext({ viewport: DEVICES[device] });
   await ctx.addInitScript("window.__name = window.__name || ((f) => f);");
   try {
@@ -619,6 +637,32 @@ export async function screenshotExternalUrl(url: string, device: Device = "deskt
  * assertPublic(); the connected WordPress site's own origin is always permitted.
  */
 const interactiveSessions = new Map<string, { ctx: BrowserContext; page: Page }>();
+const remoteSessions = new Set<string>();
+
+function saveConnectorShot(pngBase64?: string): string {
+  const dir = path.join(config.dataDir, "screens");
+  fs.mkdirSync(dir, { recursive: true });
+  const id = newId("shot");
+  if (pngBase64) {
+    fs.writeFileSync(path.join(dir, id + ".png"), Buffer.from(pngBase64, "base64"));
+  }
+  return id;
+}
+
+function normalizeRemoteSnap<T extends { pngBase64?: string }>(res: T): Omit<T, "pngBase64"> & { screenshotId: string } {
+  const { pngBase64, ...rest } = res;
+  const screenshotId = saveConnectorShot(pngBase64);
+  return { ...rest, screenshotId };
+}
+
+function useRemoteSession(sessionKey: string): boolean {
+  if (!remoteSessions.has(sessionKey)) return false;
+  if (!connector.hasBrowser()) {
+    remoteSessions.delete(sessionKey);
+    throw new Error("Your computer's browser disconnected. Keep `node livecrafts-connector.mjs` running and call browser_open again.");
+  }
+  return true;
+}
 
 async function assertUrlAllowed(raw: string, siteUrl?: string): Promise<URL> {
   let u: URL;
@@ -688,7 +732,21 @@ export async function interactiveOpen(sessionKey: string, url: string, siteUrl?:
   const u = await assertUrlAllowed(url, siteUrl);
   let sess = interactiveSessions.get(sessionKey) as (typeof interactiveSessions extends Map<any, infer V> ? V & { authFile?: string } : any) | undefined;
   if (!sess || sess.page.isClosed()) {
-    const b = await getBrowser();
+    if (useRemoteSession(sessionKey)) {
+      const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, ...(DEVICES[device] ?? DEVICES.desktop) });
+      return normalizeRemoteSnap(res);
+    }
+    let b: Browser;
+    try {
+      b = await getBrowser();
+    } catch (e) {
+      if (e instanceof NoLocalBrowserError && connector.hasBrowser()) {
+        remoteSessions.add(sessionKey);
+        const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, ...(DEVICES[device] ?? DEVICES.desktop) });
+        return normalizeRemoteSnap(res);
+      }
+      throw e;
+    }
     const authFile = authStatePath(siteUrl || u.origin);
     const hasAuth = authFile && fs.existsSync(authFile);
     const ctx = await b.newContext({
@@ -711,6 +769,10 @@ export async function interactiveOpen(sessionKey: string, url: string, siteUrl?:
 }
 
 export async function interactiveClick(sessionKey: string, selector: string) {
+  if (useRemoteSession(sessionKey)) {
+    const res = await connector.browserCmd("click", { sessionKey, selector });
+    return normalizeRemoteSnap(res);
+  }
   const sess = interactiveSessions.get(sessionKey) as any;
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   const loc = sess.page.locator(selector).first();
@@ -728,10 +790,14 @@ export async function interactiveClick(sessionKey: string, selector: string) {
 }
 
 export async function interactiveClickAt(sessionKey: string, x: number, y: number) {
-  const sess = interactiveSessions.get(sessionKey) as any;
-  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   const rx = Math.max(0, Math.round(x));
   const ry = Math.max(0, Math.round(y));
+  if (useRemoteSession(sessionKey)) {
+    const res = await connector.browserCmd("clickAt", { sessionKey, x: rx, y: ry });
+    return normalizeRemoteSnap(res);
+  }
+  const sess = interactiveSessions.get(sessionKey) as any;
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   await sess.page.mouse.click(rx, ry);
   await sess.page.waitForLoadState("domcontentloaded", { timeout: 4_000 }).catch(() => {});
   await sess.page.waitForTimeout(550);
@@ -741,6 +807,10 @@ export async function interactiveClickAt(sessionKey: string, x: number, y: numbe
 }
 
 export async function interactiveFill(sessionKey: string, selector: string, value: string, submit = false) {
+  if (useRemoteSession(sessionKey)) {
+    const res = await connector.browserCmd("fill", { sessionKey, selector, value, submit });
+    return normalizeRemoteSnap(res);
+  }
   const sess = interactiveSessions.get(sessionKey) as any;
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   const loc = sess.page.locator(selector).first();
@@ -763,6 +833,10 @@ export async function interactiveFill(sessionKey: string, selector: string, valu
 }
 
 export async function interactiveTypeActive(sessionKey: string, text: string, submit = false) {
+  if (useRemoteSession(sessionKey)) {
+    const res = await connector.browserCmd("type", { sessionKey, text, submit });
+    return normalizeRemoteSnap(res);
+  }
   const sess = interactiveSessions.get(sessionKey) as any;
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   await sess.page.keyboard.type(text, { delay: 12 });
@@ -779,6 +853,9 @@ export async function interactiveTypeActive(sessionKey: string, text: string, su
 }
 
 export async function interactiveEval(sessionKey: string, script: string) {
+  if (useRemoteSession(sessionKey)) {
+    return await connector.browserCmd("eval", { sessionKey, script });
+  }
   const sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
   const result = await sess.page.evaluate((code: string) => (0, eval)(code), script);
@@ -789,6 +866,10 @@ export async function interactiveScroll(
   sessionKey: string,
   opts: { selector?: string; y?: number; deltaY?: number; to?: "top" | "bottom" | "next" } = {},
 ) {
+  if (useRemoteSession(sessionKey)) {
+    const res = await connector.browserCmd("scroll", { sessionKey, ...opts });
+    return normalizeRemoteSnap(res);
+  }
   const sess = interactiveSessions.get(sessionKey);
   if (!sess) throw new Error("No active browser session. Call browser_open first.");
   const scrolled = await sess.page.evaluate((o) => {
@@ -846,6 +927,11 @@ export async function interactiveScroll(
 }
 
 export async function interactiveViewport(sessionKey: string, device: Device) {
+  if (useRemoteSession(sessionKey)) {
+    const spec = DEVICES[device] ?? DEVICES.desktop;
+    const res = await connector.browserCmd("viewport", { sessionKey, device, ...spec });
+    return normalizeRemoteSnap(res);
+  }
   const sess = interactiveSessions.get(sessionKey);
   if (!sess) throw new Error("No active browser session. Call browser_open first.");
   const spec = DEVICES[device] ?? DEVICES.desktop;
@@ -856,6 +942,13 @@ export async function interactiveViewport(sessionKey: string, device: Device) {
 }
 
 export async function interactiveClose(sessionKey: string) {
+  if (remoteSessions.has(sessionKey)) {
+    remoteSessions.delete(sessionKey);
+    if (connector.hasBrowser()) {
+      await connector.browserCmd("close", { sessionKey }).catch(() => {});
+    }
+    return { ok: true };
+  }
   const sess = interactiveSessions.get(sessionKey);
   interactiveSessions.delete(sessionKey);
   await sess?.ctx.close().catch(() => {});
