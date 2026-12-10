@@ -5,6 +5,6 @@ import react from "@vitejs/plugin-react";
 const backend = "http://127.0.0.1:8790";
 export default defineConfig({
   plugins: [react()],
-  server: { port: 5173, proxy: { "/health": backend, "/sites": backend, "/jobs": backend, "/files": backend } },
+  server: { port: 5173, proxy: { "/health": backend, "/sites": backend, "/jobs": { target: backend, ws: true }, "/files": backend, "/screens": backend } },
   build: { outDir: "dist", sourcemap: false },
 });

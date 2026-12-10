@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, type ModelUsage, type UsageBucket } from "./api";
+import { Icon } from "./icons";
+import { AppShell } from "./components/shell/AppShell";
+import { EmptyState, PageHeader, Skeleton, StatTile, cx } from "./components/ui";
 
 /**
  * /usage - what the models cost, in tokens.
@@ -19,16 +22,6 @@ const monthName = (m: string) => {
   return Number.isFinite(y) && Number.isFinite(mo) ? new Date(Date.UTC(y, mo - 1, 1)).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : m;
 };
 const dayName = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short" });
-
-function Tile({ label, value, title, foot }: { label: string; value: string; title?: string; foot?: string }) {
-  return (
-    <div className="us-tile">
-      <span className="us-tile-label">{label}</span>
-      <strong className="us-tile-value" title={title}>{value}</strong>
-      {foot && <span className="us-tile-foot">{foot}</span>}
-    </div>
-  );
-}
 
 /** One row of a "who used what" table, with the bar showing its share of the month. */
 function Row({ b, of, name, note }: { b: UsageBucket; of: number; name: string; note?: string }) {
@@ -60,7 +53,7 @@ function Table({ title, rows, of, nameOf, noteOf }: {
   return (
     <section className="us-block">
       <h2>{title}</h2>
-      <table className="us-table">
+      <div className="table-wrap"><table className="table-v us-table">
         <thead>
           <tr>
             <th scope="col">{title}</th>
@@ -73,7 +66,7 @@ function Table({ title, rows, of, nameOf, noteOf }: {
           </tr>
         </thead>
         <tbody>{rows.map((b) => <Row key={b.key} b={b} of={of} name={nameOf(b)} note={noteOf?.(b)} />)}</tbody>
-      </table>
+      </table></div>
     </section>
   );
 }
@@ -99,9 +92,15 @@ function Days({ days }: { days: ModelUsage["byDay"] }) {
 
 /**
  * siteId fixes the report to one website and hides the website picker - that is how the widget shows it, where the
- * backend answers with that site's numbers only anyway. compact trims the padding for the widget's dialog.
+ * backend answers with that site's numbers only anyway. compact trims the padding for the widget's dialog. On its own
+ * (/model-usage) the report sits in the app frame.
  */
 export default function UsagePage({ siteId, compact }: { siteId?: string; compact?: boolean } = {}) {
+  if (siteId || compact) return <UsageReport siteId={siteId} compact={compact} />;
+  return <AppShell active="usage"><UsageReport /></AppShell>;
+}
+
+function UsageReport({ siteId, compact }: { siteId?: string; compact?: boolean }) {
   const params = new URLSearchParams(location.search);
   const [month, setMonth] = useState(params.get("month") ?? "");
   const [site, setSite] = useState(siteId ?? params.get("site") ?? "");
@@ -121,44 +120,47 @@ export default function UsagePage({ siteId, compact }: { siteId?: string; compac
 
   const t = data?.totals;
   const inAll = t ? t.input + t.cachedInput : 0;
+  // The record lists only months that have calls; keep the one on screen in the list so the picker is never blank.
+  const months = !data ? [] : data.months.includes(data.month) ? data.months : [data.month, ...data.months];
 
   return (
-    <div className={`us-page${compact ? " compact" : ""}`}>
-      <header className="us-head">
-        <div>
-          <h1>Model usage</h1>
-          <p className="muted">{siteId ? "Every call the assistant made for this website, counted from the backend's own record." : "Every call the assistant made, counted from the backend's own record."}</p>
-        </div>
-        <div className="us-filters">
-          <label>
-            Month
-            <select value={data?.month ?? month} onChange={(e) => setMonth(e.target.value)}>
-              {(data?.months ?? []).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
+    <div className={cx(compact ? "us-page compact" : "page route-enter", "us-v")}>
+      <PageHeader title="Model usage"
+        description={siteId ? "Every call the assistant made for this website, counted from the backend's own record." : "Every call the assistant made, counted from the backend's own record. Tokens only, no prices."}
+        actions={
+          <div className="us-filters">
+            <select className="select-native sm" aria-label="Month" value={data?.month ?? month} disabled={!data} onChange={(e) => setMonth(e.target.value)}>
+              {!data && <option value={month}>{month ? monthName(month) : "This month"}</option>}
+              {months.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
             </select>
-          </label>
-          {!siteId && <label>
-            Website
-            <select value={site} onChange={(e) => setSite(e.target.value)}>
-              <option value="">All websites</option>
-              {(data?.sites ?? []).map((s) => <option key={s.id} value={s.id}>{s.name || s.url}</option>)}
-            </select>
-          </label>}
-        </div>
-      </header>
+            {!siteId && (
+              <select className="select-native sm" aria-label="Website" value={site} onChange={(e) => setSite(e.target.value)}>
+                <option value="">All websites</option>
+                {(data?.sites ?? []).map((s) => <option key={s.id} value={s.id}>{s.name || s.url}</option>)}
+              </select>
+            )}
+          </div>
+        } />
 
       {error && <div className="banner error">{error}</div>}
-      {loading && !data && <p className="muted"><span className="spin" /> Reading the record…</p>}
+      {loading && !data && (
+        <div className="stats-row" aria-busy="true" aria-label="Reading the record">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="stat-tile"><Skeleton style={{ width: 70 }} /><Skeleton style={{ width: 60, height: 26, marginTop: 16 }} /></div>)}
+        </div>
+      )}
 
       {data && t && (
         data.rows === 0 ? (
-          <p className="muted">No model calls recorded for {monthName(data.month)}{site ? " on this website" : ""}.</p>
+          <EmptyState icon={<Icon.Gauge size={22} />} title={`No model calls in ${monthName(data.month)}`}
+            description={site ? "Nothing was asked of the assistant on this website that month." : "Nothing was asked of the assistant that month."} />
         ) : (
           <>
-            <div className="us-tiles">
-              <Tile label="Tokens" value={short(t.total)} title={n(t.total)} foot={`${n(t.calls)} calls`} />
-              <Tile label="Input" value={short(inAll)} title={n(inAll)} foot={`${pct(t.cachedInput, inAll)}% served from cache`} />
-              <Tile label="Output" value={short(t.output)} title={n(t.output)} foot={t.reasoning ? `${short(t.reasoning)} of it reasoning` : "what the models wrote"} />
-              <Tile label="Model time" value={hours(t.ms)} foot={t.calls ? `${(t.ms / t.calls / 1000).toFixed(1)}s a call` : undefined} />
+            <div className="stats-row">
+              <StatTile label="Tokens" value={<span title={n(t.total)}>{short(t.total)}</span>} hint={`${n(t.calls)} calls`} />
+              <StatTile label="Input" value={<span title={n(inAll)}>{short(inAll)}</span>} hint={`${pct(t.cachedInput, inAll)}% served from cache`}
+                info="Cached input is the share of the prompt the provider served from its cache. A high share means the prompts are reused well." />
+              <StatTile label="Output" value={<span title={n(t.output)}>{short(t.output)}</span>} hint={t.reasoning ? `${short(t.reasoning)} of it reasoning` : "What the models wrote"} />
+              <StatTile label="Model time" value={hours(t.ms)} hint={t.calls ? `${(t.ms / t.calls / 1000).toFixed(1)}s a call` : undefined} />
             </div>
 
             <Table title="Provider" rows={data.byProvider} of={t.total} nameOf={(b) => b.key} />
@@ -169,7 +171,7 @@ export default function UsagePage({ siteId, compact }: { siteId?: string; compac
             {data.busiest.length > 0 && (
               <section className="us-block">
                 <h2>Most expensive jobs</h2>
-                <table className="us-table">
+                <div className="table-wrap"><table className="table-v us-table">
                   <thead><tr><th scope="col">Job</th><th scope="col">Model</th><th scope="col" className="num">Steps</th><th scope="col" className="num">Tokens</th></tr></thead>
                   <tbody>
                     {data.busiest.map((j) => (
@@ -181,12 +183,12 @@ export default function UsagePage({ siteId, compact }: { siteId?: string; compac
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               </section>
             )}
 
             <p className="us-foot muted">
-              Tokens only — no prices. Rates differ per model and change, so a figure here would be a guess dressed up as a bill.
+              Tokens only, no prices. Rates differ per model and change, so a figure here would be a guess dressed up as a bill.
             </p>
           </>
         )

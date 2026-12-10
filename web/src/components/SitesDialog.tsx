@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../icons";
 import type { Site, SiteStatus } from "../types";
+import { DialogFrame, confirmAction } from "./ui";
 
 const host = (u: string) => u.replace(/^https?:\/\//, "").replace(/\/+$/, "");
 const norm = (u: string) => host(u).replace(/^www\./, "").toLowerCase();
@@ -37,7 +38,7 @@ export function SitesDialog({ sites, currentId, onClose, onChanged, onSelect, on
     finally { setBusy(""); }
   }
   async function remove(s: Site) {
-    if (!confirm(`Disconnect ${s.name} (${host(s.url)})?\n\nThe assistant can no longer change this site. Nothing on the site itself is changed, and you can connect it again any time.`)) return;
+    if (!(await confirmAction({ title: `Disconnect ${s.name}?`, description: <>The assistant can no longer change <b>{host(s.url)}</b>. Nothing on the site itself is changed, and you can connect it again any time.</>, confirmLabel: "Disconnect", destructive: true }))) return;
     setBusy("del:" + s.id); setErr("");
     try { await api.deleteSite(s.id); setNote(`${s.name} was disconnected.`); onChanged(); }
     catch (e) { setErr((e as Error).message); }
@@ -45,8 +46,8 @@ export function SitesDialog({ sites, currentId, onClose, onChanged, onSelect, on
   }
 
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <div className="dialog wide" onMouseDown={(e) => e.stopPropagation()}>
+    <DialogFrame onClose={onClose} label="Websites">
+      <div className="dialog wide">
         <div className="int-head">
           <span className="int-logo"><Icon.Globe size={18} /></span>
           <div className="grow"><h2>Sites</h2><p className="muted small">WordPress sites the assistant can work on. Checks run live against each site.</p></div>
@@ -109,6 +110,6 @@ export function SitesDialog({ sites, currentId, onClose, onChanged, onSelect, on
         {err && <div className="banner error">{err}</div>}
         <div className="dialog-actions"><button className="btn" onClick={onClose}>Close</button></div>
       </div>
-    </div>
+    </DialogFrame>
   );
 }

@@ -3,6 +3,7 @@ import { diffLines } from "diff";
 import { api } from "../api";
 import { Icon } from "../icons";
 import type { DiffData } from "../types";
+import { DialogFrame } from "./ui";
 
 type Row = { kind: "add" | "del" | "ctx"; text: string; a?: number; b?: number } | { kind: "gap"; hidden: number; id: number };
 const CONTEXT = 3;
@@ -43,14 +44,13 @@ export function DiffView({ jobId, changeId, title, onClose }: { jobId: string; c
   const [split, setSplit] = useState(false);
 
   useEffect(() => { api.changeDiff(jobId, changeId).then(setData).catch((e) => setErr(e.message)); }, [jobId, changeId]);
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
 
   const view = useMemo(() => (data ? buildRows(data.before, data.after, expanded) : null), [data, expanded]);
   const isNew = data && data.before === "";
 
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <div className="diff-modal" role="dialog" aria-label={`Changes in ${data?.label ?? title}`} onMouseDown={(e) => e.stopPropagation()}>
+    <DialogFrame onClose={onClose} label={`Changes in ${data?.label ?? title}`}>
+      <div className="diff-modal">
         <div className="diff-head">
           <Icon.Code size={16} />
           <div className="diff-titles">
@@ -80,7 +80,7 @@ export function DiffView({ jobId, changeId, title, onClose }: { jobId: string; c
           {view && split && <SplitView rows={view.rows} onExpand={(id) => setExpanded(new Set([...expanded, id]))} />}
         </div>
       </div>
-    </div>
+    </DialogFrame>
   );
 }
 

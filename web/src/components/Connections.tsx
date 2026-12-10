@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Icon } from "../icons";
 import type { ProviderInfo } from "../types";
 import { YourComputer } from "./YourComputer";
+import { confirmAction } from "./ui";
 
 /**
  * Settings → Integrations → AI connections (backend only, never the chat widget: a key must not be reachable from a
@@ -128,7 +129,7 @@ export function ConnectionsSection() {
   }
 
   async function remove(p: ProviderInfo) {
-    if (!confirm(`Disconnect ${p.name}? The key is deleted from the backend.`)) return;
+    if (!(await confirmAction({ title: `Disconnect ${p.name}?`, description: "The key is deleted from the backend. Chats that use this provider fall back to the default model.", confirmLabel: "Disconnect", destructive: true }))) return;
     setBusy(p.id);
     try { const r = await api.removeProvider(p.id); setList(r.models); setOpen(""); } finally { setBusy(""); }
   }

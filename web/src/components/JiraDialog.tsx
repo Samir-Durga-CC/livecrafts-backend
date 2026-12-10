@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../icons";
 import type { JiraStatus } from "../types";
+import { DialogFrame, confirmAction } from "./ui";
 
 /**
  * Account menu → Jira: connect YOUR Jira Cloud. The assistant then reads and files tickets as you, in the Jira project
@@ -26,15 +27,15 @@ export function JiraDialog({ onClose }: { onClose: () => void }) {
     finally { setBusy(false); }
   }
   async function disconnect() {
-    if (!confirm("Disconnect your Jira? The assistant stops reading and filing tickets for you; the token is deleted from the backend.")) return;
+    if (!(await confirmAction({ title: "Disconnect your Jira?", description: "The assistant stops reading and filing tickets for you, and the token is deleted from the backend.", confirmLabel: "Disconnect", destructive: true }))) return;
     setBusy(true);
     try { setSt(await api.disconnectJira()); setEdit(true); setF({ siteUrl: "", email: "", token: "" }); setMsg(null); } finally { setBusy(false); }
   }
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <form className="dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={connect}>
+    <DialogFrame onClose={onClose} label="Jira">
+      <form className="dialog" onSubmit={connect}>
         <h2>Jira</h2>
         {!st && !msg && <p className="muted"><span className="spin" /> Loading…</p>}
         {st?.connected && !edit && (
@@ -64,6 +65,6 @@ export function JiraDialog({ onClose }: { onClose: () => void }) {
           {edit && <button className="btn primary" disabled={busy}>{busy ? "Checking with Jira…" : "Connect"}</button>}
         </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

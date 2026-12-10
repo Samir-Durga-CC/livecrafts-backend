@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../icons";
 import type { DocBrief, DocFull, DocTask, Project } from "../types";
+import { DialogFrame, confirmAction } from "./ui";
 
 /**
  * A project's documents - its AMC first of all. Upload, and the backend reads it in the background and turns what the
@@ -86,7 +87,7 @@ export function DocumentsDialog({ project, onClose, onOpenJob }: { project: Proj
     if (d) setDoc({ ...doc, tasks: d.tasks });
   }
   async function remove() {
-    if (!doc || !confirm(`Delete "${doc.filename}"? Tickets and sessions made from it stay.`)) return;
+    if (!doc || !(await confirmAction({ title: `Delete "${doc.filename}"?`, description: "Tickets and sessions made from it stay.", confirmLabel: "Delete document", destructive: true }))) return;
     await api.deleteDocument(doc.id).catch(() => {});
     setOpenId(""); setDoc(null); void loadList();
   }
@@ -96,8 +97,8 @@ export function DocumentsDialog({ project, onClose, onOpenJob }: { project: Proj
   const c = doc?.analysis?.contract;
 
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <div className="dialog xl docs" onMouseDown={(e) => e.stopPropagation()}
+    <DialogFrame onClose={onClose} label="Documents">
+      <div className="dialog xl docs"
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); void upload(e.dataTransfer.files); }}>
         <div className="docs-head">
           <div className="grow">
@@ -192,6 +193,6 @@ export function DocumentsDialog({ project, onClose, onOpenJob }: { project: Proj
           </div>
         </div>
       </div>
-    </div>
+    </DialogFrame>
   );
 }

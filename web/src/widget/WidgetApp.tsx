@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
+import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { InterruptedBar, PausedBar, type PauseKind } from "../components/PausedBar";
 import { answerEyes, api, buildTimeline, fileUrl, followEyes, followJob, lastStatus, setWidgetToken } from "../api";
 import { Composer } from "../components/Composer";
@@ -7,6 +9,7 @@ import { Transcript } from "../components/Messages";
 import { ApprovalModePicker } from "../components/RequestChanges";
 import { ModelPicker } from "../components/ModelPicker";
 import { Icon } from "../icons";
+import { Switch, Tip, UiRoot, cx, toast } from "../components/ui";
 import type { ApprovalMode, AssistantInfo, JobEvent, JobSummary, Resolved, Site, TimelineItem, UploadedFile } from "../types";
 import { titleOf, writeCount } from "../util";
 import { elementContext, type PickedElement } from "./element";
@@ -129,12 +132,17 @@ export default function WidgetApp() {
   useEffect(() => { if (cfg) api.sites().then(setSites).catch((e) => setErr(e.message)); }, [cfg]);
   useEffect(() => { if (cfg) window.parent.postMessage({ type: "lc:ready" }, cfg.parentOrigin); }, [cfg]);
 
-  if (!cfg) return <div className="w-shell"><div className="w-center"><strong>Livecrafts widget</strong><p>This page is opened by the WordPress plugin.</p></div></div>;
+  if (!cfg) return <div className="w-shell"><div className="w-center"><span className="empty-icon viewfinder"><Icon.Plug size={20} /></span><strong>Livecrafts widget</strong><p>This page is opened by the WordPress plugin.</p></div></div>;
   const site = sites?.find((s) => sameSite(s.url, cfg.siteUrl));
   return (
-    <div className="w-shell" style={cfg.accent ? ({ "--accent": cfg.accent, "--w-accent": cfg.accent } as React.CSSProperties) : undefined}>
-      {err ? <div className="w-center"><strong>Cannot reach the Livecrafts app</strong><p>{err}</p></div>
-        : !sites ? <div className="w-center"><span className="spin" /></div>
+    <div className="w-shell" style={cfg.accent ? ({
+      "--accent": cfg.accent, "--w-accent": cfg.accent,
+      "--accent-soft": `color-mix(in srgb, ${cfg.accent} 10%, var(--surface))`,
+      "--accent-line": `color-mix(in srgb, ${cfg.accent} 45%, var(--line))`,
+    } as React.CSSProperties) : undefined}>
+      <UiRoot toastAlign="center" />
+      {err ? <div className="w-center"><span className="empty-icon viewfinder"><Icon.Plug size={20} /></span><strong>Cannot reach the Livecrafts app</strong><p>{err}</p></div>
+        : !sites ? <div className="w-center" aria-busy="true"><span className="spin" /></div>
         : !site ? <ConnectSite cfg={cfg} onDone={() => api.sites().then(setSites)} />
         : <Widget cfg={cfg} site={site} />}
     </div>
@@ -147,7 +155,7 @@ function ConnectSite({ cfg, onDone }: { cfg: WidgetConfig; onDone: () => void })
   const [err, setErr] = useState("");
   return (
     <div className="w-connect">
-      <div className="qa-orb"><Icon.Globe size={24} /></div>
+      <span className="empty-icon viewfinder"><Icon.Globe size={22} /></span>
       <h2>Connect this site</h2>
       <p className="muted">One time: let {cfg.botName || "the assistant"} work on <b>{cfg.siteUrl.replace(/^https?:\/\//, "")}</b>.</p>
       <form onSubmit={async (e) => {
@@ -200,13 +208,12 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
   const [menu, setMenu] = useState<"" | "history">("");
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
-  const [toast, setToast] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(store.get("lcw_refresh") !== "0");
   const baseline = useRef<number | null>(null);
 
   const post = useCallback((msg: Record<string, unknown>) => window.parent.postMessage(msg, cfg.parentOrigin), [cfg.parentOrigin]);
-  const say = (t: string) => { setToast(t); setTimeout(() => setToast(""), 1800); };
+  const say = (t: string) => { toast(t); };
   // The Section Gallery (a large popup over the page): ready-made sections added with one click, as drafts.
   const [gallery, setGallery] = useState(false);
   // The element editor opens in the side panel; the expand icon puts it in the large centred view until it is
@@ -865,165 +872,190 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
   }
 
   const name = info.botName || "Livecrafts";
+  const initial = name.charAt(0).toUpperCase();
   const welcome = (
     <div className="w-welcome">
-      <div className="w-avatar lg">{name.charAt(0).toUpperCase()}</div>
-      <div className="w-bubble">{info.welcome || "Hi! What would you like to change on this page?"}</div>
+      <span className="w-avatar lg" aria-hidden="true">{initial}</span>
+      <div className="w-hello">
+        <h2>{info.welcome || "Hi! What would you like to change on this page?"}</h2>
+        <p>Ask in your own words, or start with one of these.</p>
+      </div>
       <div className="w-suggest">
-        <button onClick={() => { setTab("actions"); setPicking(true); post({ type: "lc:pick" }); }}><Icon.Cursor size={14} /> Pick an element to change</button>
-        <button onClick={() => void send("What can I edit on this page? Give me a short overview.", [])}><Icon.List size={14} /> What can I edit here?</button>
-        <button onClick={() => void send("Check this page on mobile and tell me what looks wrong.", [])}><Icon.Phone size={14} /> Check this page on mobile</button>
-        <button onClick={() => setGallery(true)}><Icon.Layout size={14} /> Add a ready-made section</button>
+        <button type="button" onClick={() => { setTab("actions"); setPicking(true); post({ type: "lc:pick" }); }}><span className="w-suggest-ico"><Icon.Cursor size={15} /></span><span className="grow">Pick an element to change</span><Icon.ChevronRight size={14} /></button>
+        <button type="button" onClick={() => void send("What can I edit on this page? Give me a short overview.", [])}><span className="w-suggest-ico"><Icon.List size={15} /></span><span className="grow">What can I edit here?</span><Icon.ChevronRight size={14} /></button>
+        <button type="button" onClick={() => void send("Check this page on mobile and tell me what looks wrong.", [])}><span className="w-suggest-ico"><Icon.Phone size={15} /></span><span className="grow">Check this page on mobile</span><Icon.ChevronRight size={14} /></button>
+        <button type="button" onClick={() => setGallery(true)}><span className="w-suggest-ico"><Icon.Layout size={15} /></span><span className="grow">Add a ready-made section</span><Icon.ChevronRight size={14} /></button>
       </div>
     </div>
   );
+  // What the assistant is doing, said once in the header: blue while it works, amber while it waits for the person.
+  const state = looking > 0 ? "looking" : working ? "working" : waiting ? "waiting" : paused ? "paused" : "idle";
 
   return (
     <div className="w-app">
       <header className="w-head">
-        <div className="w-avatar">{name.charAt(0).toUpperCase()}</div>
+        <span className="w-avatar" aria-hidden="true">{initial}</span>
         <div className="w-title">
           <b>{name}</b>
-          <small>{looking > 0 ? <><Icon.Eye size={12} /> Looking at the page…</> : working ? <><span className="spin" /> Working…</> : waiting ? "Waiting for your approval" : paused ? "Paused" : site.name}</small>
+          <small className={cx("w-state", `is-${state}`)} aria-live="polite">
+            {state === "looking" ? <><Icon.Eye size={12} /> Looking at the page…</>
+              : state === "working" ? <><span className="live-dot info" /> Working…</>
+              : state === "waiting" ? <><span className="live-dot warn" /> Waiting for your approval</>
+              : state === "paused" ? <><Icon.Stop size={11} /> Paused</>
+              : site.name}
+          </small>
         </div>
-        <button className="w-icon" title="New chat" onClick={() => { setJobId(""); setTab("chat"); }}><Icon.Plus size={17} /></button>
-        <div className="w-menuwrap">
-          <button className="w-icon" title="Chat history" aria-expanded={menu === "history"} onClick={() => setMenu(menu ? "" : "history")}><Icon.Chat size={17} /></button>
-          {menu === "history" && (
-            <>
-              <div className="mode-scrim" onMouseDown={() => { setMenu(""); setConfirmClear(false); }} />
-              <div className="menu down w-history">
-                <div className="menu-label">Chats on this site</div>
-                {jobs.length === 0 && <div className="menu-foot">No chats yet.</div>}
-                <div className="w-hist-list">
-                  {jobs.map((j) => (
-                    <button key={j.id} className={`menu-item ${j.id === jobId ? "on" : ""}`} onClick={() => { setJobId(j.id); setMenu(""); setTab("chat"); }}>
-                      <span className={`dot ${j.status}`} /><span className="grow hist-text">{titleOf(j, {})}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="menu-sep" />
-                <label className="menu-item w-toggle"><input type="checkbox" checked={autoRefresh} onChange={(e) => { setAutoRefresh(e.target.checked); store.set("lcw_refresh", e.target.checked ? "1" : "0"); }} /> Reload the page after changes</label>
-                {!confirmClear
-                  ? <button className="menu-item danger" disabled={!jobs.length} onClick={() => setConfirmClear(true)}><Icon.Trash size={15} /> Clear history</button>
-                  : <div className="w-confirm">
-                      <span>Delete all {jobs.length} chat{jobs.length === 1 ? "" : "s"}? Changes on the site stay.</span>
-                      <div><button className="rbtn" onClick={() => setConfirmClear(false)}>Cancel</button><button className="rbtn danger solid" onClick={() => void clearHistory()}>Delete</button></div>
-                    </div>}
+        <Tip content="New chat" side="bottom">
+          <button type="button" className="w-icon" aria-label="New chat" onClick={() => { setJobId(""); setTab("chat"); }}><Icon.Plus size={17} /></button>
+        </Tip>
+        <Popover open={menu === "history"} onOpenChange={(o) => { setMenu(o ? "history" : ""); if (!o) setConfirmClear(false); }}>
+          <PopoverTrigger className="w-icon" aria-label="Chat history" title="Chat history"><Icon.Clock size={17} /></PopoverTrigger>
+          <PopoverContent side="bottom" align="end" sideOffset={6} collisionPadding={8} className="w-history">
+            <div className="w-hist-head"><span>Chats on this site</span>{jobs.length > 0 && <span className="count">{jobs.length}</span>}</div>
+            {jobs.length === 0 ? <p className="w-hist-empty">No chats yet. What you ask here is kept for this site.</p> : (
+              <div className="w-hist-list thin-scroll">
+                {jobs.map((j) => (
+                  <button type="button" key={j.id} className={cx("w-hist-item", j.id === jobId && "on")} aria-current={j.id === jobId || undefined}
+                    onClick={() => { setJobId(j.id); setMenu(""); setTab("chat"); }}>
+                    <span className={`dot ${j.status}`} /><span className="grow hist-text">{titleOf(j, {})}</span>
+                  </button>
+                ))}
               </div>
-            </>
-          )}
-        </div>
-        <button className="w-icon" title="Close" onClick={() => post({ type: "lc:close" })}><Icon.Close size={18} /></button>
+            )}
+            <div className="w-hist-sep" />
+            <label className="w-hist-row">
+              <span className="grow">Reload the page after changes</span>
+              <Switch checked={autoRefresh} onCheckedChange={(c) => { setAutoRefresh(c); store.set("lcw_refresh", c ? "1" : "0"); }} />
+            </label>
+            {!confirmClear
+              ? <button type="button" className="w-hist-item danger" disabled={!jobs.length} onClick={() => setConfirmClear(true)}><Icon.Trash size={15} /> Clear history</button>
+              : <div className="w-confirm" role="alert">
+                  <span>Delete all {jobs.length} chat{jobs.length === 1 ? "" : "s"}? Changes on the site stay.</span>
+                  <div><button type="button" className="btn sm" onClick={() => setConfirmClear(false)}>Cancel</button><button type="button" className="btn sm danger-solid" onClick={() => void clearHistory()}>Delete</button></div>
+                </div>}
+          </PopoverContent>
+        </Popover>
+        <Tip content="Close" side="bottom">
+          <button type="button" className="w-icon" aria-label="Close" onClick={() => post({ type: "lc:close" })}><Icon.Close size={18} /></button>
+        </Tip>
       </header>
 
-      <nav className="w-tabs" role="tablist">
-        <button role="tab" aria-selected={tab === "chat"} className={tab === "chat" ? "on" : ""} onClick={() => setTab("chat")}><Icon.Chat size={15} /> Chat</button>
-        <button role="tab" aria-selected={tab === "actions"} className={tab === "actions" ? "on" : ""} onClick={() => setTab("actions")}><Icon.Cursor size={15} /> Edit{selected && <span className="qa-dot" />}</button>
-        <button role="tab" aria-selected={tab === "changes"} className={tab === "changes" ? "on" : ""} onClick={() => setTab("changes")}><Icon.List size={15} /> Changes</button>
-        <button role="tab" aria-selected={tab === "more" || isMoreView(tab)} className={tab === "more" || isMoreView(tab) ? "on" : ""} onClick={() => setTab(isMoreView(tab) ? "more" : moreView === "menu" ? "more" : moreView)}><Icon.More size={15} /> More</button>
-      </nav>
+      <Tabs className="w-tabs-root" value={tab === "more" || isMoreView(tab) ? "more" : tab}
+        onValueChange={(v) => { if (v) setTab(v === "more" ? (moreView === "menu" ? "more" : moreView) : v as Tab); }}>
+        <TabsList className="w-tabs" aria-label={`${name}: sections`}>
+          <TabsTab value="chat"><Icon.Chat size={15} /> Chat</TabsTab>
+          <TabsTab value="actions"><Icon.Cursor size={15} /> Edit{selected && <span className="qa-dot" title="An element is picked" />}</TabsTab>
+          <TabsTab value="changes"><Icon.List size={15} /> Changes</TabsTab>
+          {/* Pressed again inside one of its screens (blog, speed…), More goes back to its menu. */}
+          <TabsTab value="more" onClick={() => { if (isMoreView(tab)) backToMenu(); }}><Icon.More size={15} /> More</TabsTab>
+          <TabsIndicator />
+        </TabsList>
 
-      {problem && <div className="banner error w-banner"><span>{problem}</span><button onClick={() => setProblem("")}><Icon.Close size={13} /></button></div>}
+        {problem && <div className="banner error w-banner" role="alert"><span>{problem}</span><button type="button" className="w-icon sm" aria-label="Dismiss" onClick={() => setProblem("")}><Icon.Close size={13} /></button></div>}
 
-      <div className="w-body">
-        {tab === "chat" && (
-          <div className="w-chat">
-            <Transcript items={timeline} model={name} busy={answering} working={working} welcome={welcome} spoken={readAloud}
-              siteId={site.id} onNeverAskLayout={neverAskLayout}
-              onAsk={(t) => void send(t, [])}
-              onAskTouch={() => { if (voiceOn) { voice.stopSpeaking(); setSaying(""); } }}
-              onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={(t) => { navigator.clipboard?.writeText(t); say("Copied"); }}
-              onEdit={() => {}} onRetry={(t) => { if (t && (status === "completed" || status === "failed")) void send(t, []); }}
-              onOpen={(url) => post({ type: "lc:navigate", url })} onDeploy={cfg.canDeploy ? () => post({ type: "lc:deploy" }) : undefined} />
-            {voiceOn && voiceMode === "agent" && (
-              <VoiceBar agent={voice} state={voiceState} heard={heard} busy={working} waiting={waiting} queued={queued} blocked={blocked}
-                voices={voiceList} voice={voiceName && voiceList.includes(voiceName) ? voiceName : voice.voice} speak={speakOn}
-                onVoice={(v) => { voice.voice = v; setVoiceName(v); store.set("lcw_voice_name", v); voice.say("This is how I sound now."); }}
-                onSpeak={(on) => { voice.speakReplies = on; if (!on) voice.stopSpeaking(); setSpeakOn(on); store.set("lcw_voice_speak", on ? "1" : "0"); }}
-                onEnd={endVoice} />
+        <div className="w-body">
+          <TabsPanel value="chat" className="w-panel">
+            <div className="w-chat">
+              <Transcript items={timeline} model={name} busy={answering} working={working} welcome={welcome} spoken={readAloud}
+                siteId={site.id} onNeverAskLayout={neverAskLayout}
+                onAsk={(t) => void send(t, [])}
+                onAskTouch={() => { if (voiceOn) { voice.stopSpeaking(); setSaying(""); } }}
+                onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={(t) => { navigator.clipboard?.writeText(t); say("Copied"); }}
+                onEdit={() => {}} onRetry={(t) => { if (t && (status === "completed" || status === "failed")) void send(t, []); }}
+                onOpen={(url) => post({ type: "lc:navigate", url })} onDeploy={cfg.canDeploy ? () => post({ type: "lc:deploy" }) : undefined} />
+              {voiceOn && voiceMode === "agent" && (
+                <VoiceBar agent={voice} state={voiceState} heard={heard} busy={working} waiting={waiting} queued={queued} blocked={blocked}
+                  voices={voiceList} voice={voiceName && voiceList.includes(voiceName) ? voiceName : voice.voice} speak={speakOn}
+                  onVoice={(v) => { voice.voice = v; setVoiceName(v); store.set("lcw_voice_name", v); voice.say("This is how I sound now."); }}
+                  onSpeak={(on) => { voice.speakReplies = on; if (!on) voice.stopSpeaking(); setSpeakOn(on); store.set("lcw_voice_speak", on ? "1" : "0"); }}
+                  onEnd={endVoice} />
+              )}
+              {/**
+                * No strip in streaming voice.
+                *
+                * It carried "Listening…" and the last thing heard - both of which are now where they belong: the
+                * button is red and says Stop, the waveform sits in the input box, and the words appear in the box
+                * as they are spoken. A second panel repeating that is a row of chrome between the person and the
+                * thing they are reading, on a widget that is already narrow.
+                */}
+              {voiceOn && engine !== "stream" && (
+                <VoiceStrip mode={voiceMode} state={voiceState} heard={heard} busy={working} blocked={blocked} speak={speakOn}
+                  onSpeak={(on) => { setSpeakOn(on); voice.speakReplies = on; store.set("lcw_voice_speak", on ? "1" : "0"); if (!on) { voice.stopSpeaking(); realtime.stopSpeaking(); } }}
+                  onUnblock={() => (engine === "realtime" && voiceMode === "agent" ? realtime.unblock() : voice.unblock())}
+                  onDiagnostics={() => { voiceLog.download(); say("Voice log saved to your downloads"); }}
+                  onEnd={endVoice} />
+              )}
+              <Composer compact disabled={working || waiting} model={name} context={{}} onAddSection={() => setGallery(true)}
+                onStop={working && jobId ? stop : undefined} stopping={stopping}
+                notice={paused ? <PausedBar kind={pauseKind} onKind={setPauseKind} onContinue={() => void cont()} /> : status === "interrupted" || status === "failed" ? <InterruptedBar failed={status === "failed"} error={String([...events].reverse().find((e) => e.type === "status")?.data.error ?? "")} onContinue={() => void cont()} /> : undefined}
+                placeholder={voiceOn && !waiting && !working ? "Voice mode is on - just talk, or type here…" : waiting ? "Answer the approval above…" : working ? (stopping ? "Stopping…" : "Working… (Stop to pause)") : paused ? (pauseKind === "edit" ? "Type your corrected request…" : "Type a note…") : "Ask for any change on this page…"}
+                draft={draft}
+                wave={voiceOn && (voiceMode === "dictate" || engine === "stream") ? <VoiceWave agent={dictateOn ? dictation : voice} state={voiceState} /> : undefined}
+                voice={<VoiceButton mode={voiceMode} phase={micPhase(voiceMode)} on={voiceOn}
+                  onStart={(m) => void startVoice(false, m)} onEnd={endVoice} />}
+                attachNote={cfg.canUpload ? <label className="att-save"><input type="checkbox" checked={saveToLibrary} onChange={(e) => { setSaveToLibrary(e.target.checked); store.set("lcw_save_media", e.target.checked ? "1" : "0"); }} /> Also save to the Media Library</label> : undefined}
+                onClearContext={() => {}} onSend={sendFromComposer}
+                chips={selected ? <span className="chip"><Icon.Cursor size={12} /> {selected.label}<button aria-label="forget selection" onClick={() => setSelected(null)}><Icon.Close size={11} /></button></span> : undefined}
+                extra={<><ApprovalModePicker mode={mode} onChange={(m) => void changeMode(m)} /><ModelPicker value={pick} fallback={info.model} onChange={(id) => { setPick(id); store.set("lcw_model", id || null); }} /></>} />
+            </div>
+          </TabsPanel>
+          <TabsPanel value="actions" className="w-panel">
+            {(() => {
+              const panel = (
+                <ElementPanel selected={selected} resolved={resolved} resolving={resolving} error={resolveError} picking={picking} disabled={working || waiting} canUpload={!!cfg.canUpload}
+                  onPick={() => { setPicking(true); post({ type: "lc:pick" }); }} onCancelPick={() => { setPicking(false); post({ type: "lc:cancel-pick" }); }}
+                  onApplied={applied} onHighlight={(selector) => post({ type: "lc:highlight", selector })}
+                  onAsk={(q) => void send(q, [], selectionContext() || undefined)}
+                  onEditOnPage={(selector, apply) => { editApply.current = apply; post({ type: "lc:edit-text", selector }); }}
+                  onExpand={selected && !picking && !elementWide ? () => setElementWide(true) : undefined} />
+              );
+              // In the side panel by default; in the large centred view once expanded. Picking always drops back to the
+              // side panel for the moment of the click, because the page has to be clickable for it.
+              return selected && !picking && elementWide
+                ? <ElementDialog title={selected.label} subtitle={resolved?.source ? `${resolved.source.label}${resolved.source.where ? ` · ${resolved.source.where}` : ""}` : undefined}
+                    post={post} onCollapse={() => setElementWide(false)} onClose={() => { setElementWide(false); setSelected(null); }}>{panel}</ElementDialog>
+                : <div className="w-scroll">{panel}</div>;
+            })()}
+          </TabsPanel>
+          <TabsPanel value="changes" className="w-panel">
+            <div className="w-scroll pad">
+              <SiteChanges postId={Number(cfg.postId) || 0} reloadKey={historyKey} canDeploy={!!cfg.canDeploy} onChanged={(m) => { say(m); post({ type: "lc:drafts-changed" }); if (autoRefresh) setTimeout(() => post({ type: "lc:reload", tab }), 600); }} />
+            </div>
+          </TabsPanel>
+          {/* Kept mounted: a PageSpeed report (or a running scan) survives a trip to the chat. */}
+          <TabsPanel value="more" className="w-panel" keepMounted>
+            {tab === "more" && (
+              <div className="w-scroll pad">
+                <MoreMenu siteId={site.id} pageUrl={cfg.pageUrl || cfg.siteUrl} onOpen={(v) => setTab(v)} />
+              </div>
             )}
-            {/**
-              * No strip in streaming voice.
-              *
-              * It carried "Listening…" and the last thing heard - both of which are now where they belong: the
-              * button is red and says Stop, the waveform sits in the input box, and the words appear in the box
-              * as they are spoken. A second panel repeating that is a row of chrome between the person and the
-              * thing they are reading, on a widget that is already narrow.
-              */}
-            {voiceOn && engine !== "stream" && (
-              <VoiceStrip mode={voiceMode} state={voiceState} heard={heard} busy={working} blocked={blocked} speak={speakOn}
-                onSpeak={(on) => { setSpeakOn(on); voice.speakReplies = on; store.set("lcw_voice_speak", on ? "1" : "0"); if (!on) { voice.stopSpeaking(); realtime.stopSpeaking(); } }}
-                onUnblock={() => (engine === "realtime" && voiceMode === "agent" ? realtime.unblock() : voice.unblock())}
-                onDiagnostics={() => { voiceLog.download(); say("Voice log saved to your downloads"); }}
-                onEnd={endVoice} />
+            {tab === "blog" && (
+              <div className="w-scroll pad">
+                <BlogPanel busy={working ? "working" : waiting ? "waiting" : null} onOpenChat={() => setTab("chat")} onBack={backToMenu}
+                  onBlog={(p) => startBlog(p, [])} onBlogOptions={(title) => setBlogOpen({ title })} />
+              </div>
             )}
-            <Composer compact disabled={working || waiting} model={name} context={{}} onAddSection={() => setGallery(true)}
-              onStop={working && jobId ? stop : undefined} stopping={stopping}
-              notice={paused ? <PausedBar kind={pauseKind} onKind={setPauseKind} onContinue={() => void cont()} /> : status === "interrupted" || status === "failed" ? <InterruptedBar failed={status === "failed"} error={String([...events].reverse().find((e) => e.type === "status")?.data.error ?? "")} onContinue={() => void cont()} /> : undefined}
-              placeholder={voiceOn && !waiting && !working ? "Voice mode is on - just talk, or type here…" : waiting ? "Answer the approval above…" : working ? (stopping ? "Stopping…" : "Working… (Stop to pause)") : paused ? (pauseKind === "edit" ? "Type your corrected request…" : "Type a note…") : "Ask for any change on this page…"}
-              draft={draft}
-              wave={voiceOn && (voiceMode === "dictate" || engine === "stream") ? <VoiceWave agent={dictateOn ? dictation : voice} state={voiceState} /> : undefined}
-              voice={<VoiceButton mode={voiceMode} phase={micPhase(voiceMode)} on={voiceOn}
-                onStart={(m) => void startVoice(false, m)} onEnd={endVoice} />}
-              attachNote={cfg.canUpload ? <label className="att-save"><input type="checkbox" checked={saveToLibrary} onChange={(e) => { setSaveToLibrary(e.target.checked); store.set("lcw_save_media", e.target.checked ? "1" : "0"); }} /> Also save to the Media Library</label> : undefined}
-              onClearContext={() => {}} onSend={sendFromComposer}
-              chips={selected ? <span className="chip"><Icon.Cursor size={12} /> {selected.label}<button aria-label="forget selection" onClick={() => setSelected(null)}><Icon.Close size={11} /></button></span> : undefined}
-              extra={<><ApprovalModePicker mode={mode} onChange={(m) => void changeMode(m)} /><ModelPicker value={pick} fallback={info.model} onChange={(id) => { setPick(id); store.set("lcw_model", id || null); }} /></>} />
-          </div>
-        )}
-        {tab === "actions" && (() => {
-          const panel = (
-            <ElementPanel selected={selected} resolved={resolved} resolving={resolving} error={resolveError} picking={picking} disabled={working || waiting} canUpload={!!cfg.canUpload}
-              onPick={() => { setPicking(true); post({ type: "lc:pick" }); }} onCancelPick={() => { setPicking(false); post({ type: "lc:cancel-pick" }); }}
-              onApplied={applied} onHighlight={(selector) => post({ type: "lc:highlight", selector })}
-              onAsk={(q) => void send(q, [], selectionContext() || undefined)}
-              onEditOnPage={(selector, apply) => { editApply.current = apply; post({ type: "lc:edit-text", selector }); }}
-              onExpand={selected && !picking && !elementWide ? () => setElementWide(true) : undefined} />
-          );
-          // In the side panel by default; in the large centred view once expanded. Picking always drops back to the
-          // side panel for the moment of the click, because the page has to be clickable for it.
-          return selected && !picking && elementWide
-            ? <ElementDialog title={selected.label} subtitle={resolved?.source ? `${resolved.source.label}${resolved.source.where ? ` · ${resolved.source.where}` : ""}` : undefined}
-                post={post} onCollapse={() => setElementWide(false)} onClose={() => { setElementWide(false); setSelected(null); }}>{panel}</ElementDialog>
-            : <div className="w-scroll">{panel}</div>;
-        })()}
-        {tab === "more" && (
-          <div className="w-scroll pad">
-            <MoreMenu siteId={site.id} pageUrl={cfg.pageUrl || cfg.siteUrl} onOpen={(v) => setTab(v)} />
-          </div>
-        )}
-        {tab === "blog" && (
-          <div className="w-scroll pad">
-            <BlogPanel busy={working ? "working" : waiting ? "waiting" : null} onOpenChat={() => setTab("chat")} onBack={backToMenu}
-              onBlog={(p) => startBlog(p, [])} onBlogOptions={(title) => setBlogOpen({ title })} />
-          </div>
-        )}
-        {tab === "plugins" && (
-          <div className="w-scroll pad">
-            <PluginsPanel siteId={site.id} disabled={working} onBack={backToMenu} onChanged={(m) => say(m)} />
-          </div>
-        )}
-        {tab === "usage" && (
-          <div className="w-scroll pad">
-            <button type="button" className="sp-back" onClick={backToMenu}><Icon.ChevronRight size={13} /> Back</button>
-            <UsagePage siteId={site.id} compact />
-          </div>
-        )}
-        {speedSeen && (
-          <div className="w-scroll pad" style={tab === "speed" ? undefined : { display: "none" }}>
-            <button type="button" className="sp-back more-back" onClick={backToMenu}><Icon.ChevronRight size={13} /> Back</button>
-            <SpeedPanel siteId={site.id} pageUrl={cfg.pageUrl || cfg.siteUrl} siteName={site.name} disabled={working} />
-          </div>
-        )}
-        {tab === "changes" && (
-          <div className="w-scroll pad">
-            <SiteChanges postId={Number(cfg.postId) || 0} reloadKey={historyKey} canDeploy={!!cfg.canDeploy} onChanged={(m) => { say(m); post({ type: "lc:drafts-changed" }); if (autoRefresh) setTimeout(() => post({ type: "lc:reload", tab }), 600); }} />
-          </div>
-        )}
-      </div>
+            {tab === "plugins" && (
+              <div className="w-scroll pad">
+                <PluginsPanel siteId={site.id} disabled={working} onBack={backToMenu} onChanged={(m) => say(m)} />
+              </div>
+            )}
+            {tab === "usage" && (
+              <div className="w-scroll pad">
+                <button type="button" className="sp-back" onClick={backToMenu}><Icon.ChevronRight size={13} /> Back</button>
+                <UsagePage siteId={site.id} compact />
+              </div>
+            )}
+            {speedSeen && (
+              <div className="w-scroll pad" style={tab === "speed" ? undefined : { display: "none" }}>
+                <button type="button" className="sp-back more-back" onClick={backToMenu}><Icon.ChevronRight size={13} /> Back</button>
+                <SpeedPanel siteId={site.id} pageUrl={cfg.pageUrl || cfg.siteUrl} siteName={site.name} disabled={working} />
+              </div>
+            )}
+          </TabsPanel>
+        </div>
+      </Tabs>
       {gallery && <SectionGallery siteId={site.id} postId={Number(cfg.postId) || 0} post={post} parentOrigin={cfg.parentOrigin} onClose={closeGallery} onAdded={sectionAdded} />}
-      {toast && <div className="toast">{toast}</div>}
       {blogOpen && <BlogDialog siteId={site.id} initialTitle={blogOpen.title} onClose={() => setBlogOpen(false)} onSubmit={startBlog} />}
     </div>
   );

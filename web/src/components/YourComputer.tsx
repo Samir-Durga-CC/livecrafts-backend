@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../icons";
 import type { ConnectorInfo } from "../types";
+import { confirmAction } from "./ui";
 
 /**
  * Inside the Claude CLI card: connect the person's own computer, so a backend on a server answers with the Claude
@@ -31,14 +32,14 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
   }, [waiting]);
 
   async function create() {
-    if (info?.connected && !confirm(`${info.machine} is connected now. A new token disconnects it until you start the connector there again with the new command. Continue?`)) return;
+    if (info?.connected && !(await confirmAction({ title: `Disconnect ${info.machine} and make a new token?`, description: "It stays disconnected until you start the connector there again with the new command.", confirmLabel: "Make a new token" }))) return;
     setBusy(true); setErr("");
     try { const r = await api.newConnectorToken(); setToken(r.token); setInfo(r); onChange(); }
     catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   }
   async function revoke() {
-    if (!confirm("Disconnect your computer? Its token stops working; the Claude CLI here can only answer again after you make a new one.")) return;
+    if (!(await confirmAction({ title: "Disconnect your computer?", description: "Its token stops working. The Claude CLI here can only answer again after you make a new one.", confirmLabel: "Disconnect", destructive: true }))) return;
     setBusy(true); setErr("");
     try { setInfo(await api.revokeConnector()); setToken(""); onChange(); }
     catch (e) { setErr((e as Error).message); }

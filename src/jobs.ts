@@ -21,6 +21,7 @@ import type { ApprovalMode, Job, JobEvent, JobStatus, PendingApproval, Site } fr
 import { APPROVAL_MODES } from "./types.js";
 import { WRITE_TOOLS, compactMap } from "./tools.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
+import { wpAdmin } from "./wpadmin.js";
 
 export interface RequestOptions {
   approvalMode?: ApprovalMode; model?: string; /** "note" / "edit" = said while paused: same request continues */ kind?: "new" | "note" | "edit";
@@ -36,6 +37,8 @@ export interface RequestOptions {
   voice?: boolean;
   /** false = do not offer the layout picker in this conversation; the assistant chooses the layout itself. */
   layoutPicker?: boolean;
+  /** The sender may use the assistant's own wp-admin browser (decided by the server from who is asking). */
+  wpAdmin?: boolean;
 }
 const cleanMode = (m: unknown): ApprovalMode | undefined => (APPROVAL_MODES.includes(m as ApprovalMode) ? (m as ApprovalMode) : undefined);
 
@@ -121,7 +124,7 @@ export class JobRunner {
       approvalMode: cleanMode(opts.approvalMode) ?? (secrets.fullAccess() ? "auto" : "request"), requestSeq: 1, model: opts.model || undefined, pageUrl: opts.pageUrl || undefined, voice: opts.voice || undefined,
       layoutPicker: opts.layoutPicker === false ? false : undefined,
       actorToken: opts.actor?.token, actor: opts.actor ? { name: opts.actor.name, login: opts.actor.login } : undefined,
-      accountId: opts.account?.id, accountName: opts.account?.name, projectId: opts.projectId || undefined };
+      accountId: opts.account?.id, accountName: opts.account?.name, projectId: opts.projectId || undefined, wpAdmin: opts.wpAdmin || undefined };
     this.jobs.put(job);
     this.emit(job, "user", { text: prompt, fileIds, requestId: 1, approvalMode: job.approvalMode });
     this.emit(job, "status", { status: "queued" });
@@ -143,6 +146,7 @@ export class JobRunner {
       for (const p of unanswered) { p.approved = false; p.reason = "Paused - the person changed the request instead."; this.emit(job, "approval_response", { approvalId: p.approvalId, toolName: p.toolName, approved: false, reason: p.reason }); }
       job.messages.push({ role: "tool", content: job.pending.map((x) => ({ type: "tool-approval-response", approvalId: x.approvalId, approved: !!x.approved, reason: x.reason })) } as ModelMessage);
       job.pending = [];
+      wpAdmin.hold(job.id, false);
     }
     const kind = paused ? (opts.kind === "edit" ? "edit" : opts.kind === "new" ? "new" : "note") : "new";
     const said = kind === "edit" ? `[I paused you and CORRECTED my request - follow this instead; keep changes already made unless they conflict, then revert those]\n${prompt}`
@@ -156,6 +160,9 @@ export class JobRunner {
     if (opts.pageUrl) job.pageUrl = opts.pageUrl;
     if (opts.voice !== undefined) job.voice = opts.voice || undefined;
     if (opts.actor) { job.actorToken = opts.actor.token; job.actor = { name: opts.actor.name, login: opts.actor.login }; }
+    // Whoever sends this message decides (a widget editor who may not deploy never inherits a staff member's browser).
+    if (opts.wpAdmin !== undefined) job.wpAdmin = opts.wpAdmin || undefined;
+    if (!job.wpAdmin) void wpAdmin.close(job.id);
     this.emit(job, "user", { text: prompt, fileIds, requestId: job.requestSeq, approvalMode: job.approvalMode, ...(kind !== "new" ? { kind } : {}) });
     this.setStatus(job, "queued");
     this.kick(job.id);
@@ -182,6 +189,7 @@ export class JobRunner {
         content: job.pending.map((x) => ({ type: "tool-approval-response", approvalId: x.approvalId, approved: x.approved as boolean, reason: x.reason })),
       } as ModelMessage);
       job.pending = [];
+      wpAdmin.hold(job.id, false);
       this.setStatus(job, "queued");
       this.kick(job.id);
     } else {
@@ -333,6 +341,7 @@ export class JobRunner {
     if (this.active.has(jobId) || job.status === "running" || job.status === "queued") throw new Error("This chat is still working. Wait until it finishes.");
     this.jobs.delete(jobId);
     this.listeners.delete(jobId);
+    void wpAdmin.close(jobId, true);
   }
 
   /** Follow a job: replays stored events after `afterSeq`, then streams new ones. Returns an unsubscribe function. */
@@ -460,6 +469,8 @@ export class JobRunner {
         accountId: job.accountId,
         extraTools: mcpBundle?.tools,
         onProgress: (ev, data) => this.emit(this.current(jobId), ev as JobEvent["type"], data),
+        wpAdmin: job.wpAdmin,
+        actorName: job.actor?.name ?? job.accountName ?? "",
       };
 
       const requestedModel = ctx.model || persona?.model || (job.voice && config.voiceModel) || secrets.defaultModel();
@@ -528,7 +539,7 @@ export class JobRunner {
       let stepStart = Date.now();
       const result = await agent.stream({
         messages: job.messages,
-        abortSignal: AbortSignal.any([AbortSignal.timeout(config.jobTimeoutMs), ctl.abort.signal]),
+        abortSignal: AbortSignal.any([AbortSignal.timeout(job.wpAdmin ? config.jobTimeoutBrowserMs : config.jobTimeoutMs), ctl.abort.signal]),
         onStepEnd: (s: any) => {
           stepMessages.push(...((s?.response?.messages ?? []) as ModelMessage[]));
           // every model call, with its tokens (the admin panel's LLM usage view)
@@ -603,6 +614,12 @@ export class JobRunner {
           // Show the person what a revert would undo.
           if (entry.toolName === "revert_change" && typeof input.changeId === "number") {
             entry.current = await new Bridge(site, job.actorToken).change(input.changeId).then((r: any) => ({ title: r.change?.summary, status: r.change?.status, by: r.change?.user?.name, at: r.change?.at }), () => null);
+          }
+          // A save in the assistant's own browser: show what its screen shows, and keep the unsaved screen open.
+          if (entry.toolName === "wp_admin_save") {
+            wpAdmin.hold(job.id, true);
+            const shot = await wpAdmin.shot(job.id);
+            entry.current = { screenshotId: shot ?? undefined, kind: input.kind, summary: input.summary };
           }
           pending.push(entry);
           this.emit(job, "approval_request", { approvalId: entry.approvalId, tool: entry.toolName, input, current: entry.current });
@@ -712,6 +729,9 @@ function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | 
   if (tool === "upload_media_from_chat" || tool === "upload_media_from_url" || tool === "generate_image") return { mediaId: v.id, url: v.url };
   if (tool === "view_image" && v.fileId) return { fileId: v.fileId };
   if (tool === "create_menu" || tool === "add_menu_item") return { menuId: v.menuId, itemId: v.itemId };
+  if (tool === "wp_admin_open" || tool === "wp_admin_act" || tool === "wp_admin_save") {
+    return { url: v.url, title: v.title, tab: v.tab, done: Array.isArray(v.done) ? v.done.slice(-20) : undefined, notice: v.notice, link: v.link, kind: v.kind, summary: v.summary, screenshotId: v.screenshotId };
+  }
   if (tool === "inspect_element" && Array.isArray(v.elements)) {
     const c = v.elements[0]?.computed ?? {};
     return { count: v.count, computed: { color: c.color, "font-family": c["font-family"], "font-size": c["font-size"] } };

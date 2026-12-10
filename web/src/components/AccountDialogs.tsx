@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, setToken } from "../api";
 import type { InstructionVersion } from "../types";
+import { DialogFrame } from "./ui";
 
 /**
  * "My instructions": what this account adds to the assistant's rules. The rules themselves are never shown here as
@@ -24,8 +25,8 @@ export function InstructionsDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <div className="dialog wide" onMouseDown={(e) => e.stopPropagation()}>
+    <DialogFrame onClose={onClose} label="My instructions">
+      <div className="dialog wide">
         <h2>My instructions</h2>
         <p className="muted small">
           Added to the assistant's own rules for every request you send - never in place of them. Use it for how you like
@@ -54,7 +55,7 @@ export function InstructionsDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
       </div>
-    </div>
+    </DialogFrame>
   );
 }
 
@@ -72,8 +73,8 @@ export function PasswordDialog({ onClose }: { onClose: () => void }) {
   }
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <form className="dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+    <DialogFrame onClose={onClose} label="Change password">
+      <form className="dialog" onSubmit={submit}>
         <h2>Change password</h2>
         <label>Current password <input type="password" required value={f.current} onChange={set("current")} autoComplete="current-password" /></label>
         <label>New password <small className="muted">(10 characters or more)</small><input type="password" required minLength={10} value={f.next} onChange={set("next")} autoComplete="new-password" /></label>
@@ -84,6 +85,6 @@ export function PasswordDialog({ onClose }: { onClose: () => void }) {
           <button className="btn primary" disabled={busy}>{busy ? "Changing…" : "Change password"}</button>
         </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

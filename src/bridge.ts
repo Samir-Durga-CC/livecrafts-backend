@@ -184,6 +184,14 @@ export class Bridge {
   resolve(body: Record<string, unknown>) { return this.request<any>("POST", "livecrafts/v1/resolve", { json: body }); }
   /** A 10-minute, view-only token: <page>?lc_preview=<token> shows the page with its drafts. */
   previewToken() { return this.request<{ ok: boolean; token: string; param: string }>("POST", "livecrafts/v1/preview-token", { json: {} }); }
+  /**
+   * A one-time address that signs the assistant's own browser in to wp-admin (Livecrafts plugin 1.3.0+, and only when
+   * an administrator turned "Let the assistant work in wp-admin" on). It works once, for 60 seconds, and only leads
+   * into /wp-admin/. It is a password: never log it, show it or give it to the model.
+   */
+  adminLogin(a: { redirect: string; actor: string; job: string }) {
+    return this.request<{ ok: boolean; url: string; expires_in: number }>("POST", "livecrafts/v1/admin-login", { json: a });
+  }
   /** The site secret its widget tokens are signed with (needs an administrator's Application Password). */
   connect(rotate = false) { return this.request<{ ok: boolean; secret: string; site: string; version: string }>("POST", "livecrafts/v1/connect", { json: { rotate } }); }
   /** Theme, builders, Elementor widgets / colours, ACF layouts, forms (Livecrafts plugin 0.12+). */

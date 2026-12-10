@@ -3,6 +3,8 @@ import { api, setToken, getToken } from "../api";
 import { Icon } from "../icons";
 import type { HostingerHealth, ImageSettings, McpPreset, McpServerConfig, Site, SteelHealth, VoiceSettings } from "../types";
 import { ConnectionsSection } from "./Connections";
+import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
+import { DialogFrame, confirmAction } from "./ui";
 
 export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Site) => void }) {
   const [f, setF] = useState({ name: "", url: "", username: "", appPassword: "" });
@@ -19,8 +21,8 @@ export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded:
   }
 
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <form className="dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+    <DialogFrame onClose={onClose} label="Connect a WordPress site">
+      <form className="dialog" onSubmit={submit}>
         <h2>Connect a WordPress site</h2>
         <p className="muted">The site needs the Livecrafts plugin (0.6+). We check the login before saving.</p>
         <label>Site name <input value={f.name} onChange={set("name")} placeholder="Aeromatic (optional)" /></label>
@@ -34,11 +36,11 @@ export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded:
           <button className="btn primary" disabled={busy}>{busy ? "Checking…" : "Connect"}</button>
         </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }
 
-function FullAccessBanner() {
+export function FullAccessBanner() {
   const [st, setSt] = useState<{ enabled: boolean; themeWrites: boolean; allowCli: boolean; source: "env" | "saved" | "default" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -86,41 +88,32 @@ export function IntegrationsDialog({
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <div className="dialog xl settings-dialog" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="settings-head">
-          <div>
-            <h2>Workspace Settings &amp; Integrations</h2>
-            <p className="muted small">Configure AI models &amp; Vercel AI Gateway, external MCP servers, Voice, Image &amp; Figma, and Steel Browser fleet.</p>
-          </div>
-          <button className="ghost-icon" onClick={onClose} aria-label="Close"><Icon.Close size={17} /></button>
-        </div>
-
-        <div className="rtabs dialog-tabs" role="tablist">
-          <button role="tab" className={tab === "models" ? "on" : ""} onClick={() => setTab("models")}><Icon.Sparkle size={14} /> AI &amp; Gateway</button>
-          <button role="tab" className={tab === "mcp" ? "on" : ""} onClick={() => setTab("mcp")}><Icon.Plug size={14} /> MCP Servers</button>
-          <button role="tab" className={tab === "voice" ? "on" : ""} onClick={() => setTab("voice")}><Icon.Mic size={14} /> Voice &amp; Audio</button>
-          <button role="tab" className={tab === "design" ? "on" : ""} onClick={() => setTab("design")}><Icon.Image size={14} /> Image &amp; Figma</button>
-          <button role="tab" className={tab === "browser" ? "on" : ""} onClick={() => setTab("browser")}><Icon.Globe size={14} /> Browser &amp; Hosting</button>
-        </div>
-
-        <div className="settings-body">
-          <FullAccessBanner />
-          {tab === "models" && <ConnectionsSection />}
-          {tab === "mcp" && <McpSection />}
-          {tab === "voice" && <VoiceSection />}
-          {tab === "design" && <DesignSection />}
-          {tab === "browser" && <BrowserHostingSection sites={sites} onSites={onSites} />}
-        </div>
-
-        <div className="dialog-actions"><button className="btn" onClick={onClose}>Close</button></div>
+    <DialogFrame onClose={onClose} label="Settings and integrations">
+      <div className="dialog wide int-dialog">
+        <FullAccessBanner />
+        <Tabs value={tab} onValueChange={(v) => { if (v) setTab(v as SettingsTab); }}>
+          <TabsList className="dialog-tabs" aria-label="Integrations">
+            <TabsTab value="models"><Icon.Sparkle size={15} /> AI connections</TabsTab>
+            <TabsTab value="mcp"><Icon.Plug size={15} /> MCP servers</TabsTab>
+            <TabsTab value="voice"><Icon.Mic size={15} /> Voice</TabsTab>
+            <TabsTab value="design"><Icon.Image size={15} /> Image and Figma</TabsTab>
+            <TabsTab value="browser"><Icon.Globe size={15} /> Browser and hosting</TabsTab>
+            <TabsIndicator />
+          </TabsList>
+          <TabsPanel value="models" className="int-panel"><ConnectionsSection /></TabsPanel>
+          <TabsPanel value="mcp" className="int-panel"><McpSection /></TabsPanel>
+          <TabsPanel value="voice" className="int-panel"><VoiceSection /></TabsPanel>
+          <TabsPanel value="design" className="int-panel"><DesignSection /></TabsPanel>
+          <TabsPanel value="browser" className="int-panel"><BrowserHostingSection sites={sites} onSites={onSites} /></TabsPanel>
+        </Tabs>
+        <div className="dialog-actions"><button type="button" className="btn" onClick={onClose}>Close</button></div>
       </div>
-    </div>
+    </DialogFrame>
   );
 }
 
 /* ------------------------------------------------------------------ MCP Servers Tab */
-function McpSection() {
+export function McpSection() {
   const [servers, setServers] = useState<McpServerConfig[]>([]);
   const [presets, setPresets] = useState<McpPreset[]>([]);
   const [editing, setEditing] = useState<Partial<McpServerConfig> | null>(null);
@@ -198,7 +191,7 @@ function McpSection() {
   }
 
   async function remove(id: string) {
-    if (!confirm("Remove this MCP server?")) return;
+    if (!(await confirmAction({ title: "Remove this MCP server?", description: "The assistant stops using its tools in new messages.", confirmLabel: "Remove", destructive: true }))) return;
     setBusy("del:" + id);
     try { const r = await api.deleteMcpServer(id); setServers(r.servers); }
     catch (x) { setErr((x as Error).message); }
@@ -300,7 +293,7 @@ function McpSection() {
 }
 
 /* ------------------------------------------------------------------ Voice & Audio Tab */
-function VoiceSection() {
+export function VoiceSection() {
   const [f, setF] = useState<VoiceSettings>({
     sttProvider: "auto", sttModel: "", sttLanguage: "",
     ttsProvider: "auto", ttsModel: "gpt-4o-mini-tts", ttsVoice: "onyx", ttsSpeed: 1.15,
@@ -386,7 +379,7 @@ function VoiceSection() {
 }
 
 /* ------------------------------------------------------------------ Image & Figma Tab */
-function DesignSection() {
+export function DesignSection() {
   const [img, setImg] = useState<ImageSettings>({ provider: "auto", quality: "medium", openaiModel: "", geminiModel: "" });
   const [avail, setAvail] = useState<{ openai?: boolean; gemini?: boolean }>({});
   const [figmaToken, setFigmaToken] = useState("");
@@ -488,7 +481,7 @@ function DesignSection() {
 }
 
 /* ------------------------------------------------------------------ Browser & Hosting Tab */
-function BrowserHostingSection({ sites, onSites }: { sites: Site[]; onSites: () => void }) {
+export function BrowserHostingSection({ sites, onSites }: { sites: Site[]; onSites: () => void }) {
   const [steel, setSteel] = useState<SteelHealth | null>(null);
   const [steelUrl, setSteelUrl] = useState("");
   const [steelKey, setSteelKey] = useState("");
@@ -555,7 +548,7 @@ function BrowserHostingSection({ sites, onSites }: { sites: Site[]; onSites: () 
   );
 }
 
-function PagespeedSection() {
+export function PagespeedSection() {
   const [source, setSource] = useState<"env" | "saved" | "none" | null>(null);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -592,7 +585,7 @@ function PagespeedSection() {
   );
 }
 
-function HostingerSection({ sites, onSites }: { sites: Site[]; onSites: () => void }) {
+export function HostingerSection({ sites, onSites }: { sites: Site[]; onSites: () => void }) {
   const [h, setH] = useState<HostingerHealth | null>(null);
   const [token, setTokenInput] = useState("");
   const [busy, setBusy] = useState<"" | "load" | "save" | "test" | "remove" | string>("load");
@@ -633,7 +626,7 @@ function HostingerSection({ sites, onSites }: { sites: Site[]; onSites: () => vo
           <div className="dialog-actions left">
             <button className="btn primary sm" disabled={!token.trim() || !!busy}>{busy === "save" ? "Connecting…" : "Save & test"}</button>
             {h?.configured && <button type="button" className="btn sm" disabled={!!busy} onClick={() => void run("test", api.testHostinger)}>{busy === "test" ? "Testing…" : "Test"}</button>}
-            {h?.tokenSource === "saved" && <button type="button" className="btn ghost danger sm" disabled={!!busy} onClick={() => void run("remove", api.removeHostinger)}>Remove</button>}
+            {h?.tokenSource === "saved" && <button type="button" className="btn ghost danger sm" disabled={!!busy} onClick={async () => { if (await confirmAction({ title: "Remove the Hostinger token?", description: "It is deleted from the backend. Editing theme files (CSS / JS) stops until you add a token again.", confirmLabel: "Remove token", destructive: true })) void run("remove", api.removeHostinger); }}>Remove</button>}
           </div>
         </form>
       )}
@@ -658,8 +651,8 @@ function HostingerSection({ sites, onSites }: { sites: Site[]; onSites: () => vo
 export function TokenDialog({ onClose, reason }: { onClose: () => void; reason?: string }) {
   const [t, setT] = useState(getToken());
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <form className="dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); setToken(t.trim()); onClose(); location.reload(); }}>
+    <DialogFrame onClose={onClose} label="Backend access token">
+      <form className="dialog" onSubmit={(e) => { e.preventDefault(); setToken(t.trim()); onClose(); location.reload(); }}>
         <h2>Backend access token</h2>
         <p className="muted">{reason ?? "This backend asks for a token (LC_API_TOKEN in its .env). It is stored only in this browser."}</p>
         <label>Token <input type="password" value={t} onChange={(e) => setT(e.target.value)} autoComplete="off" /></label>
@@ -668,6 +661,6 @@ export function TokenDialog({ onClose, reason }: { onClose: () => void; reason?:
           <button className="btn primary">Save</button>
         </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

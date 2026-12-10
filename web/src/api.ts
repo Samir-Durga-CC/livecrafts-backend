@@ -1,6 +1,6 @@
 import type { FixStatus, SpeedRun, SpeedRunSummary } from "./speed";
 import type { PluginActionResult, PluginHistoryEntry, PluginJob, PluginList } from "./plugins";
-import type { BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
+import type { BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
 
 const TOKEN_KEY = "lc_token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY) ?? "";
@@ -30,6 +30,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** The chat's own browser (wp-admin and a preview tab), as the browser pane sees it. */
+export type BrowserTab = "admin" | "preview";
+export interface BrowserStatus { open: boolean; tab?: BrowserTab; tabs?: BrowserTab[]; url?: string; title?: string; control?: "assistant" | "person"; width?: number; height?: number }
+/** control = this person may take over; available = the server has a browser at all. */
+export interface BrowserTicket { ticket: string; expiresIn: number; control: boolean; available: boolean; status: BrowserStatus }
+
 export interface TermItem { id: number; name: string; count: number }
 export interface MediaItem { id: number; url: string; full: string; alt: string; title: string }
 export interface SendArgs { prompt: string; fileIds: string[]; /** The project a new session starts in. */ projectId?: string; pageUrl?: string; selectedTarget?: string; approvalMode?: ApprovalMode; model?: string; extraContext?: string; kind?: "new" | "note" | "edit"; /** The person spoke this request: the backend runs it as a voice job. */ voice?: boolean; /** false = the assistant is not offered the layout picker in this conversation. */ layoutPicker?: boolean }
@@ -41,6 +47,21 @@ export const api = {
   projects: (archived = false) => request<Project[]>("GET", `/projects${archived ? "?archived=1" : ""}`),
   createProject: (b: { siteId: string; name: string; description?: string; instructions?: string; model?: string; approvalMode?: ApprovalMode }) => request<Project>("POST", "/projects", b),
   updateProject: (id: string, b: Partial<Pick<Project, "name" | "description" | "instructions" | "model" | "approvalMode" | "archived">> & { jira?: { projectKey: string } | null }) => request<Project>("PATCH", `/projects/${id}`, b),
+
+  // ---- the task board: one task for many sites, run in turn (backend board.ts)
+  board: (archived = false) => request<BoardView>("GET", `/board${archived ? "?archived=1" : ""}`),
+  createTasks: (b: { tasks: NewTaskInput[]; siteIds: string[]; approvalMode?: ApprovalMode; model?: string; start?: boolean; jiraProjectKey?: string }) =>
+    request<{ tasks: BoardTask[]; problems: { title: string; error: string }[] }>("POST", "/board/tasks", b),
+  updateTask: (id: string, b: { title?: string; detail?: string; priority?: Priority; labels?: string[]; siteIds?: string[]; approvalMode?: ApprovalMode; model?: string; archived?: boolean }) =>
+    request<BoardTask>("PATCH", `/board/tasks/${id}`, b),
+  deleteTask: (id: string) => request<{ ok: boolean }>("DELETE", `/board/tasks/${id}`),
+  startTask: (id: string, b: { siteIds?: string[]; again?: boolean } = {}) => request<BoardTask>("POST", `/board/tasks/${id}/start`, b),
+  stopTask: (id: string, b: { siteIds?: string[] } = {}) => request<BoardTask>("POST", `/board/tasks/${id}/stop`, b),
+  startTasks: (ids: string[]) => request<BoardView & { started: number; problems: { id: string; error: string }[] }>("POST", "/board/start", { ids }),
+  linkTaskJira: (id: string, b: { key?: string; projectKey?: string }) => request<BoardTask>("POST", `/board/tasks/${id}/jira`, b),
+  unlinkTaskJira: (id: string) => request<BoardTask>("DELETE", `/board/tasks/${id}/jira`),
+  boardJiraIssues: (project: string, q = "") => request<{ issues: JiraIssueRow[] }>("GET", `/board/jira/issues?project=${encodeURIComponent(project)}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
+  refreshBoardJira: () => request<BoardView>("POST", "/board/jira/refresh"),
 
   // ---- accounts
   authStatus: () => request<{ setupNeeded: boolean; rootTokenRequired: boolean }>("GET", "/auth/status"),
@@ -154,6 +175,10 @@ export const api = {
   browserType: (jobId: string, text: string, submit?: boolean) => request<any>("POST", `/jobs/${jobId}/browser/type`, { text, submit }),
   browserScroll: (jobId: string, opts: { to?: "top" | "bottom" | "next"; deltaY?: number; selector?: string }) => request<any>("POST", `/jobs/${jobId}/browser/scroll`, opts),
   browserViewport: (jobId: string, device: "desktop" | "tablet" | "mobile") => request<any>("POST", `/jobs/${jobId}/browser/viewport`, { device }),
+  /** A one-time ticket (30 seconds) for the live view of the chat's own browser in wp-admin, and how that browser is now. */
+  browserTicket: (jobId: string) => request<BrowserTicket>("POST", `/jobs/${jobId}/browser/ticket`, {}),
+  /** Open a wp-admin screen (the Dashboard by default) in the chat's browser, without asking the assistant. */
+  openBrowser: (jobId: string, path?: string) => request<{ ok: boolean; error?: string; url?: string; title?: string }>("POST", `/jobs/${jobId}/browser/open`, path ? { path } : {}),
   revertChange: (jobId: string, changeId: string) => request<Record<string, unknown>>("POST", `/jobs/${jobId}/changes/${changeId}/revert`),
   linkHosting: (siteId: string) => request<Site>("POST", `/sites/${siteId}/link-hosting`),
 

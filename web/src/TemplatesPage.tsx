@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "./api";
+import { Icon } from "./icons";
 import type { Site, TemplateRow, TemplatesReport } from "./types";
+import { AppShell } from "./components/shell/AppShell";
+import { Badge, EmptyState, PageHeader, Segmented, Skeleton, StatTile } from "./components/ui";
 
 /**
  * /templates - the template library at a glance: every template, how many times it is used and where.
@@ -39,71 +42,70 @@ export default function TemplatesPage() {
   const shown = useMemo(() => rows.filter((t) => filter === "all" || (filter === "used") === isUsed(t)).sort((a, b) => uses(b) - uses(a) || a.id.localeCompare(b.id)), [rows, filter]);
 
   return (
-    <div className="tpl-page">
-      <header className="tpl-head">
-        <a className="tpl-back" href={`/${siteId ? `?site=${siteId}` : ""}`}>← Livecrafts</a>
-        <h1>Templates</h1>
-        <span className="grow" />
-        {sites.length > 1 && (
-          <select value={siteId} onChange={(e) => { setSiteId(e.target.value); localStorage.setItem("lc_site", e.target.value); }} aria-label="Site">
-            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
+    <AppShell active="templates">
+      <div className="page route-enter tpl-v">
+        <PageHeader title="Templates" eyebrow="Library"
+          description={<>The assistant builds sections from these ready templates and only changes their content. A template is <b>used</b> when it is on a page or post (live or draft) or rendered by theme code.</>}
+          actions={<>
+            {sites.length > 1 && (
+              <select className="select-native sm" value={siteId} onChange={(e) => { setSiteId(e.target.value); localStorage.setItem("lc_site", e.target.value); }} aria-label="Site">
+                {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            )}
+            <button type="button" className="btn sm" onClick={load} disabled={loading || !siteId}>{loading ? <span className="spin xs" /> : <Icon.Retry size={14} />}Refresh</button>
+          </>} />
+
+        {error && <div className="banner error">{error}</div>}
+        {report && !report.active && <div className="banner warn">{report.note ?? report.error ?? "The template library is not active on this site."}</div>}
+        {loading && !report && (
+          <div className="stats-row" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="stat-tile"><Skeleton style={{ width: 90 }} /><Skeleton style={{ width: 40, height: 26, marginTop: 16 }} /></div>)}</div>
         )}
-        <button className="tpl-btn" onClick={load} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
-      </header>
+        {!loading && !error && !sites.length && <EmptyState icon={<Icon.Globe size={22} />} title="No site connected" description="Connect a site in the chat to see its template library." action={<a className="btn" href="/">Open the chat</a>} />}
 
-      {error && <div className="tpl-note bad">{error}</div>}
-      {report && !report.active && <div className="tpl-note warn">{report.note ?? report.error ?? "The template library is not active on this site."}</div>}
+        {report?.active && (
+          <>
+            <div className="stats-row">
+              <StatTile label="Templates used" value={<>{used.length}<span className="stat-of num">/{rows.length}</span></>} hint="On a page, a post or in theme code" />
+              <StatTile label="Sections placed" value={total} hint="Across pages and posts" />
+              <StatTile label="Not used yet" value={rows.length - used.length} hint="Ready for the assistant" />
+              {report.version && <StatTile label="Library version" value={report.version} hint={site ? site.name : undefined} />}
+            </div>
 
-      {report?.active && (
-        <>
-          <p className="tpl-lead">
-            The assistant builds sections from these ready templates and only changes their content. A template is <b>used</b> when it is on a page or post (live or draft) or rendered by theme code.
-            Open a page with <code>?lc_templates=1</code> as a logged-in editor to see its template sections outlined and labelled.
-          </p>
-          <div className="tpl-stats">
-            <div><b>{used.length}</b><span>of {rows.length} templates used</span></div>
-            <div><b>{total}</b><span>sections placed in content</span></div>
-            <div><b>{rows.length - used.length}</b><span>not used yet</span></div>
-            {report.version && <div><b>{report.version}</b><span>library version</span></div>}
-          </div>
+            <div className="tb-bar">
+              <Segmented size="sm" aria-label="Show" value={filter} onValueChange={setFilter}
+                items={[{ value: "all", label: `All (${rows.length})` }, { value: "used", label: `Used (${used.length})` }, { value: "unused", label: `Not used (${rows.length - used.length})` }]} />
+              <span className="grow" />
+              <span className="muted" style={{ fontSize: 12.5 }}>Open a page with <code>?lc_templates=1</code> as an editor to see its template sections outlined.</span>
+            </div>
 
-          <div className="tpl-filter" role="tablist">
-            {(["all", "used", "unused"] as const).map((f) => (
-              <button key={f} role="tab" aria-selected={filter === f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>
-                {f === "all" ? `All (${rows.length})` : f === "used" ? `Used (${used.length})` : `Not used (${rows.length - used.length})`}
-              </button>
-            ))}
-          </div>
-
-          <div className="tpl-table-wrap">
-            <table className="tpl-table">
-              <thead><tr><th>Template</th><th className="num">Count</th><th>Status</th><th>Where it is used</th></tr></thead>
-              <tbody>
-                {shown.map((t) => (
-                  <tr key={t.id} className={isUsed(t) ? "" : "dim"}>
-                    <td><b>{t.id}</b><div className="tpl-sub"><code>[{t.shortcode}]</code></div></td>
-                    <td className="num"><span className={`tpl-count ${isUsed(t) ? "on" : ""}`}>{uses(t)}</span></td>
-                    <td>{isUsed(t) ? <span className="tpl-pill ok">Used</span> : <span className="tpl-pill">Not used</span>}</td>
-                    <td>
-                      {t.usedOn.map((u) => (
-                        <div key={u.post} className="tpl-use">
-                          <a href={withFlag(u.url)} target="_blank" rel="noreferrer">{u.title || "(no title)"}</a>
-                          <span className="tpl-sub"> · {u.in.join(" + ")}{u.count > 1 ? ` · ×${u.count}` : ""} · {u.status}</span>
-                        </div>
-                      ))}
-                      {t.renderedAt.map((r) => <div key={r.path} className="tpl-use"><code>{r.path}</code><span className="tpl-sub"> · rendered by theme code · {ago(r.last)}</span></div>)}
-                      {!isUsed(t) && <span className="tpl-sub">—</span>}
-                    </td>
-                  </tr>
-                ))}
-                {!shown.length && <tr><td colSpan={4} className="tpl-sub">Nothing here.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-          {site && <p className="tpl-sub">Site: {site.name} · {site.url}</p>}
-        </>
-      )}
-    </div>
+            <div className="table-wrap">
+              <table className="table-v tpl-table">
+                <thead><tr><th>Template</th><th className="num">Count</th><th>Status</th><th>Where it is used</th></tr></thead>
+                <tbody>
+                  {shown.map((t) => (
+                    <tr key={t.id} className={isUsed(t) ? "" : "dim"}>
+                      <td><b>{t.id}</b><div className="tpl-sub"><code>[{t.shortcode}]</code></div></td>
+                      <td className="num"><span className={`tpl-count ${isUsed(t) ? "on" : ""}`}>{uses(t)}</span></td>
+                      <td>{isUsed(t) ? <Badge tone="success" dot>Used</Badge> : <Badge tone="outline">Not used</Badge>}</td>
+                      <td>
+                        {t.usedOn.map((u) => (
+                          <div key={u.post} className="tpl-use">
+                            <a href={withFlag(u.url)} target="_blank" rel="noreferrer">{u.title || "(no title)"}</a>
+                            <span className="tpl-sub"> · {u.in.join(" + ")}{u.count > 1 ? ` · ×${u.count}` : ""} · {u.status}</span>
+                          </div>
+                        ))}
+                        {t.renderedAt.map((r) => <div key={r.path} className="tpl-use"><code>{r.path}</code><span className="tpl-sub"> · rendered by theme code · {ago(r.last)}</span></div>)}
+                        {!isUsed(t) && <span className="tpl-sub">–</span>}
+                      </td>
+                    </tr>
+                  ))}
+                  {!shown.length && <tr><td colSpan={4} className="tpl-sub">Nothing here.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    </AppShell>
   );
 }

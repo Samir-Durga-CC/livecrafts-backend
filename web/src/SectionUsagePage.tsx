@@ -1,6 +1,9 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, type SectionUsage } from "./api";
+import { Icon } from "./icons";
 import type { Site } from "./types";
+import { AppShell } from "./components/shell/AppShell";
+import { PageHeader, Segmented, Skeleton, StatTile } from "./components/ui";
 
 /**
  * /section-usage - the Section Gallery's counter: how many times each ready-made section was added, on how many
@@ -61,87 +64,90 @@ export default function SectionUsagePage() {
   const rows = (data?.sections ?? []).filter((r) => filter === "all" || (filter === "used") === r.count > 0);
   const max = Math.max(1, ...(data?.sections ?? []).map((r) => r.count));
 
+  const counts = { all: data?.sections.length ?? 0, used: data?.sections.filter((r) => r.count > 0).length ?? 0 };
+
   return (
-    <div className="tpl-page su-page">
-      <header className="tpl-head">
-        <a className="tpl-back" href={`/${siteId ? `?site=${siteId}` : ""}`}>← Livecrafts</a>
-        <h1>Section usage</h1>
-        <span className="grow" />
-        <select value={siteId} onChange={(e) => pick(e.target.value)} aria-label="Website">
-          <option value="">All websites</option>
-          {sites.map((s) => <option key={s.id} value={s.id}>{host(s.url) || s.name}</option>)}
-        </select>
-        <button className="tpl-btn" onClick={load} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
-      </header>
-      {error && <div className="tpl-note bad">{error}</div>}
-      {data && (
-        <>
-          <p className="tpl-lead">
-            Every time someone clicks <b>Add to this page</b> in the Section Gallery, it is counted here{site ? <> for <b>{host(site.url)}</b></> : " for all websites"}.
-            A section that was added and later removed or undone still counts as one use.
-          </p>
-          <div className="tpl-stats">
-            <div><b>{data.totals.adds}</b><span>sections added</span></div>
-            {site ? <div><b>{data.websites[0]?.sections ?? 0}</b><span>different sections used</span></div> : <div><b>{data.totals.websites}</b><span>websites using sections</span></div>}
-            <div><b>{data.totals.sectionsUsed}</b><span>of {data.totals.sections} sections used</span></div>
-            <div><b>{data.totals.since ? new Date(data.totals.since).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "—"}</b><span>{site ? "first added" : "counting since"}</span></div>
-          </div>
+    <AppShell active="sections">
+      <div className="page route-enter su-page">
+        <PageHeader title="Section usage" eyebrow="Library"
+          description={<>Every time someone clicks <b>Add to this page</b> in the Section Gallery, it is counted here{site ? <> for <b>{host(site.url)}</b></> : " for all websites"}. A section that was added and later removed or undone still counts as one use.</>}
+          actions={<>
+            <select className="select-native sm" value={siteId} onChange={(e) => pick(e.target.value)} aria-label="Website">
+              <option value="">All websites</option>
+              {sites.map((s) => <option key={s.id} value={s.id}>{host(s.url) || s.name}</option>)}
+            </select>
+            <button type="button" className="btn sm" onClick={load} disabled={loading}>{loading ? <span className="spin xs" /> : <Icon.Retry size={14} />}Refresh</button>
+          </>} />
+        {error && <div className="banner error">{error}</div>}
+        {loading && !data && (
+          <div className="stats-row" aria-busy="true">{[0, 1, 2, 3].map((i) => <div key={i} className="stat-tile"><Skeleton style={{ width: 90 }} /><Skeleton style={{ width: 40, height: 26, marginTop: 16 }} /></div>)}</div>
+        )}
+        {data && (
+          <>
+            <div className="stats-row">
+              <StatTile label="Sections added" value={data.totals.adds} hint="Each click on Add to this page" />
+              {site ? <StatTile label="Different sections" value={data.websites[0]?.sections ?? 0} hint="Used on this website" />
+                : <StatTile label="Websites" value={data.totals.websites} hint="Using sections" />}
+              <StatTile label="Sections used" value={<>{data.totals.sectionsUsed}<span className="stat-of num">/{data.totals.sections}</span></>} hint="Of the gallery" />
+              <StatTile label={site ? "First added" : "Counting since"} value={data.totals.since ? new Date(data.totals.since).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "–"} />
+            </div>
 
-          <div className="tpl-filter" role="tablist">
-            {(["all", "used", "unused"] as const).map((f) => {
-              const n = f === "all" ? data.sections.length : data.sections.filter((r) => (f === "used") === r.count > 0).length;
-              return <button key={f} role="tab" aria-selected={filter === f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>{f === "all" ? "All" : f === "used" ? "Used" : "Not used yet"} ({n})</button>;
-            })}
-          </div>
-          <div className="tpl-table-wrap">
-            <table className="tpl-table su-table">
-              <thead><tr><th>Section</th><th className="num">Times used</th>{!site && <th className="num">Websites</th>}<th>Last used</th></tr></thead>
-              <tbody>
-                {rows.map((r) => (
-                  <Fragment key={r.id}>
-                    <tr className={r.count ? "su-row" : "dim"} onClick={() => !site && r.count && setOpen(open === r.id ? null : r.id)} style={{ cursor: !site && r.count ? "pointer" : "default" }}>
-                      <td>
-                        <div className="su-sec">
-                          <Thumb siteId={thumbSite} id={r.id} brand={data.brand} />
-                          <div><b>{r.name}</b><div className="tpl-sub">{r.category} · <code>{r.id}</code></div></div>
-                        </div>
-                      </td>
-                      <td className="num"><span className="su-used"><span className="su-bar"><i style={{ width: `${(r.count / max) * 100}%` }} /></span><span className={`tpl-count ${r.count ? "on" : ""}`}>{r.count}</span></span></td>
-                      {!site && <td className="num">{r.siteCount}</td>}
-                      <td className="tpl-sub">{when(r.last)}{!site && r.count > 0 && <span className="su-more"> · {open === r.id ? "hide" : "which websites"}</span>}</td>
-                    </tr>
-                    {open === r.id && (
-                      <tr className="su-sites"><td colSpan={4}>
-                        {r.sites.map((s) => <div key={s.id} className="tpl-use"><b>{host(s.url) || s.name}</b><span className="tpl-sub"> · used {s.count}× · last {when(s.last)}</span></div>)}
-                      </td></tr>
-                    )}
-                  </Fragment>
-                ))}
-                {!rows.length && <tr><td colSpan={4} className="tpl-sub">Nothing here.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-
-          {!site && (
-            <>
-              <h2 className="su-h2">Websites</h2>
-              <div className="tpl-table-wrap">
-                <table className="tpl-table">
-                  <thead><tr><th>Website</th><th className="num">Sections added</th><th className="num">Different sections</th><th>Last added</th></tr></thead>
-                  <tbody>
-                    {data.websites.map((w) => (
-                      <tr key={w.id} className="su-row" style={{ cursor: "pointer" }} onClick={() => pick(w.id)}>
-                        <td><b>{host(w.url) || w.name}</b><div className="tpl-sub">{w.name}</div></td><td className="num">{w.count}</td><td className="num">{w.sections}</td><td className="tpl-sub">{when(w.last)}</td>
+            <div className="tb-bar">
+              <Segmented size="sm" aria-label="Show" value={filter} onValueChange={setFilter}
+                items={[{ value: "all", label: `All (${counts.all})` }, { value: "used", label: `Used (${counts.used})` }, { value: "unused", label: `Not used yet (${counts.all - counts.used})` }]} />
+            </div>
+            <div className="table-wrap">
+              <table className="table-v su-table">
+                <thead><tr><th>Section</th><th className="num">Times used</th>{!site && <th className="num">Websites</th>}<th>Last used</th></tr></thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <Fragment key={r.id}>
+                      <tr className={r.count ? "su-row" : "dim"} onClick={() => !site && r.count && setOpen(open === r.id ? null : r.id)} style={{ cursor: !site && r.count ? "pointer" : "default" }}>
+                        <td>
+                          <div className="su-sec">
+                            <Thumb siteId={thumbSite} id={r.id} brand={data.brand} />
+                            <div><b>{r.name}</b><div className="tpl-sub">{r.category} · <code>{r.id}</code></div></div>
+                          </div>
+                        </td>
+                        <td className="num"><span className="su-used"><span className="su-bar"><i style={{ width: `${(r.count / max) * 100}%` }} /></span><span className={`tpl-count ${r.count ? "on" : ""}`}>{r.count}</span></span></td>
+                        {!site && <td className="num">{r.siteCount}</td>}
+                        <td className="tpl-sub">{when(r.last)}{!site && r.count > 0 && (
+                          <button type="button" className="su-more" aria-expanded={open === r.id} onClick={(e) => { e.stopPropagation(); setOpen(open === r.id ? null : r.id); }}>{open === r.id ? "Hide websites" : "Which websites"}</button>
+                        )}</td>
                       </tr>
-                    ))}
-                    {!data.websites.length && <tr><td colSpan={4} className="tpl-sub">No sections added yet.</td></tr>}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </>
-      )}
-    </div>
+                      {open === r.id && (
+                        <tr className="su-sites"><td colSpan={4}>
+                          {r.sites.map((s) => <div key={s.id} className="tpl-use"><b>{host(s.url) || s.name}</b><span className="tpl-sub"> · used {s.count}× · last {when(s.last)}</span></div>)}
+                        </td></tr>
+                      )}
+                    </Fragment>
+                  ))}
+                  {!rows.length && <tr><td colSpan={4} className="tpl-sub">Nothing here.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+
+            {!site && (
+              <section className="us-block">
+                <h2>Websites</h2>
+                <div className="table-wrap">
+                  <table className="table-v">
+                    <thead><tr><th>Website</th><th className="num">Sections added</th><th className="num">Different sections</th><th>Last added</th></tr></thead>
+                    <tbody>
+                      {data.websites.map((w) => (
+                        <tr key={w.id} className="su-row" style={{ cursor: "pointer" }} onClick={() => pick(w.id)}>
+                          <td><button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); pick(w.id); }}><b>{host(w.url) || w.name}</b></button><div className="tpl-sub">{w.name}</div></td><td className="num">{w.count}</td><td className="num">{w.sections}</td><td className="tpl-sub">{when(w.last)}</td>
+                        </tr>
+                      ))}
+                      {!data.websites.length && <tr><td colSpan={4} className="tpl-sub">No sections added yet.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </AppShell>
   );
 }

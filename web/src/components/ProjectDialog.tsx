@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { ApprovalMode, JiraStatus, Project, Site } from "../types";
+import { DialogFrame, confirmAction } from "./ui";
 
 const MODES: { id: ApprovalMode | ""; label: string }[] = [
   { id: "", label: "No default (each person's own choice)" },
@@ -47,8 +48,8 @@ export function ProjectDialog({ project, sites, siteId, onClose, onSaved }: {
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   return (
-    <div className="overlay" onMouseDown={onClose}>
-      <form className="dialog wide" onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <DialogFrame onClose={onClose} label={project ? "Project settings" : "New project"}>
+      <form className="dialog wide" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <h2>{project ? "Project settings" : "New project"}</h2>
         <p className="muted small">A project keeps its own sessions. What you set here holds for every one of them.</p>
         <label>Name <input required value={f.name} onChange={set("name")} placeholder="Homepage redesign, AMC 2026, Blog…" autoFocus={!project} /></label>
@@ -91,13 +92,13 @@ export function ProjectDialog({ project, sites, siteId, onClose, onSaved }: {
         {err && <div className="banner error">{err}</div>}
         <div className="dialog-actions">
           {project && !project.isDefault && (
-            <button type="button" className="btn ghost danger" disabled={busy} onClick={() => { if (confirm(`Archive "${project.name}"? Its sessions are kept; it leaves the sidebar and takes no new sessions until restored.`)) void save({ archived: true }); }}>Archive</button>
+            <button type="button" className="btn ghost danger" disabled={busy} onClick={async () => { if (await confirmAction({ title: `Archive "${project.name}"?`, description: "Its sessions are kept. It leaves the sidebar and takes no new sessions until it is restored.", confirmLabel: "Archive project" })) void save({ archived: true }); }}>Archive</button>
           )}
           <span className="grow" />
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button className="btn primary" disabled={busy || !f.name.trim() || (!project && !f.siteId)}>{busy ? "Saving…" : project ? "Save" : "Create project"}</button>
         </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

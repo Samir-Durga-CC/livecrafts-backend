@@ -31,6 +31,13 @@ export async function startFakeSite() {
     terms: { categories: [{ id: 1, name: "Uncategorized", slug: "uncategorized", count: 0 }, { id: 2, name: "Performance", slug: "performance", count: 4 }], tags: [{ id: 3, name: "speed", slug: "speed", count: 2 }] } as Record<string, any[]>,
     nextId: 100,
     url: "",
+    // wp-admin (plugin 1.3.0): the assistant's own browser signs in with a one-time address
+    wpAdminOff: false,
+    adminLogins: [] as any[],
+    loginTokens: new Map<string, { redirect: string; until: number }>(),
+    issuedLoginTokens: [] as string[],
+    adminSaves: [] as any[],
+    options: { blogname: "Fake Site" } as Record<string, string>,
   };
   /** A widget token for a WordPress user, signed like the plugin does. */
   const widgetToken = (uid = 7, opts: { exp?: number; site?: string; secret?: string } = {}) => {
@@ -132,6 +139,102 @@ export async function startFakeSite() {
     if (lc === "post") return json(200, { ok: true, id: 5, view: u.searchParams.get("view"), title: "Home", status: "publish", content: "<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->", url: s.url + "/" });
     if (lc === "notes" && get) return json(200, { ok: true, site: { text: s.notes.site }, page: u.searchParams.get("post") ? { text: s.notes.page } : null });
     if (lc === "notes" && post) { if (Number(b.post)) s.notes.page = b.text; else s.notes.site = b.text; return json(200, { ok: true, notes: { text: b.text, updated: new Date().toISOString() } }); }
+    if (lc === "admin-login" && post) {
+      s.adminLogins.push(b);
+      if (s.wpAdminOff) return json(403, { code: "livecrafts_wpadmin_off", message: "An administrator has not let the assistant work in wp-admin on this site (Settings > Livecrafts)." });
+      if (!String(b.redirect ?? "").startsWith("/wp-admin/")) return json(400, { code: "livecrafts_bad_redirect", message: "Only wp-admin addresses." });
+      const t = crypto.randomBytes(16).toString("hex");
+      s.loginTokens.set(t, { redirect: b.redirect, until: Date.now() + 60_000 });
+      s.issuedLoginTokens.push(t);
+      return json(200, { ok: true, url: `${s.url}/?lc_login=${t}`, expires_in: 60 });
+    }
+    if (u.pathname === "/" && u.searchParams.has("lc_login")) {
+      const key = u.searchParams.get("lc_login")!;
+      const t = s.loginTokens.get(key);
+      s.loginTokens.delete(key); // works once
+      if (!t || t.until < Date.now()) { res.writeHead(302, { Location: "/wp-login.php" }); return res.end(); }
+      res.writeHead(302, { Location: t.redirect, "Set-Cookie": "wp_fake_auth=ok; Path=/; HttpOnly" });
+      return res.end();
+    }
+    const html = (body: string, title = "Dashboard") => { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(`<!doctype html><html><head><meta charset="utf-8"><title>${title} ‹ Fake Site — WordPress</title></head><body>${body}</body></html>`); };
+    if (u.pathname === "/wp-login.php") {
+      return html(`<form method="post" action="/wp-login.php"><label for="user_login">Username</label><input id="user_login" name="log"><label for="user_pass">Password</label><input id="user_pass" type="password" name="pwd"><input type="submit" value="Log In"></form>`, "Log In");
+    }
+    if (u.pathname.startsWith("/wp-admin/")) {
+      if (!/wp_fake_auth=ok/.test(String(req.headers.cookie ?? ""))) { res.writeHead(302, { Location: `/wp-login.php?redirect_to=${encodeURIComponent(s.url + u.pathname + u.search)}` }); return res.end(); }
+      const page = u.pathname.slice("/wp-admin/".length);
+      if (page === "fake-save" && post) { s.adminSaves.push(b); return json(200, { ok: true }); }
+      if (page === "options.php" && post) {
+        const f = new URLSearchParams(raw);
+        if (f.get("blogname") !== null) s.options.blogname = f.get("blogname")!;
+        s.adminSaves.push({ settings: Object.fromEntries(f) });
+        res.writeHead(302, { Location: "/wp-admin/options-general.php?settings-updated=true" });
+        return res.end();
+      }
+      if (page === "options-general.php") {
+        return html(`<div class="wrap"><h1>General Settings</h1>${u.searchParams.get("settings-updated") ? '<div class="notice notice-success settings-error"><p><strong>Settings saved.</strong></p></div>' : ""}
+          <form method="post" action="options.php"><label for="blogname">Site Title</label><input name="blogname" id="blogname" type="text" value="${s.options.blogname}">
+          <input type="submit" name="submit" id="submit" class="button button-primary" value="Save Changes"></form>
+          <p><a href="${s.url.replace("127.0.0.1", "localhost")}/">Somewhere else</a></p></div>`, "General Settings");
+      }
+      if (page === "profile.php") {
+        return html(`<div class="wrap"><h1>Profile</h1><form method="post" action="profile.php"><label for="pass1">New Password</label><input type="password" id="pass1" name="pass1"></form></div>`, "Profile");
+      }
+      if (page === "media-new.php") {
+        return html(`<div class="wrap"><h1>Upload New Media</h1><input type="file" id="async-upload" style="display:none"><button type="button" id="pick">Select Files</button></div>
+          <script>const inp=document.getElementById("async-upload");document.getElementById("pick").onclick=()=>inp.click();inp.onchange=()=>{document.querySelector(".wrap").insertAdjacentHTML("beforeend",'<div class="notice notice-success"><p>Uploaded '+inp.files[0].name+' ('+inp.files[0].size+' bytes)</p></div>');};</script>`, "Upload New Media");
+      }
+      if (page === "fake-canvas") {
+        // The block editor's canvas (an iframe of its own). A paste of block markup becomes blocks, like Gutenberg.
+        return html(`<div class="editor-styles-wrapper"><h1 class="editor-post-title" contenteditable="true" aria-label="Add title"></h1>
+          <div class="is-root-container"><p data-block="b1" data-type="core/paragraph" contenteditable="true" aria-label="Empty block; start writing or type forward slash to choose a block"></p></div></div>
+          <script>
+          document.addEventListener("paste", (e) => {
+            const t = e.clipboardData.getData("text/plain");
+            if (!t) return;
+            e.preventDefault();
+            const root = document.querySelector(".is-root-container");
+            const at = document.activeElement && document.activeElement.closest("[data-block]");
+            const blocks = [];
+            if (t.includes("<!-- wp:")) { for (const m of t.matchAll(/<!-- wp:([a-z0-9/-]+)[^>]*?-->([\\s\\S]*?)<!-- \\/wp:\\1 -->/g)) blocks.push({ type: m[1], html: m[2].trim() }); }
+            else for (const line of t.split(/\\n+/).filter(Boolean)) blocks.push({ type: "paragraph", html: line });
+            for (const b of blocks) { const d = document.createElement("div"); d.setAttribute("data-block", "x" + Math.random().toString(36).slice(2)); d.setAttribute("data-type", "core/" + b.type); d.setAttribute("aria-label", "Block: " + b.type); d.innerHTML = b.html; root.insertBefore(d, at && at.textContent === "" ? at : null); }
+            if (at && at.textContent === "") at.remove();
+          });
+          </script>`, "canvas");
+      }
+      if (page === "post-new.php" || page === "post.php") {
+        return html(`<div class="edit-post-header"><button type="button" class="editor-post-save-draft">Save draft</button><button type="button" class="editor-post-publish-panel__toggle" aria-label="Publish">Publish</button></div>
+          <iframe name="editor-canvas" src="/wp-admin/fake-canvas" style="width:100%;height:560px;border:0"></iframe>
+          <script>
+          const store = { saving: false, ok: false, failed: false, status: "auto-draft",
+            isSavingPost() { return this.saving; }, isAutosavingPost() { return false; }, didPostSaveRequestSucceed() { return this.ok; }, didPostSaveRequestFail() { return this.failed; },
+            getCurrentPostId() { return 321; }, getPermalink() { return location.origin + "/?page_id=321"; }, getEditedPostAttribute(k) { return k === "status" ? this.status : null; } };
+          window.wp = { data: { select: (n) => (n === "core/editor" ? store : null) } };
+          let panel = null;
+          const snack = (text) => { const d = document.createElement("div"); d.className = "components-snackbar"; d.textContent = text; document.body.appendChild(d); };
+          async function save(status) {
+            store.saving = true; store.ok = false;
+            const doc = document.querySelector("iframe").contentDocument;
+            const title = doc.querySelector(".editor-post-title").textContent;
+            const content = [...doc.querySelectorAll("[data-block]")].map((b) => b.getAttribute("data-type") + ":" + b.textContent).join("\\n");
+            await new Promise((r) => setTimeout(r, 400));
+            await fetch("/wp-admin/fake-save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, content, status }) });
+            store.saving = false; store.ok = true; store.status = status;
+            snack(status === "publish" ? "Page published." : "Draft saved.");
+            if (status === "publish" && panel) panel.innerHTML = '<div class="editor-post-publish-panel__postpublish-header">' + title + ' is now live.</div><a href="/?page_id=321">View Page</a>';
+          }
+          document.querySelector(".editor-post-save-draft").onclick = () => save("draft");
+          document.querySelector(".editor-post-publish-panel__toggle").onclick = () => {
+            panel = document.createElement("div"); panel.className = "editor-post-publish-panel";
+            panel.innerHTML = '<div class="editor-post-publish-panel__header-publish-button"><button type="button" class="components-button editor-post-publish-button">Publish</button></div><p>Are you ready to publish?</p>';
+            document.body.appendChild(panel);
+            panel.querySelector("button").onclick = () => { panel.querySelector(".editor-post-publish-panel__header-publish-button").remove(); save("publish"); };
+          };
+          </script>`, "Add New Page");
+      }
+      return html(`<div class="wrap"><h1>Dashboard</h1></div>`);
+    }
     if (lc === "deploy") { s.deployAttempts++; return json(403, { code: "rest_forbidden", message: "Sorry, you are not allowed to do that." }); }
     if (u.pathname === "/wp-json/wp/v2/media" && post) { const id = s.nextId++; s.media.push(id); return json(201, { id, source_url: `${s.url}/wp-content/uploads/${id}.png`, mime_type: req.headers["content-type"] }); }
     if (/^\/wp-json\/wp\/v2\/media\/\d+$/.test(u.pathname)) return json(200, { id: 1 });
