@@ -61,6 +61,25 @@ export function DocumentsDialog({ project, onClose, onOpenJob }: { project: Proj
     try { const r = await api.startTaskSession(doc.id, t.id); onOpenJob(r.jobId); onClose(); }
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); setBusy(""); }
   }
+  async function runParallel(onlyPicked: boolean) {
+    if (!doc) return;
+    const ids = onlyPicked
+      ? [...picked].filter((id) => { const t = tasks.find((x) => x.id === id); return t && !t.jobId && !t.dismissed; })
+      : tasks.filter((t) => !t.jobId && !t.dismissed && t.kind === "site").map((t) => t.id);
+    if (!ids.length) { setMsg({ ok: false, text: "No pending site tasks to run in parallel." }); return; }
+    setBusy("parallel"); setMsg(null);
+    try {
+      const r = await api.runDocumentParallel(doc.id, ids);
+      setDoc(r.document);
+      setPicked(new Set());
+      setMsg({ ok: true, text: `Started ${r.started.length} parallel agent session${r.started.length === 1 ? "" : "s"}. Click any card's "Open session" to watch live.` });
+      void loadList();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy("");
+    }
+  }
   async function dismiss(t: DocTask) {
     if (!doc) return;
     const d = await api.dismissTask(doc.id, t.id, !t.dismissed).catch((e) => { setMsg({ ok: false, text: (e as Error).message }); return null; });
@@ -126,33 +145,45 @@ export function DocumentsDialog({ project, onClose, onOpenJob }: { project: Proj
 
                 <div className="docs-actions">
                   <b className="grow">{tasks.length} tasks</b>
-                  {!project.jira && <span className="muted small">Link a Jira project in the project settings to file tickets.</span>}
+                  {!project.jira && <span className="muted small">Link a Jira project in settings for Jira tickets.</span>}
                   <button className="btn sm" disabled={!tasks.some(canPick)} onClick={() => setPicked(picked.size ? new Set() : new Set(tasks.filter(canPick).map((t) => t.id)))}>{picked.size ? "Clear" : "Pick all"}</button>
-                  <button className="btn primary sm" disabled={!picked.size || !project.jira || busy === "tickets"} onClick={() => void tickets()}>
-                    {busy === "tickets" ? "Filing…" : `Create ${picked.size || ""} Jira ticket${picked.size === 1 ? "" : "s"}${project.jira ? ` in ${project.jira.projectKey}` : ""}`}
+                  <button className="btn primary sm" disabled={busy === "parallel" || !tasks.some((t) => !t.jobId && !t.dismissed && t.kind === "site")} onClick={() => void runParallel(picked.size > 0)}>
+                    {busy === "parallel" ? "Launching…" : picked.size > 0 ? `Run ${picked.size} in Parallel` : "Run All Tasks in Parallel"}
+                  </button>
+                  <button className="btn sm" disabled={!picked.size || !project.jira || busy === "tickets"} onClick={() => void tickets()}>
+                    {busy === "tickets" ? "Filing…" : `Jira (${picked.size || 0})`}
                   </button>
                 </div>
-                <table className="us-table docs-tasks">
-                  <tbody>
-                    {tasks.map((t) => (
-                      <tr key={t.id} className={t.dismissed ? "ad-off" : ""}>
-                        <td className="docs-pick">{canPick(t) && <input type="checkbox" aria-label={`Pick ${t.title}`} checked={picked.has(t.id)} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(t.id); else n.delete(t.id); setPicked(n); }} />}</td>
-                        <th scope="row">
-                          <span className="us-name">{t.title}</span>
-                          {t.detail && <small className="us-note">{t.detail}</small>}
-                          {t.source && <small className="docs-quote">“{t.source}”</small>}
-                        </th>
-                        <td><span className={`docs-kind ${t.kind}`}>{t.kind === "site" ? "Site" : "Ticket"}</span> <span className="dim small">{t.frequency}</span>{t.priority === "high" && <span className="docs-high"> high</span>}</td>
-                        <td className="docs-state">
-                          {t.jiraKey && <a href={t.jiraUrl} target="_blank" rel="noreferrer">{t.jiraKey} <Icon.External size={11} /></a>}
-                          {t.jobId ? <button className="rbtn" onClick={() => { onOpenJob(t.jobId!); onClose(); }}>Open session</button>
-                            : t.kind === "site" && !t.dismissed && <button className="rbtn" disabled={busy === "s:" + t.id} onClick={() => void session(t)}>{busy === "s:" + t.id ? "Starting…" : "Start session"}</button>}
-                          <button className="rbtn ghost" title={t.dismissed ? "Bring back" : "Set aside"} onClick={() => void dismiss(t)}>{t.dismissed ? "Restore" : "Set aside"}</button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="docs-cards">
+                  {tasks.map((t) => (
+                    <div key={t.id} className={`docs-card${t.dismissed ? " ad-off" : ""}${t.jobStatus ? ` st-${t.jobStatus}` : ""}`}>
+                      <div className="docs-card-top">
+                        {canPick(t) && (
+                          <input type="checkbox" aria-label={`Pick ${t.title}`} checked={picked.has(t.id)}
+                            onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(t.id); else n.delete(t.id); setPicked(n); }} />
+                        )}
+                        <span className={`docs-kind ${t.kind}`}>{t.kind === "site" ? "Site" : "Ticket"}</span>
+                        {t.frequency && <span className="dim small">{t.frequency}</span>}
+                        {t.priority === "high" && <span className="docs-high">high</span>}
+                        <span className="grow" />
+                        {t.jobStatus && <span className={`pill ${t.jobStatus}`}>{(t.jobStatus === "running" || t.jobStatus === "queued") && <span className="spin" />}{t.jobStatus}</span>}
+                      </div>
+                      <div className="docs-card-title">{t.title}</div>
+                      {t.detail && <div className="docs-card-detail">{t.detail}</div>}
+                      {t.source && <div className="docs-quote">“{t.source}”</div>}
+                      <div className="docs-card-foot">
+                        {t.jiraKey && <a href={t.jiraUrl} target="_blank" rel="noreferrer">{t.jiraKey} <Icon.External size={11} /></a>}
+                        {t.jobId ? (
+                          <button className="rbtn" onClick={() => { onOpenJob(t.jobId!); onClose(); }}>Open session &amp; browser</button>
+                        ) : t.kind === "site" && !t.dismissed ? (
+                          <button className="rbtn" disabled={busy === "s:" + t.id} onClick={() => void session(t)}>{busy === "s:" + t.id ? "Starting…" : "Run task"}</button>
+                        ) : null}
+                        <span className="grow" />
+                        <button className="rbtn ghost" title={t.dismissed ? "Bring back" : "Set aside"} onClick={() => void dismiss(t)}>{t.dismissed ? "Restore" : "Set aside"}</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
                 <p className="muted small">Read by {doc.analysis.model} in {Math.round(doc.analysis.ms / 1000)}s · uploaded by {doc.uploadedBy}.
                   {" "}<button className="fd-link" onClick={() => void api.reanalyseDocument(doc.id).then(() => { setOpenId(""); setTimeout(() => setOpenId(doc.id), 50); })}>Read again</button>
                   {" · "}<button className="fd-link danger" onClick={() => void remove()}>Delete</button></p>

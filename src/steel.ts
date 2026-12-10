@@ -1,0 +1,201 @@
+import { secrets } from "./secrets.js";
+import { log } from "./usage.js";
+
+/**
+ * Steel Browser fleet integration (`steel-dev/steel-browser`).
+ *
+ * When configured (via STEEL_API_URL in .env or Settings -> Browser -> Steel Browser),
+ * each concurrent Livecrafts job receives an isolated remote Chromium container session
+ * with:
+ *   - `wsUrl` for Playwright `chromium.connectOverCDP(...)`
+ *   - `debugUrl` for embedding the real-time interactive Live View iframe in the UI
+ *   - automatic session cleanup when the job stops or closes.
+ */
+
+export interface SteelSession {
+  id: string;
+  wsUrl: string;
+  debugUrl: string;
+  viewerUrl?: string;
+  createdAt: string;
+}
+
+const activeSessions = new Map<string, SteelSession>();
+
+export function steelConfig() {
+  const saved = secrets.steelSettings();
+  const apiUrl = (process.env.STEEL_API_URL || saved.apiUrl || "").trim().replace(/\/+$/, "");
+  const apiKey = (process.env.STEEL_API_KEY || saved.apiKey || "").trim();
+  const source: "env" | "saved" | "none" = process.env.STEEL_API_URL
+    ? "env"
+    : saved.apiUrl
+      ? "saved"
+      : "none";
+  return {
+    configured: !!apiUrl,
+    apiUrl,
+    hasApiKey: !!apiKey,
+    apiKey,
+    useProxy: saved.useProxy ?? false,
+    solveCaptcha: saved.solveCaptcha ?? false,
+    source,
+  };
+}
+
+function headers(apiKey: string): Record<string, string> {
+  const h: Record<string, string> = { "Content-Type": "application/json" };
+  if (apiKey) h["Steel-Api-Key"] = apiKey;
+  return h;
+}
+
+/** Check whether the Steel Browser container/API is reachable right now. */
+export async function steelHealth(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  apiUrl?: string;
+  source: "env" | "saved" | "none";
+  activeSessions: number;
+  error?: string;
+}> {
+  const cfg = steelConfig();
+  if (!cfg.configured) {
+    return { configured: false, connected: false, source: cfg.source, activeSessions: activeSessions.size };
+  }
+  try {
+    const res = await fetch(`${cfg.apiUrl}/v1/health`, {
+      headers: cfg.apiKey ? { "Steel-Api-Key": cfg.apiKey } : undefined,
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) {
+      return {
+        configured: true,
+        connected: false,
+        apiUrl: cfg.apiUrl,
+        source: cfg.source,
+        activeSessions: activeSessions.size,
+        error: `HTTP ${res.status}`,
+      };
+    }
+    return {
+      configured: true,
+      connected: true,
+      apiUrl: cfg.apiUrl,
+      source: cfg.source,
+      activeSessions: activeSessions.size,
+    };
+  } catch (e) {
+    return {
+      configured: true,
+      connected: false,
+      apiUrl: cfg.apiUrl,
+      source: cfg.source,
+      activeSessions: activeSessions.size,
+      error: (e as Error).message,
+    };
+  }
+}
+
+function normalizeWsUrl(apiUrl: string, rawWs: string | undefined, sessionId: string, apiKey: string): string {
+  const base = new URL(apiUrl);
+  const wsProto = base.protocol === "https:" ? "wss:" : "ws:";
+  if (rawWs && /^wss?:\/\//i.test(rawWs)) {
+    const u = new URL(rawWs);
+    if (u.hostname === "0.0.0.0" || u.hostname === "127.0.0.1" || u.hostname === "localhost") {
+      u.hostname = base.hostname;
+      if (!u.port && base.port) u.port = base.port;
+    }
+    if (apiKey && !u.searchParams.has("apiKey")) u.searchParams.set("apiKey", apiKey);
+    return u.href;
+  }
+  const q = new URLSearchParams({ sessionId });
+  if (apiKey) q.set("apiKey", apiKey);
+  return `${wsProto}//${base.host}/?${q.toString()}`;
+}
+
+function normalizeDebugUrl(apiUrl: string, rawDebug: string | undefined, sessionId: string): string {
+  if (rawDebug && /^https?:\/\//i.test(rawDebug)) {
+    try {
+      const base = new URL(apiUrl);
+      const u = new URL(rawDebug);
+      if (u.hostname === "0.0.0.0" || (u.hostname === "localhost" && base.hostname !== "localhost")) {
+        u.hostname = base.hostname;
+      }
+      return u.href;
+    } catch {
+      return rawDebug;
+    }
+  }
+  return `${apiUrl}/v1/sessions/${encodeURIComponent(sessionId)}/debug`;
+}
+
+export function getSteelSession(sessionKey: string): SteelSession | null {
+  return activeSessions.get(sessionKey) ?? null;
+}
+
+/** Create (or reuse) an isolated Steel Browser session for one concurrent Livecrafts sessionKey. */
+export async function ensureSteelSession(
+  sessionKey: string,
+  opts: { width?: number; height?: number; userAgent?: string } = {},
+): Promise<SteelSession | null> {
+  const existing = activeSessions.get(sessionKey);
+  if (existing) return existing;
+  const cfg = steelConfig();
+  if (!cfg.configured) return null;
+
+  const body: Record<string, unknown> = {
+    dimensions: { width: opts.width ?? 1366, height: opts.height ?? 850 },
+    ...(opts.userAgent ? { userAgent: opts.userAgent } : {}),
+    ...(cfg.useProxy ? { useProxy: true } : {}),
+    ...(cfg.solveCaptcha ? { solveCaptcha: true } : {}),
+  };
+
+  const res = await fetch(`${cfg.apiUrl}/v1/sessions`, {
+    method: "POST",
+    headers: headers(cfg.apiKey),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Steel session create failed (${res.status}): ${errText.slice(0, 200)}`);
+  }
+  const data = (await res.json()) as any;
+  const id = String(data.id ?? data.sessionId ?? "");
+  if (!id) throw new Error("Steel returned a session without an id.");
+
+  const session: SteelSession = {
+    id,
+    wsUrl: normalizeWsUrl(cfg.apiUrl, data.websocketUrl ?? data.wsUrl, id, cfg.apiKey),
+    debugUrl: normalizeDebugUrl(cfg.apiUrl, data.debugUrl ?? data.sessionViewerUrl, id),
+    viewerUrl: data.sessionViewerUrl ? normalizeDebugUrl(cfg.apiUrl, data.sessionViewerUrl, id) : undefined,
+    createdAt: new Date().toISOString(),
+  };
+  activeSessions.set(sessionKey, session);
+  log("info", "steel session created", { sessionKey, steelSessionId: id, debugUrl: session.debugUrl });
+  return session;
+}
+
+/** Release a Steel Browser session cleanly so container resources are reclaimed immediately. */
+export async function releaseSteelSession(sessionKey: string): Promise<void> {
+  const s = activeSessions.get(sessionKey);
+  if (!s) return;
+  activeSessions.delete(sessionKey);
+  const cfg = steelConfig();
+  if (!cfg.configured) return;
+  try {
+    const r = await fetch(`${cfg.apiUrl}/v1/sessions/${encodeURIComponent(s.id)}/release`, {
+      method: "POST",
+      headers: headers(cfg.apiKey),
+      signal: AbortSignal.timeout(6_000),
+    });
+    if (!r.ok) {
+      await fetch(`${cfg.apiUrl}/v1/sessions/${encodeURIComponent(s.id)}`, {
+        method: "DELETE",
+        headers: headers(cfg.apiKey),
+        signal: AbortSignal.timeout(6_000),
+      }).catch(() => {});
+    }
+  } catch {
+    /* ignore cleanup errors */
+  }
+}

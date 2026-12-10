@@ -15,6 +15,7 @@ import { createApp } from "../src/server.js";
 import { JsonStore } from "../src/store.js";
 import { webSearch } from "../src/net.js";
 import { createLivecraftsMcpServer } from "../src/mcpServer.js";
+import { config } from "../src/config.js";
 
 /**
  * Harness v2 checks: role-gated full access, plugin lifecycle approvals, Figma URL reader,
@@ -273,9 +274,83 @@ try {
       assert.equal(bgRes.status, 200);
       const bgJson: any = await bgRes.json();
       assert.ok(Array.isArray(bgJson.jobs));
+
+      const prevDir = config.dataDir;
+      config.dataDir = dir;
+      try {
+        const putRes = await fetch(`${base}/integrations/full-access`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: true }),
+        });
+        assert.equal(putRes.status, 200);
+        const putJson: any = await putRes.json();
+        assert.equal(putJson.enabled, true);
+
+        const healthRes = await fetch(`${base}/health`);
+        const healthJson: any = await healthRes.json();
+        assert.equal(healthJson.fullAccess, true);
+
+        const mcpPut = await fetch(`${base}/integrations/mcp`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: "figma_test", name: "Figma Test", transport: "http", url: "https://mcp.figma.com/mcp", enabled: false }),
+        });
+        assert.equal(mcpPut.status, 200);
+        const mcpGet = await fetch(`${base}/integrations/mcp`);
+        const mcpList: any = await mcpGet.json();
+        assert.ok(mcpList.servers.some((x: any) => x.id === "figma_test"));
+        assert.ok(Array.isArray(mcpList.presets) && mcpList.presets.length >= 5);
+
+        const vPut = await fetch(`${base}/integrations/voice`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sttProvider: "groq", ttsSpeed: 1.2 }),
+        });
+        assert.equal(vPut.status, 200);
+
+        const imgPut = await fetch(`${base}/integrations/image`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: "gemini", quality: "high" }),
+        });
+        assert.equal(imgPut.status, 200);
+
+        const figPut = await fetch(`${base}/integrations/figma`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ trialLimit: 5, cacheTtlMinutes: 20 }),
+        });
+        assert.equal(figPut.status, 200);
+
+        const steelPut = await fetch(`${base}/integrations/steel`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiUrl: "http://127.0.0.1:3999" }),
+        });
+        assert.equal(steelPut.status, 200);
+      } finally {
+        config.dataDir = prevDir;
+      }
     } finally {
       await new Promise<void>((res) => app.close(() => res()));
     }
+  });
+
+  await check("browser_hover/select/press, wp-woocommerce skill & dynamic skill save work", async () => {
+    const ownerTools = Object.keys(makeTools(bridge, files, { role: "owner", siteFiles: fakeSf, skills: new (await import("../src/skills.js")).Skills(dir) }));
+    assert.ok(ownerTools.includes("browser_hover"));
+    assert.ok(ownerTools.includes("browser_select"));
+    assert.ok(ownerTools.includes("browser_press"));
+
+    const { Skills } = await import("../src/skills.js");
+    const defaultSkills = new Skills().list().map((s) => s.name);
+    assert.ok(defaultSkills.includes("wp-woocommerce"));
+    assert.ok(defaultSkills.includes("wp-seo-and-ops"));
+
+    const tempSkills = new Skills(path.join(dir, "dyn-skills"));
+    tempSkills.saveDynamic("wp-test-plugin", "Test Plugin", "Dynamic guide", "## Usage\nCall wp_rest_read.");
+    assert.match(tempSkills.load("wp-test-plugin").content, /Dynamic guide|Test Plugin/);
   });
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });

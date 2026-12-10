@@ -47,9 +47,14 @@ const GUIDE: Record<string, { blurb: string; steps: string[]; link?: { href: str
     link: { href: "https://openrouter.ai/keys", label: "openrouter.ai → Keys" },
   },
   gateway: {
-    blurb: "Vercel's gateway in front of several vendors, with its own usage dashboard.",
-    steps: ["Open the Vercel dashboard → AI Gateway → API keys", "Create a key and copy it", "Paste it below and press “Save & test”"],
+    blurb: "Single API key for multiple models (Claude, GPT, Gemini, Grok) through Vercel AI Gateway with unified usage & billing.",
+    steps: ["Open Vercel Dashboard → AI Gateway → API keys", "Create a key and paste it below", "Pick any vendor/model like anthropic/claude-sonnet-5.5 or openai/gpt-5.5"],
     link: { href: "https://vercel.com/dashboard", label: "vercel.com → AI Gateway → API keys" },
+  },
+  google: {
+    blurb: "Google Gemini models for chat, vision, and image generation/editing (GEMINI_API_KEY).",
+    steps: ["Open Google AI Studio → Get API key", "Create and copy the key", "Paste it below and press “Save & test”"],
+    link: { href: "https://aistudio.google.com/apikey", label: "aistudio.google.com → API keys" },
   },
   custom: {
     blurb: "Anything that speaks the OpenAI API, including a model running on your own machine. Nothing is sent to a vendor and there is usually no key.",
@@ -72,8 +77,8 @@ const LOCAL_PRESETS: { name: string; baseUrl: string; model: string; note: strin
   { name: "LiteLLM", baseUrl: "http://localhost:4000/v1", model: "gpt-4o-mini", note: "litellm --config …" },
 ];
 
-/** Claude first, then the paid APIs, then the ones that stand in front of others, then your own machine. */
-const ORDER = ["claudecli", "anthropic", "openai", "groq", "openrouter", "gateway", "custom"];
+/** Gateway (single multi-model key) & Claude first, then individual APIs, then local servers. */
+const ORDER = ["gateway", "claudecli", "anthropic", "openai", "google", "groq", "openrouter", "custom"];
 const rank = (id: string) => { const i = ORDER.indexOf(id); return i === -1 ? ORDER.length : i; };
 
 export function ConnectionsSection() {
@@ -157,9 +162,28 @@ export function ConnectionsSection() {
       </div>
 
       <div className="int-facts">
-        <div><span>Default model</span><b><code>{def || "…"}</code> <small className="muted">(LC_MODEL in the backend .env)</small></b></div>
+        <div style={{ gridColumn: "1 / -1" }}>
+          <span>Default model (across chats &amp; background tasks)</span>
+          <div style={{ display: "flex", gap: 8, marginTop: 4, alignItems: "center", flexWrap: "wrap" }}>
+            <select
+              value={def}
+              onChange={(e) => {
+                const next = e.target.value;
+                setDef(next);
+                void api.saveDefaultModel(next).then(() => setMsg({ id: "", ok: true, text: `Default model updated to ${next}` })).catch((err) => setMsg({ id: "", ok: false, text: (err as Error).message }));
+              }}
+              style={{ flex: 1, minWidth: 220 }}
+            >
+              {def && !(providers ?? []).some((p) => p.models.some((m) => `${p.id}:${m}` === def)) && <option value={def}>{def}</option>}
+              {(providers ?? []).filter((p) => p.ready).flatMap((p) =>
+                p.models.map((m) => <option key={`${p.id}:${m}`} value={`${p.id}:${m}`}>{p.name} — {m}</option>),
+              )}
+            </select>
+            <code>{def || "…"}</code>
+          </div>
+        </div>
         <div><span>Per site</span><b>WordPress → Settings → Livecrafts Assistant, as <code>provider:model</code></b></div>
-        <div><span>Where this lives</span><b>This backend only - the chat widget never shows keys or this screen</b></div>
+        <div><span>Key security</span><b>Stored on backend only — never exposed to browser clients</b></div>
       </div>
 
       <div className="conn-grid">

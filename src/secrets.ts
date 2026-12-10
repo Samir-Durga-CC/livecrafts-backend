@@ -11,7 +11,69 @@ export type ProviderId = "openai" | "anthropic" | "claudecli" | "openrouter" | "
 interface ProviderSecret { apiKey?: string; baseUrl?: string; /** Extra model names the person added for this provider (beyond the built-in examples). */ models?: string[] }
 /** A person's Jira Cloud connection (jira.ts): kept here, on the backend only, never sent back to a browser. */
 interface JiraSecret { siteUrl: string; email: string; token: string; accountName?: string; connectedAt?: string }
-interface Secrets { hostingerToken?: string; pagespeedKey?: string; connectorTokenHash?: string; jira?: Record<string, JiraSecret>; providers?: Partial<Record<ProviderId, ProviderSecret>>; sites?: Record<string, { secret?: string }> }
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: "http" | "sse" | "stdio";
+  enabled: boolean;
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  description?: string;
+}
+
+export interface VoiceSettings {
+  sttProvider?: "auto" | "openai" | "groq" | "browser";
+  sttModel?: string;
+  sttLanguage?: string;
+  ttsProvider?: "auto" | "openai" | "browser";
+  ttsModel?: string;
+  ttsVoice?: string;
+  ttsSpeed?: number;
+  realtimeEnabled?: boolean;
+  realtimeModel?: string;
+  realtimeVoice?: string;
+  vadMode?: "semantic" | "server";
+}
+
+export interface ImageSettings {
+  provider?: "auto" | "openai" | "gemini";
+  openaiModel?: string;
+  geminiModel?: string;
+  quality?: "low" | "medium" | "high";
+}
+
+export interface FigmaSettings {
+  token?: string;
+  trialLimit?: number;
+  trialUsed?: Record<string, number>;
+  cacheTtlMinutes?: number;
+}
+
+export interface SteelSettings {
+  apiUrl?: string;
+  apiKey?: string;
+  useProxy?: boolean;
+  solveCaptcha?: boolean;
+}
+
+interface Secrets {
+  hostingerToken?: string;
+  pagespeedKey?: string;
+  connectorTokenHash?: string;
+  fullAccess?: boolean;
+  defaultModel?: string;
+  jira?: Record<string, JiraSecret>;
+  providers?: Partial<Record<ProviderId, ProviderSecret>>;
+  sites?: Record<string, { secret?: string }>;
+  mcpServers?: McpServerConfig[];
+  voice?: VoiceSettings;
+  image?: ImageSettings;
+  figma?: FigmaSettings;
+  steel?: SteelSettings;
+}
 const file = () => path.join(config.dataDir, "secrets.json");
 
 function read(): Secrets { try { return JSON.parse(fs.readFileSync(file(), "utf8")); } catch { return {}; } }
@@ -44,6 +106,76 @@ export const secrets = {
   jira(who: string): JiraSecret | null { return read().jira?.[who] ?? null; },
   setJira(who: string, c: JiraSecret | null) { const s = read(); s.jira ??= {}; if (c) s.jira[who] = c; else delete s.jira[who]; write(s); },
   setConnectorTokenHash(h: string) { const s = read(); if (h) s.connectorTokenHash = h; else delete s.connectorTokenHash; write(s); },
+
+  /** Runtime Full-Access Mode (defaults to enabled unless LC_FULL_ACCESS=0 or explicitly turned off in data/secrets.json). */
+  fullAccess(): boolean {
+    if (process.env.LC_FULL_ACCESS === "1") return true;
+    if (process.env.LC_FULL_ACCESS === "0") return false;
+    return read().fullAccess ?? true;
+  },
+  fullAccessSource(): "env" | "saved" | "default" {
+    return process.env.LC_FULL_ACCESS === "1" || process.env.LC_FULL_ACCESS === "0" ? "env"
+      : typeof read().fullAccess === "boolean" ? "saved" : "default";
+  },
+  setFullAccess(enabled: boolean) {
+    const s = read();
+    s.fullAccess = enabled;
+    write(s);
+  },
+
+  defaultModel(): string {
+    return (read().defaultModel || process.env.LC_MODEL || "gpt-5.5").trim();
+  },
+  setDefaultModel(m: string) {
+    const s = read();
+    const clean = m.trim();
+    if (clean) s.defaultModel = clean; else delete s.defaultModel;
+    write(s);
+  },
+
+  mcpServers(): McpServerConfig[] {
+    const saved = read().mcpServers ?? [];
+    if (!process.env.LC_MCP_SERVERS) return saved;
+    try {
+      const parsed = JSON.parse(process.env.LC_MCP_SERVERS);
+      if (Array.isArray(parsed)) {
+        const ids = new Set(saved.map((x) => x.id));
+        return [...saved, ...parsed.filter((x) => x?.id && !ids.has(x.id))];
+      }
+    } catch { /* ignore invalid LC_MCP_SERVERS */ }
+    return saved;
+  },
+  saveMcpServers(list: McpServerConfig[]) {
+    const s = read();
+    s.mcpServers = list;
+    write(s);
+  },
+
+  voiceSettings(): VoiceSettings { return read().voice ?? {}; },
+  setVoiceSettings(v: VoiceSettings) { const s = read(); s.voice = { ...s.voice, ...v }; write(s); },
+
+  imageSettings(): ImageSettings { return read().image ?? {}; },
+  setImageSettings(v: ImageSettings) { const s = read(); s.image = { ...s.image, ...v }; write(s); },
+
+  figmaSettings(): FigmaSettings { return read().figma ?? {}; },
+  setFigmaSettings(v: FigmaSettings) { const s = read(); s.figma = { ...s.figma, ...v }; write(s); },
+  figmaToken(): string { return (process.env.FIGMA_TOKEN || read().figma?.token || "").trim(); },
+  figmaSource(): "env" | "saved" | "none" { return process.env.FIGMA_TOKEN ? "env" : read().figma?.token ? "saved" : "none"; },
+  consumeFigmaTrial(who: string): { allowed: boolean; used: number; limit: number } {
+    const s = read();
+    const limit = s.figma?.trialLimit ?? Number(process.env.LC_FIGMA_TRIAL_LIMIT ?? 10);
+    const key = who || "_default";
+    const used = s.figma?.trialUsed?.[key] ?? 0;
+    if (limit > 0 && used >= limit) return { allowed: false, used, limit };
+    s.figma ??= {};
+    s.figma.trialUsed ??= {};
+    s.figma.trialUsed[key] = used + 1;
+    write(s);
+    return { allowed: true, used: used + 1, limit };
+  },
+
+  steelSettings(): SteelSettings { return read().steel ?? {}; },
+  setSteelSettings(v: SteelSettings) { const s = read(); s.steel = { ...s.steel, ...v }; write(s); },
 
   /** The secret a connected site signs its widget tokens with (POST /livecrafts/v1/connect). */
   siteSecret(siteId: string): string { return read().sites?.[siteId]?.secret || ""; },

@@ -52,7 +52,9 @@ export interface JobEvent {
     | "change_update"
     | "browser_frame"
     | "subagent_start"
+    | "subagent_log"
     | "subagent_end"
+    | "bg_log"
     | "terminal_output";
   data: Record<string, unknown>;
 }

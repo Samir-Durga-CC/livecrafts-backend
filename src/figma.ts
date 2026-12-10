@@ -1,11 +1,17 @@
 import type { FileStore } from "./files.js";
+import { secrets } from "./secrets.js";
 
 /**
- * Lightweight Figma REST API reader for design-to-WordPress builds.
- * Requires FIGMA_TOKEN in the environment (Personal Access Token from Figma → Account Settings).
+ * Figma REST API reader with response caching and optional free-trial quota.
+ * Supports:
+ *   - Backend shared FIGMA_TOKEN with per-tenant/site free-trial reads
+ *   - User/tenant's own Figma Personal Access Token saved via Settings -> Design (Figma)
+ *   - Response caching (by fileKey + nodeId) to avoid hitting Figma Starter/Free rate limits
  */
 
 export interface FigmaRef { fileKey: string; nodeId?: string }
+
+const cache = new Map<string, { at: number; data: any }>();
 
 export function parseFigmaUrl(raw: string): FigmaRef {
   let u: URL;
@@ -42,19 +48,51 @@ function summarizeNode(node: any, depth = 0, colors = new Set<string>(), fonts =
   return out;
 }
 
-export async function readFigma(url: string, opts: { token?: string; files?: FileStore; fetchImpl?: typeof fetch } = {}) {
-  const token = (opts.token ?? process.env.FIGMA_TOKEN ?? "").trim();
+export async function readFigma(
+  url: string,
+  opts: { token?: string; files?: FileStore; fetchImpl?: typeof fetch; trialActor?: string } = {},
+) {
+  const token = (opts.token ?? secrets.figmaToken()).trim();
   if (!token) {
-    return { ok: false, error: "FIGMA_TOKEN is not configured on the backend. Add a Figma Personal Access Token to .env (FIGMA_TOKEN=...) to read Figma designs." };
+    return {
+      ok: false,
+      error: "FIGMA_TOKEN is not configured. Add your Figma Personal Access Token in Settings → Design & Image → Figma (or .env FIGMA_TOKEN).",
+    };
   }
-  const f = opts.fetchImpl ?? fetch;
+
   const { fileKey, nodeId } = parseFigmaUrl(url);
+  const cfg = secrets.figmaSettings();
+  const ttlMs = Math.max(1, cfg.cacheTtlMinutes ?? 15) * 60_000;
+  const cacheKey = `${fileKey}|${nodeId ?? ""}`;
+  const hit = cache.get(cacheKey);
+  if (hit && Date.now() - hit.at < ttlMs) {
+    return { ...hit.data, cached: true };
+  }
+
+  // Limited trial tracking when sharing the backend .env token (no custom user token saved).
+  let trialInfo: { used: number; limit: number } | undefined;
+  if (!opts.token && secrets.figmaSource() === "env" && (cfg.trialLimit ?? 0) > 0) {
+    const t = secrets.consumeFigmaTrial(opts.trialActor || "_default");
+    if (!t.allowed) {
+      return {
+        ok: false,
+        error: `Figma free trial limit reached (${t.used}/${t.limit} reads). Add your own Figma Personal Access Token in Settings → Design & Image → Figma to continue.`,
+      };
+    }
+    trialInfo = { used: t.used, limit: t.limit };
+  }
+
+  const f = opts.fetchImpl ?? fetch;
   const headers = { "X-Figma-Token": token };
 
   const apiPath = nodeId
     ? `https://api.figma.com/v1/files/${fileKey}/nodes?ids=${encodeURIComponent(nodeId)}&depth=5`
     : `https://api.figma.com/v1/files/${fileKey}?depth=3`;
   const res = await f(apiPath, { headers, signal: AbortSignal.timeout(25_000) });
+  if (res.status === 429) {
+    const retry = res.headers.get("retry-after");
+    throw new Error(`Figma API rate limit reached (429)${retry ? ` — retry after ${retry}s` : ""}. Free/Starter Figma keys are rate-limited; try a specific node-id URL or wait before retrying.`);
+  }
   if (!res.ok) throw new Error(`Figma API error (HTTP ${res.status}): ${(await res.text().catch(() => "")).slice(0, 200)}`);
   const data: any = await res.json();
 
@@ -78,7 +116,7 @@ export async function readFigma(url: string, opts: { token?: string; files?: Fil
     }
   }
 
-  return {
+  const out = {
     ok: true,
     fileKey,
     nodeId: nodeId ?? null,
@@ -86,6 +124,9 @@ export async function readFigma(url: string, opts: { token?: string; files?: Fil
     colors: [...colors].slice(0, 20),
     fonts: [...fonts].slice(0, 15),
     tree,
+    ...(trialInfo ? { trial: trialInfo } : {}),
     ...(imageForModel ? { imageForModel, imageCaption: `Figma render (${data?.name ?? fileKey})` } : {}),
   };
+  cache.set(cacheKey, { at: Date.now(), data: out });
+  return out;
 }

@@ -89,10 +89,19 @@ export interface BrowserFrame {
   viewport?: { w: number; h: number };
   scrollY?: number;
   scrollHeight?: number;
-  action?: "open" | "click" | "fill" | "scroll" | "viewport" | "screenshot";
+  action?: "open" | "hover" | "click" | "fill" | "scroll" | "viewport" | "screenshot";
   click?: { x?: number; y?: number; width?: number; height?: number; selector?: string };
   label?: string;
   device?: string;
+  liveViewUrl?: string;
+}
+
+export interface SubagentLog {
+  ts: string;
+  level: string;
+  tool?: string;
+  message: string;
+  ms?: number;
 }
 
 export interface SubagentRun {
@@ -104,6 +113,71 @@ export interface SubagentRun {
   summary?: string;
   ms?: number;
   toolsUsed?: string[];
+  logs?: SubagentLog[];
+  error?: string;
+}
+
+export interface BackgroundLogEntry {
+  seq: number;
+  ts: string;
+  level: string;
+  message: string;
+}
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: "http" | "sse" | "stdio";
+  enabled: boolean;
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  description?: string;
+  hasHeaders?: boolean;
+  hasEnv?: boolean;
+}
+
+export interface McpPreset {
+  id: string;
+  name: string;
+  transport: "http" | "sse" | "stdio";
+  description: string;
+  url?: string;
+  command?: string;
+  args?: string[];
+  headersHint?: Record<string, string>;
+  envHint?: Record<string, string>;
+}
+
+export interface VoiceSettings {
+  sttProvider?: "auto" | "openai" | "groq" | "browser";
+  sttModel?: string;
+  sttLanguage?: string;
+  ttsProvider?: "auto" | "openai" | "browser";
+  ttsModel?: string;
+  ttsVoice?: string;
+  ttsSpeed?: number;
+  realtimeEnabled?: boolean;
+  realtimeModel?: string;
+  realtimeVoice?: string;
+  vadMode?: "semantic" | "server";
+}
+
+export interface ImageSettings {
+  provider?: "auto" | "openai" | "gemini";
+  openaiModel?: string;
+  geminiModel?: string;
+  quality?: "low" | "medium" | "high";
+}
+
+export interface SteelHealth {
+  configured: boolean;
+  connected: boolean;
+  apiUrl?: string;
+  source: "env" | "saved" | "none";
+  activeSessions: number;
   error?: string;
 }
 
@@ -187,7 +261,7 @@ export interface JiraStatus { connected: boolean; siteUrl?: string; email?: stri
 /* ---------------------------------------------------------------- documents (an AMC and friends) */
 export interface DocTask {
   id: string; title: string; detail: string; kind: "site" | "ticket"; frequency: string; priority: "low" | "medium" | "high"; source: string;
-  jiraKey?: string; jiraUrl?: string; jobId?: string; dismissed?: boolean;
+  jiraKey?: string; jiraUrl?: string; jobId?: string; jobStatus?: JobStatus; dismissed?: boolean;
 }
 export interface DocBrief {
   id: string; projectId: string; filename: string; bytes: number; status: "reading" | "analysing" | "ready" | "failed"; error?: string;

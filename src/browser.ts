@@ -7,6 +7,7 @@ import { assertPublic } from "./net.js";
 import { newId } from "./store.js";
 import { connector } from "./connector.js";
 import { measureComponent, type ComponentReport } from "./library/check.js";
+import { ensureSteelSession, getSteelSession, releaseSteelSession } from "./steel.js";
 
 /**
  * A real browser for the agent (headless Edge/Chrome already on the machine via playwright-core - no download).
@@ -545,8 +546,79 @@ export async function toWebp(buf: Buffer, mime: string): Promise<Buffer | null> 
 
 /**
  * Scrape an external public reference URL using Playwright (rendered DOM, sections, palette, typography, text).
+ * Includes stealth browser args and an HTTP / Markdown reader fallback when a site shows a bot challenge.
  * Protected against SSRF via assertPublic().
  */
+const STEALTH_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+
+async function scrapeFallback(u: URL): Promise<any> {
+  // First try direct HTML fetch (many WAFs allow standard fetch even when headless Chromium is flagged).
+  const res = await fetch(u.href, {
+    headers: { "User-Agent": STEALTH_UA, Accept: "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9" },
+    redirect: "follow",
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  const html = res?.ok ? await res.text().catch(() => "") : "";
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = (titleMatch?.[1] ?? "").replace(/\s+/g, " ").trim();
+  const stripped = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (stripped.length > 200 && !CHALLENGE.test(title + " " + stripped.slice(0, 600))) {
+    const headings = [...html.matchAll(/<(h[1-3])[^>]*>([\s\S]*?)<\/\1>/gi)].slice(0, 25).map((m) => ({
+      tag: m[1].toLowerCase(),
+      text: m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200),
+    })).filter((h) => h.text);
+    return {
+      ok: true,
+      via: "http-fallback",
+      url: res?.url || u.href,
+      title,
+      description: html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i)?.[1] ?? "",
+      fonts: [],
+      colors: [],
+      headings,
+      sections: [],
+      links: [],
+      bodyText: stripped.slice(0, 12_000),
+    };
+  }
+
+  // Reader fallback (r.jina.ai) when the origin blocks direct requests with a JS/WAF challenge.
+  const reader = await fetch(`https://r.jina.ai/${u.href}`, {
+    headers: { Accept: "text/plain", "User-Agent": STEALTH_UA },
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => null);
+  if (reader?.ok) {
+    const text = (await reader.text().catch(() => "")).trim();
+    if (text.length > 100) {
+      const rTitle = text.match(/^Title:\s*(.+)$/m)?.[1]?.trim() ?? title;
+      const headings = [...text.matchAll(/^(#{1,3})\s+(.+)$/gm)].slice(0, 25).map((m) => ({
+        tag: `h${m[1].length}`,
+        text: m[2].trim().slice(0, 200),
+      }));
+      return {
+        ok: true,
+        via: "reader-fallback",
+        url: u.href,
+        title: rTitle,
+        description: "",
+        fonts: [],
+        colors: [],
+        headings,
+        sections: [],
+        links: [],
+        bodyText: text.slice(0, 12_000),
+      };
+    }
+  }
+  throw new Error(`Could not bypass bot protection on ${u.origin}. Try configuring Steel Browser (with proxy/captcha) or Firecrawl MCP in Settings.`);
+}
+
 export async function scrapeExternalUrl(url: string) {
   let u: URL;
   try { u = new URL(url.trim()); } catch { throw new Error("Provide a valid http(s) URL."); }
@@ -558,14 +630,22 @@ export async function scrapeExternalUrl(url: string) {
     if (e instanceof NoLocalBrowserError && connector.hasBrowser()) {
       return await connector.browserCmd("scrapeUrl", { url: u.href });
     }
-    throw e;
+    return await scrapeFallback(u);
   }
-  const ctx = await b.newContext({ viewport: DEVICES.desktop });
-  await ctx.addInitScript("window.__name = window.__name || ((f) => f);");
+  const ctx = await b.newContext({
+    viewport: DEVICES.desktop,
+    userAgent: STEALTH_UA,
+    locale: "en-US",
+    extraHTTPHeaders: { "Accept-Language": "en-US,en;q=0.9" },
+  });
+  await ctx.addInitScript("window.__name = window.__name || ((f) => f); Object.defineProperty(navigator, 'webdriver', { get: () => undefined });");
   try {
     const page = await ctx.newPage();
     await page.goto(u.href, { waitUntil: "domcontentloaded", timeout: 25_000 });
     await page.waitForTimeout(1200);
+    if (await isChallenge(page)) {
+      return await scrapeFallback(u);
+    }
     return await page.evaluate(() => {
       const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
       const headings = [...document.querySelectorAll("h1,h2,h3")].slice(0, 30).map((h) => ({ tag: h.tagName.toLowerCase(), text: text(h).slice(0, 200) })).filter((h) => h.text);
@@ -597,6 +677,8 @@ export async function scrapeExternalUrl(url: string) {
         bodyText: (document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 12_000),
       };
     });
+  } catch {
+    return await scrapeFallback(u);
   } finally { await ctx.close().catch(() => {}); }
 }
 
@@ -636,8 +718,144 @@ export async function screenshotExternalUrl(url: string, device: Device = "deskt
  * (e.g. wp-admin pages or web apps that have no REST/CLI equivalent). External hosts are SSRF-checked via
  * assertPublic(); the connected WordPress site's own origin is always permitted.
  */
-const interactiveSessions = new Map<string, { ctx: BrowserContext; page: Page }>();
+interface InteractiveSession {
+  ctx: BrowserContext;
+  page: Page;
+  authFile?: string;
+  steelDebugUrl?: string;
+  ownsBrowser?: Browser;
+  screencastDisp?: { dispose?: () => Promise<void> } | null;
+  actionsDisp?: { dispose?: () => Promise<void> } | null;
+}
+
+const interactiveSessions = new Map<string, InteractiveSession>();
 const remoteSessions = new Set<string>();
+type StreamListener = (frame: { dataBase64: string; width: number; height: number; url: string; ts: number }) => void;
+const streamListeners = new Map<string, Set<StreamListener>>();
+
+const CURSOR_OVERLAY_SCRIPT = `(() => {
+  if (window.__lcOverlayReady) return;
+  window.__lcOverlayReady = true;
+  const ensure = () => {
+    if (!document.body || document.getElementById("__lc_cursor_root")) return;
+    const style = document.createElement("style");
+    style.id = "__lc_cursor_style";
+    style.textContent = \`
+      #__lc_cursor_root { position: fixed; inset: 0; pointer-events: none; z-index: 2147483647; }
+      #__lc_hover_box { position: fixed; border: 2px solid #7c86ff; background: rgba(124,134,255,0.12); border-radius: 6px; transition: all 140ms cubic-bezier(.2,.8,.2,1); opacity: 0; box-shadow: 0 0 0 3px rgba(124,134,255,0.18); }
+      #__lc_cursor_dot { position: fixed; width: 20px; height: 20px; margin: -2px 0 0 -2px; transition: left 120ms ease-out, top 120ms ease-out; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.55)); opacity: 0; }
+      #__lc_cursor_label { position: fixed; background: rgba(14,18,26,0.92); color: #eef1f8; border: 1px solid rgba(124,134,255,0.65); padding: 2px 8px; border-radius: 999px; font: 600 11px/1.4 system-ui, sans-serif; white-space: nowrap; transition: left 120ms ease-out, top 120ms ease-out; opacity: 0; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+      @keyframes __lc_ripple_anim { 0% { transform: translate(-50%,-50%) scale(0.35); opacity: 0.95; } 100% { transform: translate(-50%,-50%) scale(2.1); opacity: 0; } }
+      .__lc_ripple { position: fixed; width: 32px; height: 32px; border-radius: 50%; border: 2.5px solid #7c86ff; background: rgba(124,134,255,0.28); animation: __lc_ripple_anim 550ms ease-out forwards; }
+    \`;
+    (document.head || document.documentElement).appendChild(style);
+    const root = document.createElement("div");
+    root.id = "__lc_cursor_root";
+    root.innerHTML = '<div id="__lc_hover_box"></div><div id="__lc_cursor_dot"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="#7c86ff" stroke="#ffffff" stroke-width="1.8" d="M4 2l15 9-6.5 1.8L10 19z"/></svg></div><div id="__lc_cursor_label"></div>';
+    document.body.appendChild(root);
+  };
+  document.addEventListener("DOMContentLoaded", ensure);
+  window.__lcMoveCursor = (x, y, box, label) => {
+    ensure();
+    const dot = document.getElementById("__lc_cursor_dot");
+    const hb = document.getElementById("__lc_hover_box");
+    const lbl = document.getElementById("__lc_cursor_label");
+    if (dot) { dot.style.opacity = "1"; dot.style.left = x + "px"; dot.style.top = y + "px"; }
+    if (hb) {
+      if (box && box.w > 0 && box.h > 0) {
+        hb.style.opacity = "1"; hb.style.left = box.x + "px"; hb.style.top = box.y + "px"; hb.style.width = box.w + "px"; hb.style.height = box.h + "px";
+      } else { hb.style.opacity = "0"; }
+    }
+    if (lbl) {
+      if (label) { lbl.textContent = label; lbl.style.opacity = "1"; lbl.style.left = Math.min(window.innerWidth - 180, x + 16) + "px"; lbl.style.top = (y + 18) + "px"; }
+      else { lbl.style.opacity = "0"; }
+    }
+  };
+  window.__lcClickRipple = (x, y) => {
+    ensure();
+    const root = document.getElementById("__lc_cursor_root");
+    if (!root) return;
+    const r = document.createElement("div");
+    r.className = "__lc_ripple";
+    r.style.left = x + "px";
+    r.style.top = y + "px";
+    root.appendChild(r);
+    setTimeout(() => r.remove(), 600);
+  };
+})();`;
+
+async function moveCursorVisually(page: Page, x: number, y: number, box?: { x: number; y: number; width: number; height: number } | null, label?: string) {
+  await page.evaluate(
+    ({ cx, cy, b, lbl }) => { (window as any).__lcMoveCursor?.(cx, cy, b, lbl); },
+    { cx: x, cy: y, b: box ? { x: box.x, y: box.y, w: box.width, h: box.height } : null, lbl: label ?? "" },
+  ).catch(() => {});
+  await page.mouse.move(x, y, { steps: 10 }).catch(() => {});
+}
+
+async function pulseClickVisually(page: Page, x: number, y: number) {
+  await page.evaluate(({ cx, cy }) => { (window as any).__lcClickRipple?.(cx, cy); }, { cx: x, cy: y }).catch(() => {});
+}
+
+async function ensureScreencast(sessionKey: string) {
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed() || sess.screencastDisp) return;
+  const listeners = streamListeners.get(sessionKey);
+  if (!listeners?.size) return;
+  const sc = (sess.page as any).screencast;
+  if (!sc?.start) return;
+  let lastEmit = 0;
+  try {
+    sess.actionsDisp = await sc.showActions?.({ cursor: "pointer", duration: 600, fontSize: 16, position: "bottom-right" }).catch(() => null);
+    sess.screencastDisp = await sc.start({
+      size: { width: 1280, height: 800 },
+      quality: 68,
+      onFrame: ({ data, viewportWidth, viewportHeight }: { data: Buffer; viewportWidth: number; viewportHeight: number }) => {
+        const now = Date.now();
+        if (now - lastEmit < 65) return; // cap ~15 fps per viewer
+        lastEmit = now;
+        const set = streamListeners.get(sessionKey);
+        if (!set?.size) return;
+        const msg = { dataBase64: data.toString("base64"), width: viewportWidth, height: viewportHeight, url: sess.page.url(), ts: now };
+        for (const fn of set) { try { fn(msg); } catch { /* ignore */ } }
+      },
+    });
+  } catch { /* screencast optional */ }
+}
+
+export function subscribeBrowserStream(sessionKey: string, listener: StreamListener): () => void {
+  let set = streamListeners.get(sessionKey);
+  if (!set) streamListeners.set(sessionKey, (set = new Set()));
+  set.add(listener);
+  void ensureScreencast(sessionKey);
+  return () => {
+    set!.delete(listener);
+    if (!set!.size) {
+      streamListeners.delete(sessionKey);
+      const sess = interactiveSessions.get(sessionKey);
+      if (sess?.screencastDisp) {
+        void sess.screencastDisp.dispose?.().catch(() => {});
+        sess.screencastDisp = null;
+      }
+      if (sess?.actionsDisp) {
+        void sess.actionsDisp.dispose?.().catch(() => {});
+        sess.actionsDisp = null;
+      }
+    }
+  };
+}
+
+export function getInteractiveSessionInfo(sessionKey: string) {
+  const sess = interactiveSessions.get(sessionKey);
+  const steel = getSteelSession(sessionKey);
+  if (!sess || sess.page.isClosed()) {
+    return { active: false, liveViewUrl: steel?.debugUrl };
+  }
+  return {
+    active: true,
+    url: sess.page.url(),
+    liveViewUrl: sess.steelDebugUrl ?? steel?.debugUrl,
+  };
+}
 
 function saveConnectorShot(pngBase64?: string): string {
   const dir = path.join(config.dataDir, "screens");
@@ -730,42 +948,85 @@ async function saveSessionAuth(sess: { ctx: BrowserContext; authFile?: string })
 
 export async function interactiveOpen(sessionKey: string, url: string, siteUrl?: string, device: Device = "desktop") {
   const u = await assertUrlAllowed(url, siteUrl);
-  let sess = interactiveSessions.get(sessionKey) as (typeof interactiveSessions extends Map<any, infer V> ? V & { authFile?: string } : any) | undefined;
+  let sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) {
     if (useRemoteSession(sessionKey)) {
       const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, ...(DEVICES[device] ?? DEVICES.desktop) });
       return normalizeRemoteSnap(res);
     }
-    let b: Browser;
-    try {
-      b = await getBrowser();
-    } catch (e) {
-      if (e instanceof NoLocalBrowserError && connector.hasBrowser()) {
-        remoteSessions.add(sessionKey);
-        const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, ...(DEVICES[device] ?? DEVICES.desktop) });
-        return normalizeRemoteSnap(res);
-      }
-      throw e;
-    }
     const authFile = authStatePath(siteUrl || u.origin);
     const hasAuth = authFile && fs.existsSync(authFile);
-    const ctx = await b.newContext({
-      viewport: DEVICES[device],
-      ignoreHTTPSErrors: true,
-      ...(hasAuth ? { storageState: authFile } : {}),
-    });
-    await ctx.addInitScript("window.__name = window.__name || ((f) => f);");
-    const page = await ctx.newPage();
-    sess = { ctx, page, authFile };
-    interactiveSessions.set(sessionKey, sess);
+    const spec = DEVICES[device] ?? DEVICES.desktop;
+
+    // 1) Prefer Steel Browser fleet (isolated Docker container + live debugUrl iframe) when configured.
+    const steel = await ensureSteelSession(sessionKey, { width: spec.width, height: spec.height, userAgent: STEALTH_UA }).catch(() => null);
+    if (steel) {
+      const steelBrowser = await chromium.connectOverCDP(steel.wsUrl);
+      const ctx = steelBrowser.contexts()[0] ?? await steelBrowser.newContext({ viewport: spec, ignoreHTTPSErrors: true });
+      if (hasAuth) {
+        try {
+          const st = JSON.parse(fs.readFileSync(authFile!, "utf8"));
+          if (Array.isArray(st.cookies) && st.cookies.length) await ctx.addCookies(st.cookies).catch(() => {});
+        } catch { /* ignore invalid auth state */ }
+      }
+      await ctx.addInitScript(`window.__name = window.__name || ((f) => f); ${CURSOR_OVERLAY_SCRIPT}`);
+      const page = ctx.pages()[0] ?? await ctx.newPage();
+      await page.setViewportSize(spec).catch(() => {});
+      sess = { ctx, page, authFile, steelDebugUrl: steel.debugUrl, ownsBrowser: steelBrowser };
+      interactiveSessions.set(sessionKey, sess);
+    } else {
+      // 2) Fallback: local Playwright Chromium or remote connector.
+      let b: Browser;
+      try {
+        b = await getBrowser();
+      } catch (e) {
+        if (e instanceof NoLocalBrowserError && connector.hasBrowser()) {
+          remoteSessions.add(sessionKey);
+          const res = await connector.browserCmd("open", { sessionKey, url: u.href, device, ...spec });
+          return normalizeRemoteSnap(res);
+        }
+        throw e;
+      }
+      const ctx = await b.newContext({
+        viewport: spec,
+        ignoreHTTPSErrors: true,
+        ...(hasAuth ? { storageState: authFile } : {}),
+      });
+      await ctx.addInitScript(`window.__name = window.__name || ((f) => f); ${CURSOR_OVERLAY_SCRIPT}`);
+      const page = await ctx.newPage();
+      sess = { ctx, page, authFile };
+      interactiveSessions.set(sessionKey, sess);
+    }
   }
+  await ensureScreencast(sessionKey);
   await sess.page.goto(u.href, { waitUntil: "domcontentloaded", timeout: 25_000 });
   await sess.page.waitForLoadState("load", { timeout: 6_000 }).catch(() => {});
   await sess.page.waitForTimeout(450);
   await saveSessionAuth(sess);
   const snap = await interactiveSnap(sess.page);
   const needsLogin = /wp-login\.php/i.test(snap.url) || (await sess.page.locator("#user_login").count().catch(() => 0)) > 0;
-  return { ...snap, action: "open" as const, needsLogin };
+  return { ...snap, action: "open" as const, needsLogin, liveViewUrl: sess.steelDebugUrl };
+}
+
+export async function interactiveHover(sessionKey: string, selector: string) {
+  if (useRemoteSession(sessionKey)) {
+    const res = await connector.browserCmd("eval", { sessionKey, script: `document.querySelector(${JSON.stringify(selector)})?.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))` });
+    return res;
+  }
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  await ensureScreencast(sessionKey);
+  const loc = sess.page.locator(selector).first();
+  await loc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {});
+  const box = await loc.boundingBox().catch(() => null);
+  const cx = box ? Math.round(box.x + box.width / 2) : 0;
+  const cy = box ? Math.round(box.y + box.height / 2) : 0;
+  if (box) await moveCursorVisually(sess.page, cx, cy, box, `hover: ${selector.slice(0, 28)}`);
+  await loc.hover({ timeout: 8_000 }).catch(() => {});
+  await sess.page.waitForTimeout(300);
+  const snap = await interactiveSnap(sess.page);
+  const click = box ? { x: cx, y: cy, width: Math.round(box.width), height: Math.round(box.height), selector } : { selector };
+  return { ...snap, action: "hover" as const, click, liveViewUrl: sess.steelDebugUrl };
 }
 
 export async function interactiveClick(sessionKey: string, selector: string) {
@@ -773,20 +1034,28 @@ export async function interactiveClick(sessionKey: string, selector: string) {
     const res = await connector.browserCmd("click", { sessionKey, selector });
     return normalizeRemoteSnap(res);
   }
-  const sess = interactiveSessions.get(sessionKey) as any;
+  const sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  await ensureScreencast(sessionKey);
   const loc = sess.page.locator(selector).first();
   await loc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {});
   const box = await loc.boundingBox().catch(() => null);
+  const cx = box ? Math.round(box.x + box.width / 2) : 0;
+  const cy = box ? Math.round(box.y + box.height / 2) : 0;
+  if (box) {
+    await moveCursorVisually(sess.page, cx, cy, box, `click: ${selector.slice(0, 28)}`);
+    await sess.page.waitForTimeout(140);
+    await pulseClickVisually(sess.page, cx, cy);
+  }
   await loc.click({ timeout: 10_000 });
   await sess.page.waitForLoadState("domcontentloaded", { timeout: 4_000 }).catch(() => {});
   await sess.page.waitForTimeout(600);
   await saveSessionAuth(sess);
   const snap = await interactiveSnap(sess.page);
   const click = box
-    ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: Math.round(box.width), height: Math.round(box.height), selector }
+    ? { x: cx, y: cy, width: Math.round(box.width), height: Math.round(box.height), selector }
     : { selector };
-  return { ...snap, action: "click" as const, click };
+  return { ...snap, action: "click" as const, click, liveViewUrl: sess.steelDebugUrl };
 }
 
 export async function interactiveClickAt(sessionKey: string, x: number, y: number) {
@@ -796,14 +1065,17 @@ export async function interactiveClickAt(sessionKey: string, x: number, y: numbe
     const res = await connector.browserCmd("clickAt", { sessionKey, x: rx, y: ry });
     return normalizeRemoteSnap(res);
   }
-  const sess = interactiveSessions.get(sessionKey) as any;
+  const sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  await ensureScreencast(sessionKey);
+  await moveCursorVisually(sess.page, rx, ry, null, `click (${rx},${ry})`);
+  await pulseClickVisually(sess.page, rx, ry);
   await sess.page.mouse.click(rx, ry);
   await sess.page.waitForLoadState("domcontentloaded", { timeout: 4_000 }).catch(() => {});
   await sess.page.waitForTimeout(550);
   await saveSessionAuth(sess);
   const snap = await interactiveSnap(sess.page);
-  return { ...snap, action: "click" as const, click: { x: rx, y: ry, selector: `point(${rx},${ry})` } };
+  return { ...snap, action: "click" as const, click: { x: rx, y: ry, selector: `point(${rx},${ry})` }, liveViewUrl: sess.steelDebugUrl };
 }
 
 export async function interactiveFill(sessionKey: string, selector: string, value: string, submit = false) {
@@ -811,11 +1083,18 @@ export async function interactiveFill(sessionKey: string, selector: string, valu
     const res = await connector.browserCmd("fill", { sessionKey, selector, value, submit });
     return normalizeRemoteSnap(res);
   }
-  const sess = interactiveSessions.get(sessionKey) as any;
+  const sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  await ensureScreencast(sessionKey);
   const loc = sess.page.locator(selector).first();
   await loc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {});
   const box = await loc.boundingBox().catch(() => null);
+  if (box) {
+    const cx = Math.round(box.x + box.width / 2);
+    const cy = Math.round(box.y + box.height / 2);
+    await moveCursorVisually(sess.page, cx, cy, box, `type: ${selector.slice(0, 26)}`);
+    await pulseClickVisually(sess.page, cx, cy);
+  }
   await loc.fill(value, { timeout: 10_000 });
   if (submit) {
     await loc.press("Enter");
@@ -829,7 +1108,35 @@ export async function interactiveFill(sessionKey: string, selector: string, valu
   const click = box
     ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: Math.round(box.width), height: Math.round(box.height), selector }
     : { selector };
-  return { ...snap, action: "fill" as const, click };
+  return { ...snap, action: "fill" as const, click, liveViewUrl: sess.steelDebugUrl };
+}
+
+export async function interactiveSelect(sessionKey: string, selector: string, value: string) {
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  await ensureScreencast(sessionKey);
+  const loc = sess.page.locator(selector).first();
+  await loc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {});
+  const box = await loc.boundingBox().catch(() => null);
+  if (box) await moveCursorVisually(sess.page, Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2), box, `select: ${value.slice(0, 24)}`);
+  await loc.selectOption(value, { timeout: 8_000 });
+  await sess.page.waitForTimeout(350);
+  await saveSessionAuth(sess);
+  const snap = await interactiveSnap(sess.page);
+  const click = box ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), width: Math.round(box.width), height: Math.round(box.height), selector } : { selector };
+  return { ...snap, action: "click" as const, click, liveViewUrl: sess.steelDebugUrl };
+}
+
+export async function interactivePress(sessionKey: string, key: string) {
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  await ensureScreencast(sessionKey);
+  await sess.page.keyboard.press(key);
+  await sess.page.waitForLoadState("domcontentloaded", { timeout: 3_000 }).catch(() => {});
+  await sess.page.waitForTimeout(300);
+  await saveSessionAuth(sess);
+  const snap = await interactiveSnap(sess.page);
+  return { ...snap, action: "fill" as const, liveViewUrl: sess.steelDebugUrl };
 }
 
 export async function interactiveTypeActive(sessionKey: string, text: string, submit = false) {
@@ -951,6 +1258,11 @@ export async function interactiveClose(sessionKey: string) {
   }
   const sess = interactiveSessions.get(sessionKey);
   interactiveSessions.delete(sessionKey);
+  streamListeners.delete(sessionKey);
+  await sess?.screencastDisp?.dispose?.().catch(() => {});
+  await sess?.actionsDisp?.dispose?.().catch(() => {});
   await sess?.ctx.close().catch(() => {});
+  await sess?.ownsBrowser?.close().catch(() => {});
+  await releaseSteelSession(sessionKey);
   return { ok: true };
 }

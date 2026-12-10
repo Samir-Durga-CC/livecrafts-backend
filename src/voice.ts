@@ -9,14 +9,19 @@ import { secrets } from "./secrets.js";
  *   LC_TTS_VOICE  default voice         (default onyx)
  */
 const API = "https://api.openai.com/v1";
-const sttModel = () => process.env.LC_STT_MODEL || "gpt-4o-transcribe";
+const GROQ_API = "https://api.groq.com/openai/v1";
+const vCfg = () => secrets.voiceSettings();
+const sttModel = () => vCfg().sttModel || process.env.LC_STT_MODEL || "gpt-4o-transcribe";
 /** A language hint (ISO code, e.g. "en" or "hi") makes transcription markedly better for an accent. "" = detect. */
-export const sttLanguage = () => (process.env.LC_STT_LANGUAGE ?? "").trim().toLowerCase();
-const ttsModel = () => process.env.LC_TTS_MODEL || "gpt-4o-mini-tts";
+export const sttLanguage = () => (vCfg().sttLanguage ?? process.env.LC_STT_LANGUAGE ?? "").trim().toLowerCase();
+const ttsModel = () => vCfg().ttsModel || process.env.LC_TTS_MODEL || "gpt-4o-mini-tts";
 export const VOICES = ["onyx", "ash", "echo", "fable", "sage", "alloy", "coral", "nova", "shimmer", "ballad", "verse"] as const;
 /** How fast it talks (LC_TTS_SPEED, 0.5-2). The browser applies it too, so it works whichever model is used. */
-export const speed = () => Math.min(2, Math.max(0.5, Number(process.env.LC_TTS_SPEED ?? 1.15) || 1.15));
-const defaultVoice = () => (VOICES as readonly string[]).includes(process.env.LC_TTS_VOICE ?? "") ? process.env.LC_TTS_VOICE! : "onyx";
+export const speed = () => Math.min(2, Math.max(0.5, Number(vCfg().ttsSpeed ?? process.env.LC_TTS_SPEED ?? 1.15) || 1.15));
+const defaultVoice = () => {
+  const picked = vCfg().ttsVoice || process.env.LC_TTS_VOICE || "";
+  return (VOICES as readonly string[]).includes(picked) ? picked : "onyx";
+};
 
 /** How the assistant sounds: calm, precise, professional - a capable studio assistant, not a cheerful chatbot. */
 const STYLE = "Voice: a confident, professional AI assistant with a refined, slightly British delivery. " +
@@ -74,8 +79,42 @@ function key(): string {
   return k;
 }
 
+function resolveSttBackend(): { provider: "openai" | "groq"; baseUrl: string; apiKey: string; model: string } {
+  const pref = vCfg().sttProvider ?? "auto";
+  const openaiKey = secrets.providerKey("openai");
+  const groqKey = secrets.providerKey("groq");
+  if ((pref === "groq" || (pref === "auto" && !openaiKey)) && groqKey) {
+    const m = vCfg().sttModel && /whisper/i.test(vCfg().sttModel!) ? vCfg().sttModel! : "whisper-large-v3-turbo";
+    return { provider: "groq", baseUrl: GROQ_API, apiKey: groqKey, model: m };
+  }
+  if (openaiKey && pref !== "groq") {
+    return { provider: "openai", baseUrl: API, apiKey: openaiKey, model: sttModel() };
+  }
+  throw Object.assign(new Error("Speech-to-text needs an OpenAI or Groq API key (Settings → AI Models)."), { status: 503 });
+}
+
 export function voiceInfo() {
-  return { available: !!secrets.providerKey("openai"), provider: "openai", voice: defaultVoice(), voices: VOICES, sttModel: sttModel(), ttsModel: ttsModel(), speed: speed(), language: sttLanguage() || "auto" };
+  const cfg = vCfg();
+  const hasOpenAi = !!secrets.providerKey("openai");
+  const hasGroq = !!secrets.providerKey("groq");
+  const sttAvailable = hasOpenAi || hasGroq;
+  const ttsAvailable = hasOpenAi;
+  return {
+    available: sttAvailable,
+    sttAvailable,
+    ttsAvailable,
+    provider: hasOpenAi ? "openai" : hasGroq ? "groq" : "none",
+    sttProvider: cfg.sttProvider ?? "auto",
+    ttsProvider: cfg.ttsProvider ?? "auto",
+    voice: defaultVoice(),
+    voices: VOICES,
+    sttModel: sttModel(),
+    ttsModel: ttsModel(),
+    speed: speed(),
+    language: sttLanguage() || "auto",
+    realtimeEnabled: cfg.realtimeEnabled ?? true,
+    vadMode: cfg.vadMode ?? "semantic",
+  };
 }
 
 async function failure(res: Response, what: string): Promise<Error> {
@@ -98,16 +137,17 @@ export async function transcribe(audio: Buffer, mime: string, siteWords = "", la
   const ext = EXT[type];
   if (!ext) throw Object.assign(new Error(`Unsupported audio format "${type || "unknown"}".`), { status: 415 });
   if (audio.length < 1200) return { text: "", ms: 0 }; // a header with no sound
+  const stt = resolveSttBackend();
   const form = new FormData();
   form.append("file", new File([new Uint8Array(audio)], `speech.${ext}`, { type }));
-  form.append("model", sttModel());
+  form.append("model", stt.model);
   form.append("response_format", "json");
   // LC_STT_LANGUAGE wins; otherwise the language the caller asked for (the widget sends the browser's). Without
   // either, the model picks a language from two seconds of audio and sometimes picks the wrong script entirely.
   const lang = sttLanguage() || (/^[a-z]{2}$/.test(language.trim().toLowerCase()) ? language.trim().toLowerCase() : "");
   if (lang) form.append("language", lang);
   form.append("prompt", transcriptionPrompt(siteWords));
-  const res = await fetch(`${API}/audio/transcriptions`, { method: "POST", headers: { Authorization: `Bearer ${key()}` }, body: form, signal: AbortSignal.timeout(45_000) });
+  const res = await fetch(`${stt.baseUrl}/audio/transcriptions`, { method: "POST", headers: { Authorization: `Bearer ${stt.apiKey}` }, body: form, signal: AbortSignal.timeout(45_000) });
   if (!res.ok) throw await failure(res, "Transcription");
   const j = (await res.json()) as { text?: string };
   return { text: cleanTranscript(j.text ?? ""), ms: Date.now() - t };

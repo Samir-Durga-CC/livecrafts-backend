@@ -17,7 +17,7 @@ import { ApprovalModePicker } from "./components/RequestChanges";
 import { ModelPicker, shortLabel } from "./components/ModelPicker";
 import { Icon } from "./icons";
 import type { SpeedRunSummary } from "./speed";
-import type { AccountInfo, Project, ApprovalMode, BrowserFrame, ChangeRecord, JobEvent, JobSummary, Site, SubagentRun, TerminalEntry } from "./types";
+import type { AccountInfo, Project, ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, Site, SubagentRun, TerminalEntry } from "./types";
 import { WRITE_TOOLS, groupRequests, prefs, titleOf, writeCount, type RequestGroup } from "./util";
 
 const params = new URLSearchParams(location.search);
@@ -28,7 +28,7 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 export default function App() {
-  const [health, setHealth] = useState<{ model: string; authRequired: boolean } | null>(null);
+  const [health, setHealth] = useState<{ model: string; authRequired: boolean; fullAccess?: boolean; themeWrites?: boolean; allowCli?: boolean; fullAccessSource?: "env" | "saved" | "default" } | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
   const [siteId, setSiteId] = useState<string>(params.get("site") ?? localStorage.getItem("lc_site") ?? "");
   const [jobs, setJobs] = useState<JobSummary[]>([]);
@@ -44,7 +44,7 @@ export default function App() {
   const [projectId, setProjectId] = useState<string>(params.get("project") ?? localStorage.getItem("lc_project") ?? "");
   const [projectDialog, setProjectDialog] = useState<"" | "new" | string>("");
   const [docsFor, setDocsFor] = useState("");
-  const [mode, setMode] = useState<ApprovalMode>(() => (localStorage.getItem("lc_mode") as ApprovalMode) || "request");
+  const [mode, setMode] = useState<ApprovalMode>(() => (localStorage.getItem("lc_mode") as ApprovalMode) || "auto");
   // Whether the assistant may offer a choice of layouts. "Don't ask me again" writes this, and it is sent with every
   // message, so the backend does not even hand the model the tool. Kept per browser, like the approval mode.
   // Read at send time, not from state: "Don't ask me again" sends its message in the same tick that turns the
@@ -176,6 +176,7 @@ export default function App() {
           click: e.data.click,
           label: e.data.label ? String(e.data.label) : undefined,
           device: e.data.device ? String(e.data.device) : undefined,
+          liveViewUrl: e.data.liveViewUrl ? String(e.data.liveViewUrl) : undefined,
         });
       }
     }
@@ -191,7 +192,20 @@ export default function App() {
           kind: String(e.data.kind ?? "research"),
           prompt: e.data.prompt ? String(e.data.prompt) : undefined,
           status: "running",
+          logs: [],
         });
+      } else if (e.type === "subagent_log" && e.data.subagentId) {
+        const id = String(e.data.subagentId);
+        const cur = map.get(id);
+        if (cur) {
+          cur.logs = [...(cur.logs ?? []), {
+            ts: e.ts,
+            level: String(e.data.level ?? "info"),
+            tool: e.data.tool ? String(e.data.tool) : undefined,
+            message: String(e.data.message ?? ""),
+            ms: typeof e.data.ms === "number" ? e.data.ms : undefined,
+          }];
+        }
       } else if (e.type === "subagent_end" && e.data.subagentId) {
         const id = String(e.data.subagentId);
         const prev = map.get(id);
@@ -204,11 +218,21 @@ export default function App() {
           summary: e.data.summary ? String(e.data.summary) : undefined,
           ms: typeof e.data.ms === "number" ? e.data.ms : undefined,
           toolsUsed: Array.isArray(e.data.toolsUsed) ? e.data.toolsUsed : undefined,
+          logs: prev?.logs ?? [],
           error: e.data.error ? String(e.data.error) : undefined,
         });
       }
     }
     return [...map.values()];
+  }, [events]);
+  const bgLogs = useMemo<BackgroundLogEntry[]>(() => {
+    const out: BackgroundLogEntry[] = [];
+    for (const e of events) {
+      if (e.type === "bg_log") {
+        out.push({ seq: e.seq, ts: e.ts, level: String(e.data.level ?? "info"), message: String(e.data.message ?? "") });
+      }
+    }
+    return out;
   }, [events]);
   const terminal = useMemo<TerminalEntry[]>(() => {
     const out: TerminalEntry[] = [];
@@ -274,6 +298,15 @@ export default function App() {
     if (jobId) await api.setApprovalMode(jobId, m).catch(guard);
     say(m === "auto" ? "Auto: changes run without asking" : m === "every" ? "Approve every change" : "One approval per request");
   }
+  async function toggleFullAccess(next: boolean) {
+    try {
+      const r = await api.setFullAccess(next);
+      setHealth((cur) => (cur ? { ...cur, fullAccess: r.enabled, themeWrites: r.themeWrites, allowCli: r.allowCli, fullAccessSource: r.source } : cur));
+      if (r.enabled && mode !== "auto") await changeMode("auto");
+      else if (!r.enabled && mode === "auto") await changeMode("request");
+      say(r.enabled ? "Full access ON (Safe mode disabled, Auto mode active)" : "Safe mode restored");
+    } catch (e) { guard(e); }
+  }
   const openInPreview = (url: string) => { setPanelTab("browser"); setPanelOpen(true); setNavigate({ url, n: Date.now() }); };
   const copy = (t: string) => { navigator.clipboard?.writeText(t).then(() => say("Copied"), () => say("Copy failed")); };
   /** Open a project: its site, its default approval mode, and no session yet (the welcome of that project). */
@@ -319,6 +352,7 @@ export default function App() {
         {navOpen && !wide() && <div className="scrim" onClick={() => setNavOpen(false)} />}
         {navOpen && (
           <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}
+            fullAccess={health?.fullAccess} fullAccessSource={health?.fullAccessSource} approvalMode={mode} onToggleFullAccess={(next) => void toggleFullAccess(next)}
             onSelectSite={(id) => { const p = projects.find((x) => x.siteId === id && x.isDefault); if (p) openProject(p.id); else { setSiteId(id); setJobId(""); } }} onAddSite={() => setDialog("site")} onManageSites={() => setDialog("sites")} onToken={() => { setTokenReason(undefined); setDialog("token"); }} hostingerOk={hostingerOk} onIntegrations={() => setDialog("integrations")}
             onSelectJob={openJob} onNewChat={newChat} onTogglePin={(id) => setPinned(prefs.togglePin(id))} onHide={() => setNavOpen(false)}
             projects={projects} projectId={projectId} onSelectProject={(id) => openProject(id, id === projectId)} onNewSession={newSessionIn}
@@ -374,14 +408,15 @@ export default function App() {
           onToggleExpand={() => setPanelExpanded((v) => { const next = !v; if (next && window.innerWidth < 1450) setNavOpen(false); return next; })}
           onResizeWidth={(px) => { setPanelWidth(px); try { localStorage.setItem("lc_panel_w", String(px)); } catch { /* ignore */ } }}
           browserFrames={browserFrames} liveFrameSignal={liveFrameSignal} subagents={subagents} terminal={terminal}
-          backgroundJobs={backgroundJobs} speedRuns={speedRuns} onSelectJob={openJob} />}
+          backgroundJobs={backgroundJobs} speedRuns={speedRuns} bgLogs={bgLogs} onSelectJob={openJob}
+          onStopJob={(id) => { void api.stop(id).then(refreshJobs).catch(guard); }} />}
       </div>
 
       {toast && <div className="toast">{toast}</div>}
       {dialog === "site" && <SiteDialog onClose={() => setDialog("")} onAdded={(s) => { refreshSites(); setSiteId(s.id); setJobId(""); say((s as any).reconnected ? "Site reconnected" : "Site connected"); }} />}
       {dialog === "sites" && <SitesDialog sites={sites} currentId={siteId} onClose={() => setDialog("")} onChanged={refreshSites}
         onSelect={(id) => { setSiteId(id); setJobId(""); }} onAdd={() => setDialog("site")} />}
-      {dialog === "integrations" && <IntegrationsDialog sites={sites} onClose={() => { setDialog(""); refreshSites(); }} onSites={refreshSites} />}
+      {dialog === "integrations" && <IntegrationsDialog sites={sites} onClose={() => { setDialog(""); refreshSites(); api.health().then(setHealth).catch(() => {}); }} onSites={refreshSites} />}
       {dialog === "token" && <TokenDialog reason={tokenReason} onClose={() => setDialog("")} />}
       {dialog === "instructions" && <InstructionsDialog onClose={() => setDialog("")} />}
       {dialog === "password" && <PasswordDialog onClose={() => setDialog("")} />}

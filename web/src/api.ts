@@ -1,6 +1,6 @@
 import type { FixStatus, SpeedRun, SpeedRunSummary } from "./speed";
 import type { PluginActionResult, PluginHistoryEntry, PluginJob, PluginList } from "./plugins";
-import type { DocBrief, DocFull, JiraStatus, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile } from "./types";
+import type { BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
 
 const TOKEN_KEY = "lc_token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY) ?? "";
@@ -35,7 +35,7 @@ export interface MediaItem { id: number; url: string; full: string; alt: string;
 export interface SendArgs { prompt: string; fileIds: string[]; /** The project a new session starts in. */ projectId?: string; pageUrl?: string; selectedTarget?: string; approvalMode?: ApprovalMode; model?: string; extraContext?: string; kind?: "new" | "note" | "edit"; /** The person spoke this request: the backend runs it as a voice job. */ voice?: boolean; /** false = the assistant is not offered the layout picker in this conversation. */ layoutPicker?: boolean }
 
 export const api = {
-  health: () => request<{ ok: boolean; model: string; authRequired: boolean; accounts?: boolean }>("GET", "/health"),
+  health: () => request<{ ok: boolean; model: string; authRequired: boolean; accounts?: boolean; fullAccess?: boolean; themeWrites?: boolean; allowCli?: boolean; fullAccessSource?: "env" | "saved" | "default" }>("GET", "/health"),
 
   // ---- projects (each with its sessions: the jobs carry their projectId)
   projects: (archived = false) => request<Project[]>("GET", `/projects${archived ? "?archived=1" : ""}`),
@@ -66,6 +66,7 @@ export const api = {
   deleteDocument: (id: string) => request<{ ok: boolean }>("DELETE", `/documents/${id}`),
   fileTickets: (id: string, taskIds: string[]) => request<{ created: { taskId: string; key: string; url: string }[]; failed: { taskId: string; error: string }[]; document: DocFull }>("POST", `/documents/${id}/tickets`, { taskIds }),
   startTaskSession: (id: string, taskId: string) => request<{ jobId: string; document: DocFull }>("POST", `/documents/${id}/tasks/${taskId}/session`),
+  runDocumentParallel: (id: string, taskIds?: string[]) => request<{ ok: boolean; started: { taskId: string; jobId: string; title: string }[]; document: DocFull }>("POST", `/documents/${id}/run-parallel`, { taskIds }),
   dismissTask: (id: string, taskId: string, dismissed: boolean) => request<DocFull>("PATCH", `/documents/${id}/tasks/${taskId}`, { dismissed }),
 
   // ---- my Jira (each account connects its own; the token never comes back)
@@ -146,7 +147,9 @@ export const api = {
   approve: (jobId: string, approvalId: string, approved: boolean, reason?: string) => request<JobSummary>("POST", `/jobs/${jobId}/approvals`, { approvalId, approved, reason }),
   stop: (jobId: string) => request<JobSummary>("POST", `/jobs/${jobId}/stop`),
   resume: (jobId: string) => request<JobSummary>("POST", `/jobs/${jobId}/resume`),
+  browserInfo: (jobId: string) => request<{ active: boolean; url?: string; liveViewUrl?: string }>("GET", `/jobs/${jobId}/browser/info`),
   browserOpen: (jobId: string, url: string, device?: "desktop" | "tablet" | "mobile") => request<any>("POST", `/jobs/${jobId}/browser/open`, { url, device }),
+  browserHover: (jobId: string, selector: string) => request<any>("POST", `/jobs/${jobId}/browser/hover`, { selector }),
   browserClick: (jobId: string, payload: { x?: number; y?: number; selector?: string }) => request<any>("POST", `/jobs/${jobId}/browser/click`, payload),
   browserType: (jobId: string, text: string, submit?: boolean) => request<any>("POST", `/jobs/${jobId}/browser/type`, { text, submit }),
   browserScroll: (jobId: string, opts: { to?: "top" | "bottom" | "next"; deltaY?: number; selector?: string }) => request<any>("POST", `/jobs/${jobId}/browser/scroll`, opts),
@@ -154,7 +157,29 @@ export const api = {
   revertChange: (jobId: string, changeId: string) => request<Record<string, unknown>>("POST", `/jobs/${jobId}/changes/${changeId}/revert`),
   linkHosting: (siteId: string) => request<Site>("POST", `/sites/${siteId}/link-hosting`),
 
-  integrations: () => request<{ hostinger: HostingerHealth; models: ProviderInfo[]; defaultModel: string; pagespeed?: { keySource: "env" | "saved" | "none" } }>("GET", "/integrations"),
+  integrations: () => request<{
+    hostinger: HostingerHealth;
+    models: ProviderInfo[];
+    defaultModel: string;
+    pagespeed?: { keySource: "env" | "saved" | "none" };
+    fullAccess?: { enabled: boolean; themeWrites: boolean; allowCli: boolean; source: "env" | "saved" | "default" };
+    mcp?: { servers: McpServerConfig[]; presets: McpPreset[] };
+    voice?: { available: boolean; sttAvailable?: boolean; ttsAvailable?: boolean; provider?: string; settings?: VoiceSettings; realtime?: { available: boolean; model: string; voice: string } };
+    image?: { settings?: ImageSettings; openaiAvailable?: boolean; geminiAvailable?: boolean };
+    figma?: { keySource: "env" | "saved" | "none"; trialLimit: number; cacheTtlMinutes: number };
+    steel?: SteelHealth;
+  }>("GET", "/integrations"),
+  saveDefaultModel: (model: string) => request<{ ok: boolean; defaultModel: string }>("PUT", "/integrations/default-model", { model }),
+  saveMcpServer: (server: Partial<McpServerConfig>) => request<{ ok: boolean; server: McpServerConfig; servers: McpServerConfig[] }>("PUT", "/integrations/mcp", server),
+  deleteMcpServer: (id: string) => request<{ ok: boolean; servers: McpServerConfig[] }>("DELETE", `/integrations/mcp/${id}`),
+  testMcpServer: (id: string) => request<{ ok: boolean; tools?: { name: string; description?: string }[]; ms: number; error?: string }>("POST", `/integrations/mcp/${id}/test`, {}),
+  saveVoiceSettings: (settings: VoiceSettings) => request<{ ok: boolean; settings: VoiceSettings }>("PUT", "/integrations/voice", settings),
+  saveImageSettings: (settings: ImageSettings) => request<{ ok: boolean; settings: ImageSettings }>("PUT", "/integrations/image", settings),
+  saveFigmaSettings: (b: { token?: string; trialLimit?: number; cacheTtlMinutes?: number }) => request<{ ok: boolean; keySource: "env" | "saved" | "none"; trialLimit: number; cacheTtlMinutes: number }>("PUT", "/integrations/figma", b),
+  removeFigmaToken: () => request<{ ok: boolean; keySource: "env" | "saved" | "none" }>("DELETE", "/integrations/figma"),
+  saveSteelSettings: (b: { apiUrl?: string; apiKey?: string; useProxy?: boolean; solveCaptcha?: boolean }) => request<{ ok: boolean; steel: SteelHealth }>("PUT", "/integrations/steel", b),
+  testSteel: () => request<SteelHealth>("POST", "/integrations/steel/test", {}),
+  setFullAccess: (enabled: boolean) => request<{ ok: boolean; enabled: boolean; themeWrites: boolean; allowCli: boolean; source: "env" | "saved" | "default" }>("PUT", "/integrations/full-access", { enabled }),
   savePagespeedKey: (apiKey: string) => request<{ ok: boolean; pagespeed: { keySource: "env" | "saved" | "none" } }>("PUT", "/integrations/pagespeed", { apiKey }),
   removePagespeedKey: () => request<{ ok: boolean; pagespeed: { keySource: "env" | "saved" | "none" } }>("DELETE", "/integrations/pagespeed"),
   speedHistory: (siteId: string, url?: string) => request<{ runs: SpeedRunSummary[]; google: { keySource: "env" | "saved" | "none" }; local: boolean }>("GET", `/sites/${siteId}/pagespeed${url ? `?url=${encodeURIComponent(url)}` : ""}`),

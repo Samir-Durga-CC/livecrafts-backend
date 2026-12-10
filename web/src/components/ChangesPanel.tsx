@@ -4,7 +4,7 @@ import type { Context } from "./Composer";
 import { LiveBrowserPane } from "./LiveBrowserPane";
 import { RequestChanges } from "./RequestChanges";
 import type { SpeedRunSummary } from "../speed";
-import type { BrowserFrame, JobSummary, SubagentRun, TerminalEntry } from "../types";
+import type { BackgroundLogEntry, BrowserFrame, JobSummary, SubagentRun, TerminalEntry } from "../types";
 import type { RequestGroup } from "../util";
 
 export type PanelTab = "browser" | "changes" | "terminal";
@@ -32,7 +32,9 @@ export function ChangesPanel({
   terminal,
   backgroundJobs,
   speedRuns,
+  bgLogs,
   onSelectJob,
+  onStopJob,
 }: {
   tab: PanelTab;
   onTab: (t: PanelTab) => void;
@@ -56,14 +58,17 @@ export function ChangesPanel({
   terminal: TerminalEntry[];
   backgroundJobs: JobSummary[];
   speedRuns: SpeedRunSummary[];
+  bgLogs: BackgroundLogEntry[];
   onSelectJob: (id: string) => void;
+  onStopJob?: (id: string) => void;
 }) {
   const count = groups.filter((g) => g.changes.length).length;
   const runningSub = subagents.filter((s) => s.status === "running").length;
   const totalBg = backgroundJobs.length + speedRuns.length;
-  const [openDock, setOpenDock] = useState<"" | "subagents" | "bg">("");
+  const [openDock, setOpenDock] = useState<"" | "subagents" | "bg" | "logs">("");
+  const [expandedSub, setExpandedSub] = useState<Record<string, boolean>>({});
 
-  // Auto-open whichever dock actually has active work, and keep both collapsed into one slim bar when empty so the Browser stage stays tall.
+  // Auto-open whichever dock actually has active work, and keep collapsed when idle so Browser stays tall.
   useEffect(() => {
     if (runningSub > 0) setOpenDock("subagents");
     else if (totalBg > 0 && openDock === "") setOpenDock("bg");
@@ -72,7 +77,7 @@ export function ChangesPanel({
   const startDrag = (e: React.MouseEvent) => {
     e.preventDefault();
     const onMove = (ev: MouseEvent) => {
-      const next = Math.max(380, Math.min(window.innerWidth - 360, window.innerWidth - ev.clientX - 6));
+      const next = Math.max(360, Math.min(window.innerWidth - 320, window.innerWidth - ev.clientX - 6));
       onResizeWidth(Math.round(next));
     };
     const onUp = () => {
@@ -85,9 +90,14 @@ export function ChangesPanel({
     document.addEventListener("mouseup", onUp);
   };
 
+  const setRatio = (pct: number) => {
+    const px = Math.round(Math.max(400, Math.min(window.innerWidth - 320, window.innerWidth * pct)));
+    onResizeWidth(px);
+  };
+
   return (
     <aside className={`rpanel ${tab === "browser" ? "is-preview" : ""} ${expanded ? "is-expanded" : ""}`}>
-      <div className="rpanel-resizer" onMouseDown={startDrag} title="Drag to resize workbench panel" />
+      <div className="rpanel-resizer" onMouseDown={startDrag} title="Drag to adjust panel width" />
       <div className="rpanel-head">
         <div className="rtabs" role="tablist">
           <button role="tab" aria-selected={tab === "browser"} className={tab === "browser" ? "on" : ""} onClick={() => onTab("browser")}>
@@ -101,7 +111,14 @@ export function ChangesPanel({
           </button>
         </div>
         <div className="rpanel-acts">
-          <button className="ghost-icon" onClick={onToggleExpand} title={expanded ? "Restore panel size" : "Expand Browser panel"}>
+          {tab === "browser" && !expanded && (
+            <div className="rpanel-presets" title="Quick screen split presets">
+              <button onClick={() => setRatio(0.4)} title="40% width">40%</button>
+              <button onClick={() => setRatio(0.5)} title="50% width">50%</button>
+              <button onClick={() => setRatio(0.62)} title="62% width">62%</button>
+            </div>
+          )}
+          <button className="ghost-icon" onClick={onToggleExpand} title={expanded ? "Restore panel size" : "Expand panel"}>
             {expanded ? <Icon.Collapse size={16} /> : <Icon.Expand size={16} />}
           </button>
           <button className="ghost-icon" onClick={onClose} aria-label="Close"><Icon.Close size={17} /></button>
@@ -157,7 +174,7 @@ export function ChangesPanel({
         )}
       </div>
 
-      {/* Slim interactive footer bar that expands only when clicked or when tasks/subagents are running */}
+      {/* Slim interactive footer dock: Subagents + Background Tasks + Process Logs */}
       <div className="wb-dock">
         <div className="wb-bar">
           <button className={`wb-tab ${openDock === "subagents" ? "on" : ""}`} onClick={() => setOpenDock((d) => (d === "subagents" ? "" : "subagents"))}>
@@ -167,8 +184,12 @@ export function ChangesPanel({
           </button>
           <button className={`wb-tab ${openDock === "bg" ? "on" : ""}`} onClick={() => setOpenDock((d) => (d === "bg" ? "" : "bg"))}>
             {totalBg > 0 && <span className="spin" />}
-            <span>Background Tasks</span>
+            <span>Background</span>
             <span className={`count ${totalBg > 0 ? "live" : ""}`}>{totalBg}</span>
+          </button>
+          <button className={`wb-tab ${openDock === "logs" ? "on" : ""}`} onClick={() => setOpenDock((d) => (d === "logs" ? "" : "logs"))}>
+            <span>Logs</span>
+            {bgLogs.length > 0 && <span className="count">{bgLogs.length}</span>}
           </button>
         </div>
 
@@ -177,17 +198,44 @@ export function ChangesPanel({
             {!subagents.length ? (
               <div className="wb-empty">No parallel subagents in this session yet.</div>
             ) : (
-              subagents.map((s) => (
-                <div key={s.subagentId} className={`wb-item ${s.status}`}>
-                  <span className="wb-ico">
-                    {s.status === "running" ? <span className="spin" /> : s.status === "completed" ? <Icon.Check size={12} /> : <Icon.Close size={12} />}
-                  </span>
-                  <div className="wb-meta">
-                    <b>{s.role}</b>
-                    <small>{s.status === "running" ? (s.prompt || s.kind) : s.ms ? `${(s.ms / 1000).toFixed(1)}s · ${(s.toolsUsed?.length ?? 0)} tools` : s.kind}</small>
+              subagents.map((s) => {
+                const logsOpen = expandedSub[s.subagentId] ?? s.status === "running";
+                return (
+                  <div key={s.subagentId} className={`wb-subcard ${s.status}`}>
+                    <button
+                      className="wb-item btn-item"
+                      onClick={() => setExpandedSub((cur) => ({ ...cur, [s.subagentId]: !logsOpen }))}
+                    >
+                      <span className="wb-ico">
+                        {s.status === "running" ? <span className="spin" /> : s.status === "completed" ? <Icon.Check size={12} /> : <Icon.Close size={12} />}
+                      </span>
+                      <div className="wb-meta">
+                        <b>{s.role}</b>
+                        <small>
+                          {s.status === "running"
+                            ? (s.logs?.at(-1)?.message || s.prompt || s.kind)
+                            : s.ms
+                              ? `${(s.ms / 1000).toFixed(1)}s · ${(s.toolsUsed?.length ?? 0)} tools`
+                              : s.kind}
+                        </small>
+                      </div>
+                    </button>
+                    {logsOpen && (s.logs?.length || s.summary) && (
+                      <div className="wb-sublogs">
+                        {s.logs?.map((l, idx) => (
+                          <div key={idx} className={`wb-logline ${l.level}`}>
+                            <span className="wb-logts">{new Date(l.ts).toLocaleTimeString([], { hour12: false })}</span>
+                            <span>{l.message}</span>
+                          </div>
+                        ))}
+                        {s.summary && s.status !== "running" && (
+                          <div className="wb-logsum">{s.summary.slice(0, 260)}</div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
@@ -199,15 +247,20 @@ export function ChangesPanel({
             ) : (
               <>
                 {backgroundJobs.map((j) => (
-                  <button key={j.id} className={`wb-item btn-item ${j.id === jobId ? "current" : ""} ${j.status}`} onClick={() => onSelectJob(j.id)}>
-                    <span className="wb-ico">
-                      {(j.status === "running" || j.status === "queued") ? <span className="spin" /> : <Icon.Shield size={12} />}
-                    </span>
-                    <div className="wb-meta">
-                      <b>{j.prompt.slice(0, 48) || "Session"}</b>
-                      <small>{j.status.replace("_", " ")}</small>
-                    </div>
-                  </button>
+                  <div key={j.id} className={`wb-item ${j.id === jobId ? "current" : ""} ${j.status}`}>
+                    <button className="wb-item-main" onClick={() => onSelectJob(j.id)}>
+                      <span className="wb-ico">
+                        {(j.status === "running" || j.status === "queued") ? <span className="spin" /> : <Icon.Shield size={12} />}
+                      </span>
+                      <div className="wb-meta">
+                        <b>{j.prompt.slice(0, 48) || "Session"}</b>
+                        <small>{j.status.replace("_", " ")}</small>
+                      </div>
+                    </button>
+                    {onStopJob && (j.status === "running" || j.status === "queued") && (
+                      <button className="wb-stop" onClick={() => onStopJob(j.id)} title="Stop background job">Stop</button>
+                    )}
+                  </div>
                 ))}
                 {speedRuns.map((r) => (
                   <div key={r.id} className="wb-item running">
@@ -219,6 +272,21 @@ export function ChangesPanel({
                   </div>
                 ))}
               </>
+            )}
+          </div>
+        )}
+
+        {openDock === "logs" && (
+          <div className="wb-body">
+            {!bgLogs.length ? (
+              <div className="wb-empty">Background process logs will stream here during runs.</div>
+            ) : (
+              bgLogs.slice(-40).map((l) => (
+                <div key={l.seq} className={`wb-logline ${l.level}`}>
+                  <span className="wb-logts">{new Date(l.ts).toLocaleTimeString([], { hour12: false })}</span>
+                  <span>{l.message}</span>
+                </div>
+              ))
             )}
           </div>
         )}

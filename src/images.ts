@@ -32,7 +32,8 @@ export function chooseImageModel(list: ListedModel[], today: string): ListedMode
 }
 
 async function imageModelFor(key: string, fetchImpl: typeof fetch): Promise<string> {
-  if (process.env.LC_IMAGE_MODEL) return process.env.LC_IMAGE_MODEL;
+  const override = secrets.imageSettings().openaiModel || process.env.LC_IMAGE_MODEL;
+  if (override) return override;
   if (chosen && Date.now() - chosen.at < 6 * 3600_000) return chosen.model;
   let model = PREFERRED[0];
   try {
@@ -48,7 +49,10 @@ async function imageModelFor(key: string, fetchImpl: typeof fetch): Promise<stri
   chosen = { model, at: Date.now() };
   return model;
 }
-const quality = () => (["low", "medium", "high"].includes(process.env.LC_IMAGE_QUALITY ?? "") ? process.env.LC_IMAGE_QUALITY! : "medium");
+const quality = () => {
+  const q = secrets.imageSettings().quality || process.env.LC_IMAGE_QUALITY || "";
+  return ["low", "medium", "high"].includes(q) ? q : "medium";
+};
 
 export const IMAGE_SIZES = { landscape: "1536x1024", square: "1024x1024", portrait: "1024x1536" } as const;
 export type ImageShape = keyof typeof IMAGE_SIZES;
@@ -100,7 +104,8 @@ let chosenGemini: { model: string; at: number } | null = null;
 
 /** The image models this key can actually serve, newest-preferred first. Asked at most every six hours. */
 async function geminiImageModel(key: string, fetchImpl: typeof fetch): Promise<string> {
-  if (process.env.LC_GEMINI_IMAGE_MODEL) return process.env.LC_GEMINI_IMAGE_MODEL;
+  const override = secrets.imageSettings().geminiModel || process.env.LC_GEMINI_IMAGE_MODEL;
+  if (override) return override;
   if (chosenGemini && Date.now() - chosenGemini.at < 6 * 3600_000) return chosenGemini.model;
   let model = GEMINI_IMAGE_MODELS[0];
   try {

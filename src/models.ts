@@ -20,7 +20,7 @@ export const PROVIDERS: { id: ProviderId; name: string; needsBaseUrl?: boolean; 
   { id: "openrouter", name: "OpenRouter", examples: ["anthropic/claude-sonnet-5.5", "openai/gpt-5.5", "google/gemini-3-pro"], keyHelp: "openrouter.ai → Keys" },
   { id: "groq", name: "Groq", examples: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"], keyHelp: "console.groq.com → API Keys" },
   { id: "google", name: "Google (Gemini)", examples: ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-pro"], keyHelp: "aistudio.google.com → Get API key. The same key also generates and EDITS images (image-to-image)." },
-  { id: "gateway", name: "Vercel AI Gateway", examples: ["anthropic/claude-sonnet-5.5", "openai/gpt-5.5"], keyHelp: "vercel.com/dashboard → AI Gateway → API keys" },
+  { id: "gateway", name: "Vercel AI Gateway (1 key → all models)", examples: ["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-4.5", "openai/gpt-5.5", "google/gemini-2.5-pro", "google/gemini-2.5-flash"], keyHelp: "vercel.com/dashboard → AI Gateway → API keys (one key unlocks Anthropic, OpenAI, Google, xAI & more)" },
   { id: "custom", name: "Custom (OpenAI-compatible)", needsBaseUrl: true, examples: ["your-model-name"], keyHelp: "Any server with an OpenAI-compatible /v1/chat/completions API (LM Studio, vLLM, Together, Fireworks …)" },
 ];
 

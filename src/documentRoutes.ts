@@ -25,7 +25,7 @@ import { log } from "./usage.js";
 export async function handleDocumentRoutes(c: RouteContext): Promise<boolean> {
   const { req, res, url, caller, send, readJson } = c;
   const pm = url.pathname.match(/^\/projects\/(prj_\w+)\/documents$/);
-  const dm = url.pathname.match(/^\/documents\/(doc_\w+)(?:\/(analyze|tickets|tasks\/(t\d+)(?:\/(session))?))?$/);
+  const dm = url.pathname.match(/^\/documents\/(doc_\w+)(?:\/(analyze|tickets|run-parallel|tasks\/(t\d+)(?:\/(session))?))?$/);
   if (!pm && !dm) return false;
   if (!isStaff(caller)) return send(res, 403, { error: "Documents are for owners and developers." }), true;
 
@@ -55,7 +55,15 @@ export async function handleDocumentRoutes(c: RouteContext): Promise<boolean> {
   if (!d || !projectOk(p)) return send(res, 404, { error: "Unknown document." }), true;
   const [, , action, taskId, sub] = dm!;
 
-  if (!action && req.method === "GET") return send(res, 200, { ...d, text: documents.textOf(d.id).slice(0, 4000) }), true;
+  const withStatuses = (doc: ProjectDocument) => ({
+    ...doc,
+    tasks: (doc.tasks ?? []).map((task) => ({
+      ...task,
+      jobStatus: task.jobId ? c.runner.get(task.jobId)?.status : undefined,
+    })),
+  });
+
+  if (!action && req.method === "GET") return send(res, 200, { ...withStatuses(d), text: documents.textOf(d.id).slice(0, 4000) }), true;
   if (!action && req.method === "DELETE") { documents.delete(d.id); log("info", "document deleted", { doc: d.id, by: callerName(caller) }); return send(res, 200, { ok: true }), true; }
   if (action === "analyze" && req.method === "POST") {
     if (d.status === "reading" || d.status === "analysing") return send(res, 409, { error: "It is being read right now." }), true;
@@ -82,6 +90,29 @@ export async function handleDocumentRoutes(c: RouteContext): Promise<boolean> {
     }
     log("info", "document tickets filed", { doc: d.id, created: created.length, failed: failed.length, by: callerName(caller) });
     return send(res, created.length || !failed.length ? 200 : 502, { created, failed, document: d }), true;
+  }
+
+  if (action === "run-parallel" && req.method === "POST") {
+    const body = await readJson(req);
+    const ids = Array.isArray(body.taskIds) && body.taskIds.length ? new Set(body.taskIds.map(String)) : null;
+    const limit = caller.via === "account" ? overLimit(caller.account) : null;
+    if (limit) return send(res, 429, { error: limit }), true;
+    const started: { taskId: string; jobId: string; title: string }[] = [];
+    for (const task of d.tasks ?? []) {
+      if (task.dismissed) continue;
+      if (ids && !ids.has(task.id)) continue;
+      if (task.jobId && c.runner.get(task.jobId)) continue;
+      const job = c.runner.create(p!.siteId, sessionPrompt(d, task), undefined, [], {
+        projectId: p!.id,
+        approvalMode: p!.approvalMode ?? "auto",
+        account: caller.via === "account" ? { id: caller.account.id, name: caller.account.name } : undefined,
+      });
+      task.jobId = job.id;
+      started.push({ taskId: task.id, jobId: job.id, title: task.title });
+    }
+    documents.save(d);
+    log("info", "document parallel run started", { doc: d.id, count: started.length, by: callerName(caller) });
+    return send(res, 201, { ok: true, started, document: withStatuses(d) }), true;
   }
 
   const t = taskId ? d.tasks?.find((x) => x.id === taskId) : undefined;

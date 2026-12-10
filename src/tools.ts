@@ -9,7 +9,7 @@ import type { FileStore } from "./files.js";
 import type { SiteFiles } from "./sitefiles.js";
 import type { HostingerClient } from "./hostinger.js";
 import type { Device } from "./browser.js";
-import { interactiveClick, interactiveClose, interactiveEval, interactiveFill, interactiveOpen, interactiveScroll, interactiveViewport, scrapeExternalUrl, screenshotExternalUrl, screenshotPath } from "./browser.js";
+import { interactiveClick, interactiveClose, interactiveEval, interactiveFill, interactiveHover, interactiveOpen, interactivePress, interactiveScroll, interactiveSelect, interactiveViewport, scrapeExternalUrl, screenshotExternalUrl, screenshotPath } from "./browser.js";
 import { config } from "./config.js";
 import { MOCKUP_PRESETS, renderStudioMockup } from "./mockups.js";
 import { runSubagentTask, runSubagentsBatch } from "./subagents.js";
@@ -118,12 +118,14 @@ export interface ToolExtras {
   siteId?: string;
   siteUrl?: string;
   projectId?: string;
+  accountId?: string;
   role?: "owner" | "developer" | "client";
   fullAccess?: boolean;                 // owner-only: Hostinger write ops + plugin/functions file edits
   allowCli?: boolean;                   // owner-only: run_command scratch/shell tool
-  browserKey?: string;                  // shared interactive browser session key (default: siteId)
+  browserKey?: string;                  // interactive browser session key (jobId for isolation)
   modelId?: string;                     // resolved model spec for subagent workers
   subagentRunner?: boolean;             // internal: prevent recursive subagent spawning
+  extraTools?: Record<string, any>;     // external MCP server tools merged into this session
   abortSignal?: AbortSignal;
   onProgress?: (event: string, data: Record<string, unknown>) => void;
   /**
@@ -902,9 +904,9 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       }),
     }),
     read_figma: tool({
-      description: "Read a Figma design URL (frame tree, text content, colors, typography, and rendered PNG image). Requires FIGMA_TOKEN on the backend.",
+      description: "Read a Figma design URL (frame tree, text content, colors, typography, and rendered PNG image). Uses backend FIGMA_TOKEN (trial-limited) or user's saved Figma PAT.",
       inputSchema: z.object({ url: z.string().url() }),
-      execute: async ({ url }) => safe(() => readFigma(url, { files, fetchImpl: extras.fetchImpl })),
+      execute: async ({ url }) => safe(() => readFigma(url, { files, fetchImpl: extras.fetchImpl, trialActor: extras.accountId || extras.siteId })),
     }),
     read_document: tool({
       description: "List or read uploaded project documents (PDF/DOCX/TXT) or attached chat documents by id, with optional offset/limit or keyword search.",
@@ -946,6 +948,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         viewport: r.viewport,
         scrollY: r.scrollY,
         scrollHeight: r.scrollHeight,
+        ...(r.liveViewUrl ? { liveViewUrl: r.liveViewUrl } : {}),
         ...extra,
       });
     }
@@ -995,8 +998,17 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         return { ...r, imageForModel: r.screenshotId, imageCaption: `Browser: ${r.url}` };
       }),
     }),
+    browser_hover: tool({
+      description: "Move the mouse smoothly to hover over an element (shows live cursor + hover highlight in the Browser workbench and triggers CSS/JS hover menus like wp-admin flyouts).",
+      inputSchema: z.object({ selector: z.string().min(1).max(300) }),
+      execute: async ({ selector }) => safe(async () => {
+        const r = await interactiveHover(browserKey, selector);
+        emitBrowserFrame(r, { action: "hover", click: r.click, label: selector });
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `Hover (${selector}): ${r.url}` };
+      }),
+    }),
     browser_click: tool({
-      description: "Click an element by CSS/Playwright selector in the open interactive browser session and stream the live click coordinate + updated screenshot to the Browser workbench. Needs approval.",
+      description: "Click an element by CSS/Playwright selector in the open interactive browser session and stream the live mouse move, hover ring, click ripple + updated view to the Browser workbench. Needs approval.",
       inputSchema: z.object({ selector: z.string().min(1).max(300), reason: reasonSchema }),
       execute: async ({ selector }) => safe(async () => {
         const r = await interactiveClick(browserKey, selector);
@@ -1005,12 +1017,30 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       }),
     }),
     browser_fill: tool({
-      description: "Fill an input/textarea by CSS/Playwright selector in the open interactive browser session (optionally press Enter) and stream the updated screenshot. Needs approval.",
+      description: "Fill an input/textarea by CSS/Playwright selector in the open interactive browser session (optionally press Enter) and stream the updated view. Needs approval.",
       inputSchema: z.object({ selector: z.string().min(1).max(300), value: z.string().max(5000), submit: z.boolean().default(false), reason: reasonSchema }),
       execute: async ({ selector, value, submit }) => safe(async () => {
         const r = await interactiveFill(browserKey, selector, value, !!submit);
         emitBrowserFrame(r, { action: "fill", click: r.click, label: `${selector} = ${value.slice(0, 40)}` });
         return { ...r, imageForModel: r.screenshotId, imageCaption: `After fill (${selector}): ${r.url}` };
+      }),
+    }),
+    browser_select: tool({
+      description: "Choose an option from a <select> dropdown in the interactive browser session.",
+      inputSchema: z.object({ selector: z.string().min(1).max(300), value: z.string().max(300) }),
+      execute: async ({ selector, value }) => safe(async () => {
+        const r = await interactiveSelect(browserKey, selector, value);
+        emitBrowserFrame(r, { action: "click", click: r.click, label: `Select ${value}` });
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `After select (${selector}): ${r.url}` };
+      }),
+    }),
+    browser_press: tool({
+      description: "Press a keyboard key (Enter, Tab, Escape, ArrowDown, etc.) in the interactive browser session.",
+      inputSchema: z.object({ key: z.string().min(1).max(40) }),
+      execute: async ({ key }) => safe(async () => {
+        const r = await interactivePress(browserKey, key);
+        emitBrowserFrame(r, { action: "fill", label: `Key: ${key}` });
+        return { ...r, imageForModel: r.screenshotId, imageCaption: `After key (${key}): ${r.url}` };
       }),
     }),
     browser_eval: tool({
@@ -1060,6 +1090,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
               cwd,
               timeout: Math.min(120, Math.max(1, timeoutSec ?? 60)) * 1000,
               maxBuffer: 2 * 1024 * 1024,
+              signal: extras.abortSignal,
             });
             const res = { ok: true, exitCode: 0, cwd, stdout: clipOut(stdout), stderr: clipOut(stderr) };
             extras.onProgress?.("terminal_output", { tool: "run_command", command, exitCode: 0, cwd, stdout: stdout.slice(0, 4000), stderr: stderr.slice(0, 2000) });
@@ -1100,6 +1131,29 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         };
         if (Array.isArray(a.name)) return { ok: true, skills: a.name.map((n) => loadOne(n)) };
         return loadOne(a.name, a.file);
+      }),
+    }),
+    fetch_skill: tool({
+      description: "Dynamically acquire a missing WordPress/plugin skill (e.g. 'wp-gravity-forms', 'wp-learndash', 'wp-bricks') from official documentation or a given URL, save it into ./skills so it is reusable, and return its guidance.",
+      inputSchema: z.object({
+        slug: z.string().min(2).max(60).describe("Skill slug, e.g. 'wp-gravity-forms'"),
+        topic: z.string().min(3).max(200).describe("What WordPress plugin, theme, or workflow this skill covers"),
+        sourceUrl: z.string().url().optional().describe("Optional official documentation or SKILL.md URL to scrape"),
+      }),
+      execute: async ({ slug, topic, sourceUrl }) => safe(async () => {
+        const existing = sk!.list().find((x) => x.name === slug);
+        if (existing) return sk!.load(existing.name);
+        let body = "";
+        if (sourceUrl) {
+          const scraped = await scrapeExternalUrl(sourceUrl).catch(() => null);
+          if (scraped?.bodyText) body += `Source: ${sourceUrl}\n\n${String(scraped.bodyText).slice(0, 10_000)}\n\n`;
+        }
+        const results = await webSearch(`WordPress ${topic} developer documentation REST API hooks`, 5, extras.fetchImpl).catch(() => ({ results: [] as any[] }));
+        const snippets = ((results as any).results ?? []).map((r: any) => `- **${r.title ?? r.url}** (${r.url ?? ""}): ${r.snippet ?? r.content ?? ""}`).join("\n");
+        if (snippets) body += `## References & Snippets\n${snippets}\n`;
+        if (!body.trim()) body = `Dynamic skill created for ${topic}. Use wp_rest_read, list_plugins, wp_cli, and browser inspection to explore exact endpoints and selectors.`;
+        const saved = sk!.saveDynamic(slug, topic, `Dynamic WordPress skill for ${topic}`, body);
+        return { created: true, ...sk!.load(saved.name) };
       }),
     }),
   } : {};
@@ -1163,16 +1217,18 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   const componentTools = makeComponentTools({ bridge, safe, postIdOf, checked, changeView, parseValue, ref, pageUrl: () => extras.pageUrl?.(), skillsLoaded, design: extras.browser?.design ? (url?: string) => extras.browser!.design!({ url, device: "desktop" }) as Promise<any> : undefined,
     screenshot: extras.browser?.screenshot ? (a: { url?: string; selector?: string; device?: Device; view?: "draft" | "live" }) => extras.browser!.screenshot!(a) as Promise<any> : undefined });
 
-  const workerToolsForSubagent = () => {
+  const workerToolsForSubagent = (subKey?: string) => {
     const raw = makeTools(bridge, files, {
       ...extras,
       role: "client",
       allowThemeWrites: false,
       fullAccess: false,
       allowCli: false,
+      browserKey: subKey ? `${browserKey}:${subKey}` : browserKey,
       subagentRunner: true,
       planTool: false,
       layoutPicker: false,
+      extraTools: undefined,
     });
     const allowed: Record<string, any> = {};
     for (const [k, v] of Object.entries(raw)) {
@@ -1196,7 +1252,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         siteUrl: extras.siteUrl || bridge.homeUrl,
         modelId: extras.modelId,
         files,
-        workerTools: workerToolsForSubagent(),
+        workerTools: (id) => workerToolsForSubagent(id),
         onProgress: extras.onProgress,
         abortSignal: extras.abortSignal,
       })),
@@ -1215,14 +1271,14 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         siteUrl: extras.siteUrl || bridge.homeUrl,
         modelId: extras.modelId,
         files,
-        workerTools: workerToolsForSubagent(),
+        workerTools: (id) => workerToolsForSubagent(id),
         onProgress: extras.onProgress,
         abortSignal: extras.abortSignal,
       })),
     }),
   } : {};
 
-  return inOrder({ ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
+  return inOrder({ ...(extras.extraTools ?? {}), ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
 }
 
 /**

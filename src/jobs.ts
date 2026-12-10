@@ -15,6 +15,7 @@ import { accounts } from "./accounts.js";
 import { defaultProjectId, projects } from "./projects.js";
 import { secrets } from "./secrets.js";
 import { Bridge } from "./bridge.js";
+import { connectEnabledMcpTools, type McpToolBundle } from "./mcpClients.js";
 import { log, recordUsage, tokensOf } from "./usage.js";
 import type { ApprovalMode, Job, JobEvent, JobStatus, PendingApproval, Site } from "./types.js";
 import { APPROVAL_MODES } from "./types.js";
@@ -58,8 +59,6 @@ export class JobRunner {
   /** Per running job: Stop flag, abort switch, and how many tools are executing right now. */
   private control = new Map<string, { abort: AbortController; stop: boolean; toolsRunning: number }>();
   private stopRequested = new Set<string>();
-  /** Per-site queue lock: jobs across different sites run concurrently, while jobs on the same site run sequentially. */
-  private siteLocks = new Map<string, Promise<void>>();
   /** Set by server.ts once listening so Claude CLI can attach directly via StreamableHTTP MCP. */
   public localServerUrl = "";
   public internalMcpToken = "";
@@ -119,7 +118,7 @@ export class JobRunner {
     const now = new Date().toISOString();
     const text = context ? `${context}\n\n${prompt}` : prompt;
     const job: Job = { id: newId("job"), siteId, prompt, status: "queued", messages: [userMessage(text, fileIds)], pending: [], events: [], changes: [], createdAt: now, updatedAt: now,
-      approvalMode: cleanMode(opts.approvalMode) ?? "request", requestSeq: 1, model: opts.model || undefined, pageUrl: opts.pageUrl || undefined, voice: opts.voice || undefined,
+      approvalMode: cleanMode(opts.approvalMode) ?? (secrets.fullAccess() ? "auto" : "request"), requestSeq: 1, model: opts.model || undefined, pageUrl: opts.pageUrl || undefined, voice: opts.voice || undefined,
       layoutPicker: opts.layoutPicker === false ? false : undefined,
       actorToken: opts.actor?.token, actor: opts.actor ? { name: opts.actor.name, login: opts.actor.login } : undefined,
       accountId: opts.account?.id, accountName: opts.account?.name, projectId: opts.projectId || undefined };
@@ -300,8 +299,8 @@ export class JobRunner {
   }
 
   /**
-   * The Stop button. Text being written stops at once; a site change that is already running always finishes first
-   * (never half-done), then the loop ends. Everything finished is saved. Status becomes "paused".
+   * Fast Stop: immediately aborts the model stream, active HTTP/MCP calls, shell commands, and subagents,
+   * saves every already-completed step/tool result, and transitions cleanly to "paused".
    */
   stop(jobId: string): Job {
     const job = this.current(jobId);
@@ -313,8 +312,9 @@ export class JobRunner {
     }
     c.stop = true;
     this.again.delete(jobId);
-    if (c.toolsRunning === 0) c.abort.abort(new Error("Stopped by the person"));
-    this.emit(job, "status", { status: job.status, stopping: true, waitingFor: c.toolsRunning ? "the running change to finish" : undefined });
+    this.emit(job, "bg_log", { level: "warn", message: "Stop requested — cancelling active model/tool execution immediately." });
+    c.abort.abort(new Error("Stopped by the person"));
+    this.emit(job, "status", { status: job.status, stopping: true });
     return job;
   }
 
@@ -386,29 +386,22 @@ export class JobRunner {
   }
 
   /**
-   * Start (or schedule) a run. If a run is still unwinding - e.g. an approval answered the instant a job paused - remember
-   * that another run was requested and start it as soon as the current one ends, instead of dropping the request.
+   * Start (or schedule) a run immediately. Different jobs (even on the same site across multiple pages/tasks) run
+   * concurrently, each with an isolated browserKey (`jobId`).
    */
   private kick(jobId: string) {
     if (this.active.has(jobId)) { this.again.add(jobId); return; }
     this.active.add(jobId);
-    const siteId = this.jobs.get(jobId)?.siteId ?? jobId;
-    const prev = this.siteLocks.get(siteId) ?? Promise.resolve();
-    const next = prev.catch(() => {}).then(() => new Promise<void>((resolve) => {
-      setImmediate(() => {
-        this.run(jobId)
-          .catch(() => { /* handled inside run */ })
-          .finally(() => {
-            this.active.delete(jobId);
-            this.live.delete(jobId);
-            this.control.delete(jobId);
-            if (this.again.delete(jobId)) this.kick(jobId);
-            resolve();
-          });
-      });
-    }));
-    this.siteLocks.set(siteId, next);
-    void next.finally(() => { if (this.siteLocks.get(siteId) === next) this.siteLocks.delete(siteId); });
+    setImmediate(() => {
+      this.run(jobId)
+        .catch(() => { /* handled inside run */ })
+        .finally(() => {
+          this.active.delete(jobId);
+          this.live.delete(jobId);
+          this.control.delete(jobId);
+          if (this.again.delete(jobId)) this.kick(jobId);
+        });
+    });
   }
 
   private async run(jobId: string) {
@@ -423,37 +416,37 @@ export class JobRunner {
     const stepMessages: ModelMessage[] = [];                                  // finished steps of this run
     const toolResults: { toolCallId: string; toolName: string; output: any; error?: string }[] = [];
     let block = "";
+    let mcpBundle: McpToolBundle | null = null;
     this.setStatus(job, "running");
+    this.emit(job, "bg_log", { level: "info", message: `Session started on ${site.name}` });
     try {
-      const mode = job.approvalMode ?? "every";
+      const mode = job.approvalMode ?? (secrets.fullAccess() ? "auto" : "every");
       const persona = await assistantSettings(site);
-      /**
-       * A session reads the site once and keeps it: every turn after the first gets the status, the notes and the
-       * page map from here instead of fetching them again.
-       *
-       * This was limited to voice, on the reasoning that voice is where the waiting is heard. But the three reads
-       * cost a typed turn exactly what they cost a spoken one - two round trips to WordPress before anything
-       * happens, on every single message - and someone watching a cursor blink is also waiting. The safety is the
-       * same either way and does not depend on which one it is: entries live ten minutes, a session half an hour,
-       * and every write through make_change empties the whole thing (tools.ts), so nothing is ever served from a
-       * site that has been changed since it was read.
-       */
       const cache: SiteCache | null = voiceSession(job.siteId, job.pageUrl);
-      // Read now, not when the chat began: a reset or a new version applies to the very next request.
       const acc = job.accountId ? accounts.get(job.accountId) : undefined;
       const project = projects.get(job.projectId ?? defaultProjectId(job.siteId));
-      // Jira as the person who sent the request: their account's connection, or the root key's own. Never from the
-      // WordPress widget - a site editor is not a Livecrafts account and must not act in anyone's Jira.
       const jiraWho = job.accountId ?? (job.actor ? "" : "_root");
       const jiraConn = project?.jira?.projectKey && jiraWho ? secrets.jira(jiraWho) : null;
       const abortSignal = AbortSignal.any([AbortSignal.timeout(config.jobTimeoutMs), ctl.abort.signal]);
+      mcpBundle = await connectEnabledMcpTools({ abortSignal }).catch(() => null);
+      if (mcpBundle?.connected.length) {
+        this.emit(job, "bg_log", {
+          level: "info",
+          message: `Connected MCPs: ${mcpBundle.connected.map((m) => `${m.name} (${m.toolCount} tools)`).join(", ")}`,
+        });
+      }
+      if (mcpBundle?.errors.length) {
+        this.emit(job, "bg_log", {
+          level: "warn",
+          message: `MCP connection warnings: ${mcpBundle.errors.map((m) => `${m.name}: ${m.error}`).join("; ")}`,
+        });
+      }
       const ctx: JobContext = {
         jira: jiraConn && project?.jira ? { connection: jiraConn, projectKey: project.jira.projectKey } : undefined,
         persona,
         account: acc ? { name: acc.name, role: acc.role, instructions: acc.instructions } : undefined,
         project: project ? { id: project.id, name: project.name, instructions: project.instructions } : undefined,
         approval: { mode, planApproved: mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1) },
-        // The session's own pick, else the project's default (the site's and the server's come after, in the agent).
         model: job.model || project?.model,
         actorToken: job.actorToken,
         pageUrl: job.pageUrl,
@@ -463,10 +456,13 @@ export class JobRunner {
         cache,
         shouldStop: () => ctl.stop,
         abortSignal,
+        jobId: job.id,
+        accountId: job.accountId,
+        extraTools: mcpBundle?.tools,
         onProgress: (ev, data) => this.emit(this.current(jobId), ev as JobEvent["type"], data),
       };
 
-      const requestedModel = ctx.model || persona?.model || (job.voice && config.voiceModel) || config.model;
+      const requestedModel = ctx.model || persona?.model || (job.voice && config.voiceModel) || secrets.defaultModel();
       const canNativeMcp =
         requestedModel.startsWith("claudecli:") &&
         !!this.localServerUrl &&
@@ -479,12 +475,13 @@ export class JobRunner {
         if (cli?.ready) {
           const cliModelName = requestedModel.slice("claudecli:".length);
           const isOwner = !acc?.role || acc.role === "owner";
-          const ownerFullAccess = isOwner && config.fullAccess;
+          const effFull = config.fullAccess || secrets.fullAccess();
+          const ownerFullAccess = isOwner && effFull;
           const sys = systemPrompt(site, {
             files: true,
-            themeWrites: config.allowThemeWrites,
+            themeWrites: config.allowThemeWrites || effFull,
             fullAccess: ownerFullAccess,
-            allowCli: isOwner && config.allowCli,
+            allowCli: isOwner && (config.allowCli || effFull),
             browser: true,
             hostinger: !!secrets.hostingerToken(),
             skills: "",
@@ -638,8 +635,11 @@ export class JobRunner {
       }
       job.error = friendlyAiError((e as Error).message);
       log("error", "job failed", { site: job.siteId, job: job.id, error: (e as Error).message });
+      this.emit(job, "bg_log", { level: "error", message: `Failed: ${job.error}` });
       this.emit(job, "error", { error: job.error });
       this.setStatus(job, "failed", { error: job.error });
+    } finally {
+      await mcpBundle?.closeAll().catch(() => {});
     }
   }
 }

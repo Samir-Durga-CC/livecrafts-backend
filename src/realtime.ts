@@ -19,24 +19,18 @@ import { sttLanguage, transcriptionPrompt } from "./voice.js";
  *   LC_REALTIME_VOICE   default marin
  */
 const API = "https://api.openai.com/v1";
-export const realtimeModel = () => process.env.LC_REALTIME_MODEL || "gpt-realtime-2.1";
-export const realtimeVoice = () => process.env.LC_REALTIME_VOICE || "marin";
+export const realtimeModel = () => secrets.voiceSettings().realtimeModel || process.env.LC_REALTIME_MODEL || "gpt-realtime-2.1";
+export const realtimeVoice = () => secrets.voiceSettings().realtimeVoice || process.env.LC_REALTIME_VOICE || "marin";
 
 const pick = <T extends string>(value: string | undefined, allowed: readonly T[], fallback: T): T =>
   (allowed as readonly string[]).includes((value ?? "").trim()) ? ((value as string).trim() as T) : fallback;
 
 /**
- * How the service decides a turn has ended, and how much it cleans up the microphone first. These are the three
- * settings that decide whether voice feels right, so they are all changeable without a rebuild:
- *
- *   LC_REALTIME_VAD        semantic (default) | server
- *   LC_REALTIME_EAGERNESS  auto (default) | low | medium | high   - semantic only; low lets people think mid-sentence
- *   LC_REALTIME_SILENCE_MS how long a pause ends a turn           - server only (default 600)
- *   LC_REALTIME_THRESHOLD  how loud speech must be, 0-1           - server only (default 0.5)
- *   LC_REALTIME_NOISE      near_field (default) | far_field | off - a headset is near, a laptop mic is far
+ * How the service decides a turn has ended, and how much it cleans up the microphone first.
  */
 export function audioInput(opts: { siteWords?: string } = {}) {
-  const server = pick(process.env.LC_REALTIME_VAD, ["semantic", "server"] as const, "semantic") === "server";
+  const vadPref = secrets.voiceSettings().vadMode ?? process.env.LC_REALTIME_VAD;
+  const server = pick(vadPref, ["semantic", "server"] as const, "semantic") === "server";
   const turn_detection = server
     ? {
         type: "server_vad",

@@ -63,9 +63,10 @@ export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions
   const files = opts.files ?? new FileStore();
   const bridge = new Bridge(site);
   const hg = secrets.hostingerToken() ? hostinger : null;
-  const fullAccess = opts.fullAccess ?? config.fullAccess;
-  const allowCli = opts.allowCli ?? config.allowCli;
-  const allowThemeWrites = opts.allowThemeWrites ?? config.allowThemeWrites;
+  const effFull = config.fullAccess || secrets.fullAccess();
+  const fullAccess = opts.fullAccess ?? effFull;
+  const allowCli = opts.allowCli ?? (config.allowCli || effFull);
+  const allowThemeWrites = opts.allowThemeWrites ?? (config.allowThemeWrites || effFull);
   const remote = combineRemotes(pluginFiles(bridge), hg ? hg.filesFor(site) : null);
   const siteFiles = new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, ref: () => opts.ref ?? "mcp", fullAccess });
   const skills = new Skills();

@@ -874,16 +874,20 @@ html:has(.tpl-page), body:has(.tpl-page) { overflow-y: auto; height: auto; }
 a.nav-item { text-decoration: none; }
 a.nav-item:visited { color: var(--muted); } a.nav-item:hover { color: var(--text); }
 .safe-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 11px; background: var(--surface); border: 1px solid var(--line); font-size: 12.5px; }
+.safe-row.full-access { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.safe-row.full-access .safe-ico { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .safe-row strong { font-weight: 600; white-space: nowrap; }
 .safe-row .safe-link { white-space: nowrap; flex: none; }
 .safe-row .safe-ico { width: 24px; height: 24px; border-radius: 7px; }
 .safe-row .safe-link { margin-top: 0; }
 @media (min-width: 1101px) {
-  .app.nav-open { grid-template-columns: 260px 1fr; }
-  .app.panel-open { grid-template-columns: 1fr clamp(300px, 24vw, 360px); }
-  .app.nav-open.panel-open { grid-template-columns: 260px 1fr clamp(300px, 24vw, 360px); }
-  .app.panel-open.panel-wide { grid-template-columns: 1fr clamp(380px, 32vw, 540px); }
-  .app.nav-open.panel-open.panel-wide { grid-template-columns: 260px 1fr clamp(380px, 32vw, 540px); }
+  .app.nav-open { grid-template-columns: 248px 1fr; }
+  .app.panel-open { grid-template-columns: 1fr clamp(320px, 26vw, 400px); }
+  .app.nav-open.panel-open { grid-template-columns: 248px 1fr clamp(320px, 26vw, 400px); }
+  .app.panel-open.panel-wide { grid-template-columns: 1fr var(--panel-w, clamp(480px, 49vw, 920px)); }
+  .app.nav-open.panel-open.panel-wide { grid-template-columns: 248px 1fr var(--panel-w, clamp(460px, 48vw, 880px)); }
+  .app.panel-open.panel-expanded { grid-template-columns: 1fr clamp(720px, 72vw, 1280px); }
+  .app.nav-open.panel-open.panel-expanded { grid-template-columns: 220px 1fr clamp(680px, 66vw, 1200px); }
 }
 
 /* /section-usage: website picker and section pictures */
@@ -1138,3 +1142,62 @@ a.nav-item:visited { color: var(--muted); } a.nav-item:hover { color: var(--text
 .fd-link.danger { color: var(--bad); }
 .docs-drop { position: absolute; inset: 8px; border: 2px dashed var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--surface) 85%, transparent); display: grid; place-items: center; font-weight: 600; z-index: 5; pointer-events: none; }
 @media (max-width: 760px) { .docs-body { grid-template-columns: 1fr; } .docs-list { border-right: 0; padding-right: 0; max-height: 160px; } .docs-state { white-space: normal; } }
+
+/* ---------------------------------------------------------------- Modern Browser Workbench, Live Hover/Stream, Task Cards & Settings Hub */
+.rpanel.is-preview { background: linear-gradient(180deg, var(--sidebar) 0%, var(--page) 100%); }
+.rpanel-presets { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); margin-right: 4px; }
+.rpanel-presets button { border: 0; background: none; color: var(--muted); font-size: 11px; font-weight: 600; padding: 3px 6px; border-radius: 6px; transition: background .12s, color .12s; }
+.rpanel-presets button:hover { background: var(--hover); color: var(--text); }
+
+.lb-subactions { display: flex; align-items: center; gap: 6px; }
+.lb-mode-pill { height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text-2); font-size: 11.5px; font-weight: 600; }
+.lb-mode-pill.on { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+.lb-toolbar { padding: 6px 8px; border-radius: 11px; background: var(--surface); border: 1px solid var(--line); }
+.lb-urlbar { gap: 7px; height: 32px; border-radius: 8px; background: var(--card); border-color: var(--line-strong); }
+.lb-sec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+.lb-sec-dot.ok { background: var(--ok); }
+.lb-go { border: 0; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 600; padding: 3px 8px; }
+.lb-go:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.lb-stage { border: 1px solid var(--line-strong); border-radius: 12px; background: radial-gradient(circle at top, #121725 0%, #07090d 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.03); }
+.lb-steel-wrap { position: relative; width: 100%; height: 100%; }
+.lb-steel-iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+
+.lb-hover-reticle { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 1.5px solid rgba(124,134,255,0.85); background: rgba(124,134,255,0.16); pointer-events: none; z-index: 5; transition: left 40ms linear, top 40ms linear; }
+.lb-hover-coords { position: absolute; left: 14px; top: 12px; background: rgba(11,14,21,0.85); color: #c3c9d8; border: 1px solid var(--line-strong); border-radius: 5px; padding: 1px 5px; font: 600 10px/1.3 ui-monospace, monospace; white-space: nowrap; }
+.lb-click-marker.is-hover .lb-cursor { background: #3b82f6; }
+.lb-click-marker.is-hover .lb-ripple { border-color: #3b82f6; background: rgba(59,130,246,0.22); }
+
+/* Subagent & Background logs footer */
+.wb-subcard { border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow: hidden; }
+.wb-subcard .wb-item { border: 0; border-radius: 0; width: 100%; }
+.wb-sublogs { border-top: 1px solid var(--line); background: var(--card); padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; max-height: 140px; overflow: auto; }
+.wb-logline { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.4; color: var(--text-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.wb-logline.warn { color: var(--warn); }
+.wb-logline.error { color: var(--bad); }
+.wb-logts { color: var(--faint); flex: none; }
+.wb-logsum { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); font-size: 11.5px; color: var(--muted); }
+.wb-item-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0; text-align: left; color: inherit; }
+.wb-stop { border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent); background: var(--bad-soft); color: var(--bad); border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }
+
+/* Parallel Document Task Cards */
+.docs-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.docs-card { display: flex; flex-direction: column; gap: 7px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); transition: border-color .15s, box-shadow .15s; }
+.docs-card:hover { border-color: var(--accent-line); }
+.docs-card.st-running, .docs-card.st-queued { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.docs-card.st-completed { border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+.docs-card-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.docs-card-title { font-size: 13.5px; font-weight: 600; color: var(--text); line-height: 1.35; }
+.docs-card-detail { font-size: 12px; color: var(--muted); line-height: 1.45; }
+.docs-card-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
+
+/* Settings Hub Modal */
+.settings-dialog { display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - 32px); overflow: hidden; }
+.settings-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.settings-head p { margin: 2px 0 0; }
+.settings-body { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.mcp-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
+.mcp-editor { border: 1px solid var(--accent-line); border-radius: 12px; padding: 12px; background: var(--card); margin: 10px 0; display: grid; gap: 10px; }
+.mcp-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.mcp-row label, .mcp-editor label { display: grid; gap: 4px; font-size: 12.5px; color: var(--text-2); }
+.sc-form select, .sc-form textarea, .sc-form input[type="number"] { padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+

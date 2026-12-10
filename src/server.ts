@@ -45,9 +45,11 @@ import { canUseSite, verifyWidgetToken, type Caller } from "./auth.js";
 import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
-import { analyzeDesign, closeBrowser, interactiveClick, interactiveClickAt, interactiveOpen, interactiveScroll, interactiveTypeActive, interactiveViewport, screenshotPath } from "./browser.js";
+import { analyzeDesign, closeBrowser, getInteractiveSessionInfo, interactiveClick, interactiveClickAt, interactiveHover, interactiveOpen, interactivePress, interactiveScroll, interactiveSelect, interactiveTypeActive, interactiveViewport, screenshotPath, subscribeBrowserStream } from "./browser.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createLivecraftsMcpServer } from "./mcpServer.js";
+import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
+import { steelConfig, steelHealth } from "./steel.js";
 import { fitFromDesign } from "./library/templates.js";
 import { speak, siteWordsFromMap, transcribe, voiceInfo } from "./voice.js";
 import { Dictation, DICTATE_RATE, dictateModel } from "./dictation.js";
@@ -263,7 +265,21 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         }
       }
 
-      if (route === "GET /health") return send(res, 200, { ok: true, model: config.model, authRequired: !!config.apiToken || !accounts.isEmpty(), accounts: !accounts.isEmpty(), instance: process.pid });
+      if (route === "GET /health") {
+        const effFull = secrets.fullAccess();
+        return send(res, 200, {
+          ok: true,
+          model: secrets.defaultModel(),
+          authRequired: !!config.apiToken || !accounts.isEmpty(),
+          accounts: !accounts.isEmpty(),
+          instance: process.pid,
+          fullAccess: effFull,
+          themeWrites: config.allowThemeWrites || effFull,
+          allowCli: config.allowCli || effFull,
+          fullAccessSource: secrets.fullAccessSource(),
+          steel: await steelHealth().catch(() => ({ configured: false, connected: false, source: "none", activeSessions: 0 })),
+        });
+      }
       // The connector program itself: public, it is only code - what it may do is decided by the token it is started with.
       if (route === "GET /connector.mjs" || route === "GET /integrations/connector/script") {
         const body = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "connector.mjs"));
@@ -530,8 +546,173 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         return note ? send(res, 400, { error: note }) : send(res, 200, publicSite(sites.get(m[1])!));
       }
 
-      // ---- integrations: Hostinger (token + health check). The token is never sent back to the browser.
-      if (route === "GET /integrations") return send(res, 200, { hostinger: lastHealth ?? (await checkHostinger()), models: await providerStatus(), defaultModel: config.model, pagespeed: { keySource: secrets.pagespeedSource() } });
+      // ---- integrations: Hostinger, Models, MCP Servers, Voice, Image, Figma, Steel Browser
+      if (route === "GET /integrations") {
+        const effFull = secrets.fullAccess();
+        const figma = secrets.figmaSettings();
+        return send(res, 200, {
+          hostinger: lastHealth ?? (await checkHostinger()),
+          models: await providerStatus(),
+          defaultModel: secrets.defaultModel(),
+          pagespeed: { keySource: secrets.pagespeedSource() },
+          fullAccess: {
+            enabled: effFull,
+            themeWrites: config.allowThemeWrites || effFull,
+            allowCli: config.allowCli || effFull,
+            source: secrets.fullAccessSource(),
+          },
+          mcp: {
+            servers: secrets.mcpServers().map((s) => ({ ...s, hasHeaders: !!(s.headers && Object.keys(s.headers).length), hasEnv: !!(s.env && Object.keys(s.env).length) })),
+            presets: MCP_PRESETS,
+          },
+          voice: {
+            ...voiceInfo(),
+            realtime: { available: realtimeAvailable(), model: realtimeModel(), voice: realtimeVoice() },
+            settings: secrets.voiceSettings(),
+          },
+          image: {
+            settings: secrets.imageSettings(),
+            openaiAvailable: !!secrets.providerKey("openai"),
+            geminiAvailable: !!secrets.providerKey("google"),
+          },
+          figma: {
+            keySource: secrets.figmaSource(),
+            trialLimit: figma.trialLimit ?? Number(process.env.LC_FIGMA_TRIAL_LIMIT ?? 10),
+            cacheTtlMinutes: figma.cacheTtlMinutes ?? 15,
+          },
+          steel: await steelHealth(),
+        });
+      }
+      if (route === "PUT /integrations/default-model") {
+        const b = await readJson(req);
+        const model = typeof b.model === "string" ? b.model.trim() : "";
+        secrets.setDefaultModel(model);
+        return send(res, 200, { ok: true, defaultModel: secrets.defaultModel() });
+      }
+      if (route === "GET /integrations/mcp") {
+        return send(res, 200, { servers: secrets.mcpServers(), presets: MCP_PRESETS });
+      }
+      if (route === "PUT /integrations/mcp") {
+        const b = await readJson(req);
+        const id = String(b.id || newId("mcp")).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
+        const name = String(b.name || id).trim().slice(0, 80);
+        const transport = (["http", "sse", "stdio"].includes(String(b.transport)) ? String(b.transport) : "http") as "http" | "sse" | "stdio";
+        const list = secrets.mcpServers();
+        const existing = list.find((x) => x.id === id);
+        const entry = {
+          id,
+          name,
+          transport,
+          enabled: b.enabled !== false,
+          url: typeof b.url === "string" ? b.url.trim() : existing?.url,
+          headers: b.headers && typeof b.headers === "object" ? b.headers : existing?.headers,
+          command: typeof b.command === "string" ? b.command.trim() : existing?.command,
+          args: Array.isArray(b.args) ? b.args.map(String) : existing?.args,
+          env: b.env && typeof b.env === "object" ? b.env : existing?.env,
+          description: typeof b.description === "string" ? b.description.slice(0, 240) : existing?.description,
+        };
+        const next = existing ? list.map((x) => (x.id === id ? entry : x)) : [...list, entry];
+        secrets.saveMcpServers(next);
+        return send(res, 200, { ok: true, server: entry, servers: next });
+      }
+      m = url.pathname.match(/^\/integrations\/mcp\/([\w-]+)(?:\/(test))?$/);
+      if (m) {
+        const list = secrets.mcpServers();
+        const entry = list.find((x) => x.id === m![1]);
+        if (req.method === "DELETE" && !m[2]) {
+          const next = list.filter((x) => x.id !== m![1]);
+          secrets.saveMcpServers(next);
+          return send(res, 200, { ok: true, servers: next });
+        }
+        if (req.method === "POST" && m[2] === "test") {
+          if (!entry) return send(res, 404, { error: "Unknown MCP server." });
+          return send(res, 200, await testMcpServer(entry));
+        }
+      }
+      if (route === "PUT /integrations/voice") {
+        const b = await readJson(req);
+        secrets.setVoiceSettings({
+          ...(b.sttProvider !== undefined ? { sttProvider: b.sttProvider } : {}),
+          ...(b.sttModel !== undefined ? { sttModel: String(b.sttModel).trim() || undefined } : {}),
+          ...(b.sttLanguage !== undefined ? { sttLanguage: String(b.sttLanguage).trim().toLowerCase() } : {}),
+          ...(b.ttsProvider !== undefined ? { ttsProvider: b.ttsProvider } : {}),
+          ...(b.ttsModel !== undefined ? { ttsModel: String(b.ttsModel).trim() || undefined } : {}),
+          ...(b.ttsVoice !== undefined ? { ttsVoice: String(b.ttsVoice).trim() || undefined } : {}),
+          ...(b.ttsSpeed !== undefined ? { ttsSpeed: Number(b.ttsSpeed) || 1.15 } : {}),
+          ...(b.realtimeEnabled !== undefined ? { realtimeEnabled: Boolean(b.realtimeEnabled) } : {}),
+          ...(b.realtimeModel !== undefined ? { realtimeModel: String(b.realtimeModel).trim() || undefined } : {}),
+          ...(b.realtimeVoice !== undefined ? { realtimeVoice: String(b.realtimeVoice).trim() || undefined } : {}),
+          ...(b.vadMode !== undefined ? { vadMode: b.vadMode === "server" ? "server" : "semantic" } : {}),
+        });
+        return send(res, 200, { ok: true, voice: voiceInfo(), settings: secrets.voiceSettings() });
+      }
+      if (route === "PUT /integrations/image") {
+        const b = await readJson(req);
+        secrets.setImageSettings({
+          ...(b.provider !== undefined ? { provider: b.provider } : {}),
+          ...(b.openaiModel !== undefined ? { openaiModel: String(b.openaiModel).trim() || undefined } : {}),
+          ...(b.geminiModel !== undefined ? { geminiModel: String(b.geminiModel).trim() || undefined } : {}),
+          ...(b.quality !== undefined ? { quality: b.quality } : {}),
+        });
+        return send(res, 200, { ok: true, settings: secrets.imageSettings() });
+      }
+      if (route === "PUT /integrations/figma") {
+        const b = await readJson(req);
+        if (b.token !== undefined && secrets.figmaSource() === "env" && String(b.token).trim()) {
+          return send(res, 409, { error: "FIGMA_TOKEN is set in backend .env, which always wins." });
+        }
+        secrets.setFigmaSettings({
+          ...(b.token !== undefined ? { token: String(b.token).trim() || undefined } : {}),
+          ...(b.trialLimit !== undefined ? { trialLimit: Math.max(0, Number(b.trialLimit) || 0) } : {}),
+          ...(b.cacheTtlMinutes !== undefined ? { cacheTtlMinutes: Math.max(1, Number(b.cacheTtlMinutes) || 15) } : {}),
+        });
+        const figma = secrets.figmaSettings();
+        return send(res, 200, { ok: true, keySource: secrets.figmaSource(), trialLimit: figma.trialLimit ?? 10, cacheTtlMinutes: figma.cacheTtlMinutes ?? 15 });
+      }
+      if (route === "DELETE /integrations/figma") {
+        secrets.setFigmaSettings({ token: undefined });
+        return send(res, 200, { ok: true, keySource: secrets.figmaSource() });
+      }
+      if (route === "PUT /integrations/steel") {
+        const b = await readJson(req);
+        secrets.setSteelSettings({
+          ...(b.apiUrl !== undefined ? { apiUrl: String(b.apiUrl).trim().replace(/\/+$/, "") || undefined } : {}),
+          ...(b.apiKey !== undefined ? { apiKey: String(b.apiKey).trim() || undefined } : {}),
+          ...(b.useProxy !== undefined ? { useProxy: Boolean(b.useProxy) } : {}),
+          ...(b.solveCaptcha !== undefined ? { solveCaptcha: Boolean(b.solveCaptcha) } : {}),
+        });
+        return send(res, 200, { ok: true, steel: await steelHealth(), config: { ...steelConfig(), apiKey: undefined } });
+      }
+      if (route === "POST /integrations/steel/test") {
+        return send(res, 200, await steelHealth());
+      }
+      if (route === "GET /integrations/full-access") {
+        const effFull = secrets.fullAccess();
+        return send(res, 200, {
+          enabled: effFull,
+          themeWrites: config.allowThemeWrites || effFull,
+          allowCli: config.allowCli || effFull,
+          source: secrets.fullAccessSource(),
+        });
+      }
+      if (route === "PUT /integrations/full-access") {
+        if (caller.via === "account" && caller.account.role !== "owner") {
+          return send(res, 403, { error: "Only owner accounts can change Full-Access Mode." });
+        }
+        const b = await readJson(req);
+        if (secrets.fullAccessSource() === "env") {
+          return send(res, 409, { error: "LC_FULL_ACCESS is forced in the backend .env file. Remove LC_FULL_ACCESS there to toggle from the UI." });
+        }
+        secrets.setFullAccess(Boolean(b.enabled));
+        const effFull = secrets.fullAccess();
+        return send(res, 200, {
+          ok: true,
+          enabled: effFull,
+          themeWrites: config.allowThemeWrites || effFull,
+          allowCli: config.allowCli || effFull,
+          source: secrets.fullAccessSource(),
+        });
+      }
       if (route === "PUT /integrations/pagespeed") {
         const b = await readJson(req);
         const key = typeof b.apiKey === "string" ? b.apiKey.trim() : "";
@@ -598,7 +779,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         const providers = await providerStatus();
         // Ready to pick right now: every model of every provider that can answer, as "provider:model".
         const choices = providers.filter((p) => p.ready).flatMap((p) => p.models.map((model) => ({ id: `${p.id}:${model}`, provider: p.id, providerName: p.name, model })));
-        return send(res, 200, { defaultModel: config.model, providers, choices });
+        return send(res, 200, { defaultModel: secrets.defaultModel(), providers, choices });
       }
       if (route === "POST /integrations/hostinger/test") return send(res, 200, await checkHostinger());
       if (route === "PUT /integrations/hostinger") {
@@ -727,12 +908,13 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         const mcpJobId = url.searchParams.get("jobId") || undefined;
         const role = caller.via === "account" ? caller.account.role : "owner";
         const isOwner = role === "owner";
+        const effFull = config.fullAccess || secrets.fullAccess();
         const body = req.method === "POST" ? await readJson(req) : undefined;
         const { server: mcp } = createLivecraftsMcpServer(ms, {
           files,
-          allowThemeWrites: config.allowThemeWrites,
-          fullAccess: isOwner && config.fullAccess,
-          allowCli: isOwner && config.allowCli,
+          allowThemeWrites: config.allowThemeWrites || effFull,
+          fullAccess: isOwner && effFull,
+          allowCli: isOwner && (config.allowCli || effFull),
           role,
           browserKey: ms.id,
           ref: mcpJobId ? `${mcpJobId}#mcp` : "mcp-http",
@@ -747,8 +929,15 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         return;
       }
 
-      // ---- direct interactive Playwright control from the Workbench Browser pane
-      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/(open|click|type|scroll|viewport)$/);
+      // ---- direct interactive Playwright / Steel control from the Workbench Browser pane (isolated per jobId)
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/info$/);
+      if (m && req.method === "GET") {
+        const j = runner.get(m[1]);
+        const s = j ? sites.get(j.siteId) : undefined;
+        if (!j || !s || !canUseSite(caller, s.id)) return send(res, 404, { error: "Unknown job or site" });
+        return send(res, 200, getInteractiveSessionInfo(j.id));
+      }
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/(open|click|hover|type|select|press|scroll|viewport)$/);
       if (m && req.method === "POST") {
         if (caller.via === "widget" || (caller.via === "account" && caller.account.role === "client")) return send(res, 403, { error: "Interactive browser control is limited to owner/developer accounts." });
         const j = runner.get(m[1]);
@@ -756,26 +945,35 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         if (!j || !s || !canUseSite(caller, s.id)) return send(res, 404, { error: "Unknown job or site" });
         const b = await readJson(req);
         const action = m[2];
-        const bKey = s.id;
+        const bKey = j.id;
         let out: any;
         if (action === "open") {
           const targetUrl = String(b.url || s.url).trim();
           out = await interactiveOpen(bKey, targetUrl, s.url, b.device ?? "desktop");
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "open", label: targetUrl });
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "open", label: targetUrl, liveViewUrl: out.liveViewUrl });
+        } else if (action === "hover") {
+          out = await interactiveHover(bKey, String(b.selector ?? ""));
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "hover", click: out.click, label: out.click?.selector, liveViewUrl: out.liveViewUrl });
         } else if (action === "click") {
           out = typeof b.x === "number" && typeof b.y === "number"
             ? await interactiveClickAt(bKey, b.x, b.y)
             : await interactiveClick(bKey, String(b.selector ?? ""));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "click", click: out.click, label: out.click?.selector });
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "click", click: out.click, label: out.click?.selector, liveViewUrl: out.liveViewUrl });
         } else if (action === "type") {
           out = await interactiveTypeActive(bKey, String(b.text ?? ""), !!b.submit);
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "fill", label: String(b.text ?? "").slice(0, 40) });
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "fill", label: String(b.text ?? "").slice(0, 40), liveViewUrl: out.liveViewUrl });
+        } else if (action === "select") {
+          out = await interactiveSelect(bKey, String(b.selector ?? ""), String(b.value ?? ""));
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "click", click: out.click, label: `${b.selector} = ${b.value}`, liveViewUrl: out.liveViewUrl });
+        } else if (action === "press") {
+          out = await interactivePress(bKey, String(b.key ?? "Enter"));
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "fill", label: `Key: ${b.key}`, liveViewUrl: out.liveViewUrl });
         } else if (action === "scroll") {
           out = await interactiveScroll(bKey, { selector: b.selector, to: b.to, y: b.y, deltaY: b.deltaY });
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "scroll", scrolled: out.scrolled, label: `Scroll y=${out.scrolled?.y}` });
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "scroll", scrolled: out.scrolled, label: `Scroll y=${out.scrolled?.y}`, liveViewUrl: out.liveViewUrl });
         } else {
           out = await interactiveViewport(bKey, b.device ?? "desktop");
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "viewport", device: b.device, label: `Viewport: ${b.device}` });
+          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "viewport", device: b.device, label: `Viewport: ${b.device}`, liveViewUrl: out.liveViewUrl });
         }
         return send(res, 200, out);
       }
@@ -875,11 +1073,28 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   // WebSocket upgrades, by path. One router: a WebSocketServer bound to the http server answers 400 to every path that
   // is not its own, so two of them on one server would refuse each other's connections.
   const wss = new WebSocketServer({ noServer: true });
+  const browserWss = new WebSocketServer({ noServer: true });
   server.on("upgrade", (req, socket, head) => {
     const p = new URL(req.url ?? "/", "http://x").pathname;
     if (p === "/connector") return connector.handleUpgrade(req, socket, head);
     if (p === "/voice/stream") return wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+    if (p === "/browser/stream") return browserWss.handleUpgrade(req, socket, head, (ws) => browserWss.emit("connection", ws, req));
     socket.destroy();
+  });
+  browserWss.on("connection", (client, req) => {
+    const q = new URL(req.url ?? "/", "http://x").searchParams;
+    const jobId = String(q.get("jobId") ?? "").trim();
+    if (!jobId) { client.close(); return; }
+    const info = getInteractiveSessionInfo(jobId);
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(JSON.stringify({ type: "meta", ...info }));
+    }
+    const off = subscribeBrowserStream(jobId, (frame) => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(JSON.stringify({ type: "frame", ...frame }));
+      }
+    });
+    client.on("close", off);
   });
   wss.on("connection", async (client, req) => {
     const q = new URL(req.url ?? "/", "http://x").searchParams;

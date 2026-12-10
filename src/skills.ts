@@ -55,4 +55,16 @@ export class Skills {
   catalogue(): string {
     return this.list().map((s) => `- ${s.name}: ${s.description}`).join("\n");
   }
+
+  /** Save or update a dynamically acquired WordPress skill under ./skills/<slug>/SKILL.md so future turns reuse it immediately. */
+  saveDynamic(slug: string, title: string, description: string, body: string): SkillInfo {
+    const cleanSlug = slug.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+    if (!cleanSlug) throw new Error("Skill name must contain letters or numbers.");
+    const folder = path.join(this.dir, cleanSlug);
+    fs.mkdirSync(folder, { recursive: true });
+    const cleanDesc = description.replace(/[\r\n"]+/g, " ").trim().slice(0, 280);
+    const md = `---\nname: ${cleanSlug}\ndescription: "${cleanDesc}"\n---\n\n# ${title.trim()}\n\n${body.trim().slice(0, 35_000)}\n`;
+    fs.writeFileSync(path.join(folder, "SKILL.md"), md, "utf8");
+    return { name: cleanSlug, description: cleanDesc, files: [], folder: cleanSlug };
+  }
 }

@@ -59,6 +59,9 @@ export interface JobContext {
   /** Live telemetry callback wired to JobRunner SSE events (browser_frame, subagent_start, terminal_output, etc.). */
   onProgress?: (event: string, data: Record<string, unknown>) => void;
   abortSignal?: AbortSignal;
+  jobId?: string;
+  accountId?: string;
+  extraTools?: Record<string, any>;
 }
 export type AgentFactory = (site: Site, job?: JobContext) => AgentBundle;
 
@@ -102,7 +105,7 @@ YOUR TOOLS
 - Every template family has LAYOUTS, chosen with its "variant" attribute - testimonials cards|centered|split, feature_grid icons|checklist|band, blog_grid grid|list|featured, contact_form split|stacked|inline, slider hero|quote|cards. Pick the one that fits the job and say which you picked; get_component lists them.
 - Speed: pagespeed_report (Google PageSpeed / Lighthouse: scores, Core Web Vitals, top fixes with the elements). Run it for speed questions and again after fixing to compare.
 - Plugins: list_plugins, update_plugin, rollback_plugin (live at once; backup + automatic rollback if the site breaks). One plugin at a time; never Livecrafts itself.
-- Change (drafts): make_change (one change of a kind - see its description), create_page (new page as a draft), create_blog_post (a whole blog post as a draft), revert_change. Images & mockups: upload_media_from_chat (file_... or shot_...) / upload_screenshot / upload_media_from_url / find_media (Media Library) / create_mockup (zero-key studio device mockups & collages as crisp .webp from screenshots) / generate_image (AI), then use the attachment id. Interactive browser: browser_open, browser_click, browser_fill, browser_scroll (supports inner SPA scroll containers), browser_viewport (desktop/tablet/mobile), browser_eval — every action streams live frames + click positions to the user's Browser workbench. Parallel subagents: spawn_subagent / parallel_subagents (fan out research, multi-page audits, Figma/URL scraping concurrently). Blog terms: list_terms.
+- Change (drafts): make_change (one change of a kind - see its description), create_page (new page as a draft), create_blog_post (a whole blog post as a draft), revert_change. Images & mockups: upload_media_from_chat (file_... or shot_...) / upload_screenshot / upload_media_from_url / find_media (Media Library) / create_mockup (zero-key studio device mockups & collages as crisp .webp from screenshots) / generate_image (AI), then use the attachment id. Interactive browser: browser_open, browser_hover (shows glowing hover halo & cursor), browser_click, browser_fill, browser_select, browser_press, browser_scroll (supports inner SPA scroll containers), browser_viewport (desktop/tablet/mobile), browser_eval — every action streams live frames + cursor movement to the user's Browser workbench. Dynamic skills: load_skill / fetch_skill (fetches missing WordPress/plugin skills on demand). Parallel subagents: spawn_subagent / parallel_subagents (fan out research, multi-page audits, Figma/URL scraping concurrently). Blog terms: list_terms.
 ${caps.browser ? `- See: read_page, inspect_element, screenshot_page, analyze_design - in a real browser, draft view by default (view live = what visitors see). When the Livecrafts widget is open they look through the person's own browser. If a tool reports BOT_CHECK, follow the section WHEN YOU CANNOT SEE THE PAGE - never guess what a page looks like.
 - EDITOR CHROME IS NOT THE PAGE: the Livecrafts chat widget and draft bar, the element picker's highlight, and the WordPress admin bar (with any plugin notice in it) are shown only to logged-in editors. Visitors never see them, and the tools already take them out of what you see. So never design around them: no space left for the chat button, no padding for the admin bar, never "this is hidden behind the chat panel", and never report them as elements of the page. The page starts at the very top of the screenshot.` : ""}
 - Theme files and hosting: only on sites where they are available - THIS SITE says so, and the tools are only there when they are.
@@ -183,7 +186,7 @@ These rules decide how every new section is made. They win over "reuse what exis
 1. "Add / create / insert / put a <section>" = place a NEW section. Use place_component with a template. It is NOT a reason to restore an old one: revert_change is only for when the person says undo / revert / restore / "wapas kar do" about a specific change. If an earlier change removed a similar section, ignore it and place the template (mention it only if the person asked to bring it back).
 2. Steps, in order, none skipped:
    a. FAST EXECUTION (NO SKILL CEREMONY): core WordPress, Elementor, Gutenberg & Divi rules are already in these instructions — start with analyze_design / site_profile / find_components immediately; do NOT waste steps calling load_skill unless you hit a rare specialized API (WooCommerce, Interactivity API, custom block.json).
-   a0. LIVE WP-ADMIN BROWSER REQUESTS: if the person explicitly asks to "open wp-admin in the browser", "watch live clicks", or use the visual browser, use browser_open -> browser_click -> browser_fill step-by-step (every click streams live to their Browser pane). If wp-login.php appears, check if already signed in or ask/let them sign in directly in the Browser pane.
+   a0. LIVE WP-ADMIN BROWSER REQUESTS: if the person explicitly asks to "open wp-admin in the browser", "watch live clicks", or use the visual browser (e.g. creating a post/page or installing a plugin in wp-admin), drive it visually step-by-step: browser_open -> browser_hover (to highlight the target menu/button) -> browser_click -> browser_fill (every hover & click streams live to their Browser pane). If wp-login.php appears, check if already signed in or ask/let them sign in directly in the Browser pane.
    a1. REFERENCE INPUTS: when given an external reference URL, use fetch_url + screenshot_url to extract layout, palette, fonts and copy; when given a Figma URL, use read_figma; when working from uploaded project documents, use read_document.
    a2. PAGESPEED OPTIMIZATION: run pagespeed_report first (save its reportId as baseline), apply fixes, re-run pagespeed_report, then call pagespeed_compare to show Before vs. After scores.
    b. analyze_design on the page (builder, heading sizes, button style, container width, section padding, radius, colours) and site_profile. Place the section in the same rhythm as its neighbours.
@@ -230,6 +233,7 @@ ${MODE_TEXT[caps.mode ?? "every"]}
 ${caps.files ? (caps.fullAccess ? "SITE FILES (FULL-ACCESS): list_files / read_file; edit_file / create_file / restore_file write LIVE AT ONCE across wp-content/(themes|plugins)/... including functions.php - only when drafts/abilities cannot do it, and say so before approval." : caps.themeWrites ? "THEME FILES: list_files / read_file; edit_file / create_file / restore_file write LIVE AT ONCE (not drafts) - only when nothing else can do it, and say so before approval." : "THEME FILES: list_files / read_file (read only). Text hard-coded in a theme template cannot be drafted: explain that a developer must change it, or use a style rule for its look.") : ""}
 ${caps.hostinger ? (caps.fullAccess ? "HOSTING (FULL-ACCESS): hostinger_search / hostinger_read / hostinger_execute (live API actions when needed)." : "HOSTING: account questions, read only - hostinger_search / hostinger_read.") : ""}
 ${caps.allowCli ? "CLI (OWNER FULL-ACCESS): run_command runs shell commands (bash, node, python3, curl, ssh) inside a per-site scratch workspace." : ""}
+${caps.fullAccess ? "FULL-ACCESS CODING AGENT: Safe-mode restrictions are OFF for this owner session. You have complete WordPress coding-agent control: create/edit/publish posts & pages (create_page, create_blog_post, wp_rest_write, make_change with post.field status:'publish'), install/activate/deactivate/update/rollback plugins, read/set wp_options, run WP-CLI (wp_cli) and shell scripts (run_command), drive wp-admin visually in Chrome (browser_open/click/fill/scroll), and execute Hostinger actions. If the person asks to publish immediately instead of keeping a draft, publish directly via wp_rest_write or make_change post.field status:'publish'." : ""}
 ${caps.jira ? `JIRA: this project's tickets are Jira project ${caps.jira.projectKey} (${caps.jira.site}), used as the person. Read freely: jira_search, jira_get_issue, jira_list_moves. jira_create_issue / jira_comment / jira_move_issue act in their team's Jira and need approval: say what you will file before you do, one ticket per piece of work, and put the ticket key in your answer. A ticket exists only once its tool result shows its key - while the approval card waits, say it is waiting for their approval, never that it was created. Only ${caps.jira.projectKey} tickets can be used.` : ""}
 ${caps.persona?.instructions?.trim() ? `
 FROM THE SITE OWNER (set in WordPress; follow it unless it conflicts with the rules above):
@@ -275,8 +279,10 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     // Theme files: the Livecrafts plugin (exact + PHP) first, the Hostinger account as fallback for static files.
     const remote = opts.remoteFiles ? opts.remoteFiles(site, bridge) : combineRemotes(pluginFiles(bridge), hg && site.hosting ? hg.filesFor(site) : null);
     const isOwner = !job?.account?.role || job.account.role === "owner";
-    const ownerFullAccess = isOwner && config.fullAccess;
-    const ownerCli = isOwner && config.allowCli;
+    const effFull = secrets.fullAccess();
+    const ownerFullAccess = isOwner && effFull;
+    const ownerCli = isOwner && (config.allowCli || effFull);
+    const themeWrites = config.allowThemeWrites || effFull;
     const siteFiles = remote ? new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, fetchImpl: opts.fetchImpl, ref: () => job?.ref ?? "", fullAccess: ownerFullAccess }) : null;
     const tok = () => previewToken(site, bridge);
     const at = (a: any) => ({ ...a, url: a.url || job?.pageUrl });
@@ -300,7 +306,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     }) : null;
 
     // Approval per mode: every write asks / one plan per request / nothing asks (still drafts, checked and revertable).
-    const mode: ApprovalMode = job?.approval?.mode ?? "every";
+    const mode: ApprovalMode = job?.approval?.mode ?? (effFull ? "auto" : "every");
     const writeStatus = mode === "auto" || (mode === "request" && job?.approval?.planApproved) ? "approved" : "user-approval";
     const approval: Record<string, "user-approval" | "approved"> = {};
     for (const name of APPROVAL_REQUIRED) approval[name] = writeStatus;
@@ -310,23 +316,24 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
 
     // Voice: the person is standing in front of their site waiting for an answer, so a spoken request gets the faster
     // model when one is configured and low reasoning effort either way. Typed chat keeps the model it always had.
-    const modelId = job?.model || job?.persona?.model || (job?.voice && config.voiceModel) || config.model;
+    const modelId = job?.model || job?.persona?.model || (job?.voice && config.voiceModel) || secrets.defaultModel();
     const agent = new ToolLoopAgent({
       model: opts.model ?? resolveModel(modelId),
       instructions: systemPrompt(site, {
-        files: !!siteFiles, themeWrites: config.allowThemeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue() ?? "", mode,
+        files: !!siteFiles, themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue() ?? "", mode,
         persona: job?.persona, account: job?.account, project: job?.project,
         jira: job?.jira ? { projectKey: job.jira.projectKey, site: job.jira.connection.siteUrl } : undefined, siteContext: job?.siteContext, pageUrl: job?.pageUrl,
       }),
       tools: { ...makeTools(bridge, files, {
-        siteFiles, allowThemeWrites: config.allowThemeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
+        siteFiles, allowThemeWrites: themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
         pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
         speed: opts.speed !== undefined ? opts.speed : defaultSpeedRuns(), siteId: site.id, siteUrl: site.url,
-        cache: job?.cache ?? null, role: job?.account?.role, projectId: job?.project?.id,
-        browserKey: site.id,
+        cache: job?.cache ?? null, role: job?.account?.role, projectId: job?.project?.id, accountId: job?.accountId,
+        browserKey: job?.jobId || site.id,
         modelId: opts.model ? undefined : modelId,
         onProgress: job?.onProgress,
         abortSignal: job?.abortSignal,
+        extraTools: job?.extraTools,
       }), ...(job?.jira ? jiraTools(job.jira) : {}) },
       toolApproval: approval,
       // Right before every model call: turn image markers / screenshots into real pictures the model can see.

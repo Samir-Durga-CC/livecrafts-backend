@@ -19,7 +19,7 @@ export interface SubagentContext {
   modelId?: string;
   model?: LanguageModel;
   files: FileStore;
-  workerTools: Record<string, any>;
+  workerTools: Record<string, any> | ((subagentId: string) => Record<string, any>);
   onProgress?: (event: string, data: Record<string, unknown>) => void;
   abortSignal?: AbortSignal;
 }
@@ -55,16 +55,31 @@ export async function runSubagentTask(spec: SubagentTaskSpec, ctx: SubagentConte
   const fileIds: string[] = [];
   const mediaIds: number[] = [];
 
+  const emitLog = (message: string, level: "info" | "warn" | "error" = "info", tool?: string) => {
+    ctx.onProgress?.("subagent_log", {
+      subagentId,
+      role: spec.role,
+      kind,
+      level,
+      tool,
+      message: message.slice(0, 400),
+      ms: Date.now() - t0,
+    });
+  };
+
   ctx.onProgress?.("subagent_start", {
     subagentId,
     role: spec.role,
     kind,
     prompt: spec.prompt.slice(0, 240),
   });
+  emitLog(`Started (${kind}): ${spec.prompt.slice(0, 120)}`);
 
   try {
+    if (ctx.abortSignal?.aborted) throw new Error("Stopped by user.");
     const modelId = ctx.modelId || config.model;
     const model = ctx.model ?? resolveModel(modelId);
+    const tools = typeof ctx.workerTools === "function" ? ctx.workerTools(subagentId) : ctx.workerTools;
     const instructions = [
       `You are a focused Livecrafts subagent worker ("${spec.role}", specialty: ${kind}) assisting the coordinator on "${ctx.siteName}" (${ctx.siteUrl}).`,
       ROLE_INSTRUCTIONS[kind],
@@ -74,7 +89,7 @@ export async function runSubagentTask(spec: SubagentTaskSpec, ctx: SubagentConte
     const agent = new ToolLoopAgent({
       model,
       instructions,
-      tools: ctx.workerTools,
+      tools,
       prepareStep: ({ messages }: any) => ({ messages: hydrateMessages(messages, ctx.files) }),
       stopWhen: [isStepCount(16), () => !!ctx.abortSignal?.aborted],
       maxRetries: 1,
@@ -84,7 +99,13 @@ export async function runSubagentTask(spec: SubagentTaskSpec, ctx: SubagentConte
       prompt: spec.prompt,
       abortSignal: ctx.abortSignal ? AbortSignal.any([AbortSignal.timeout(180_000), ctx.abortSignal]) : AbortSignal.timeout(180_000),
       onStepFinish: (step: any) => {
-        for (const tc of step?.toolCalls ?? []) if (tc?.toolName) toolsUsed.add(String(tc.toolName));
+        for (const tc of step?.toolCalls ?? []) {
+          if (tc?.toolName) {
+            const name = String(tc.toolName);
+            toolsUsed.add(name);
+            emitLog(`Ran ${name}`, "info", name);
+          }
+        }
         for (const tr of step?.toolResults ?? []) {
           const out = tr?.output ?? tr?.result;
           if (!out || typeof out !== "object") continue;
@@ -109,11 +130,13 @@ export async function runSubagentTask(spec: SubagentTaskSpec, ctx: SubagentConte
       fileIds: [...new Set(fileIds)],
       mediaIds: [...new Set(mediaIds)],
     };
+    emitLog(`Completed in ${(ms / 1000).toFixed(1)}s (${toolsUsed.size} tools)`);
     ctx.onProgress?.("subagent_end", { ...res, status: "completed", summary: summary.slice(0, 320) });
     return res;
   } catch (e) {
     const ms = Date.now() - t0;
     const error = String((e as Error).message ?? e);
+    emitLog(`Stopped/failed: ${error}`, "error");
     const res: SubagentResult = {
       ok: false,
       subagentId,
@@ -139,17 +162,30 @@ export async function runSubagentsBatch(specs: SubagentTaskSpec[], ctx: Subagent
   let cursor = 0;
 
   const worker = async () => {
-    while (cursor < list.length) {
+    while (cursor < list.length && !ctx.abortSignal?.aborted) {
       const idx = cursor++;
       results[idx] = await runSubagentTask(list[idx], ctx);
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, () => worker()));
-  return {
-    ok: results.every((r) => r.ok),
-    total: results.length,
-    succeeded: results.filter((r) => r.ok).length,
+  const filled = results.map((r, i) => r ?? {
+    ok: false,
+    subagentId: `cancelled_${i}`,
+    role: list[i].role,
+    kind: list[i].kind ?? "research",
+    summary: "Cancelled by user.",
     ms: Date.now() - t0,
-    results,
+    toolsUsed: [],
+    screenshotIds: [],
+    fileIds: [],
+    mediaIds: [],
+    error: "Stopped by user.",
+  });
+  return {
+    ok: filled.every((r) => r.ok),
+    total: filled.length,
+    succeeded: filled.filter((r) => r.ok).length,
+    ms: Date.now() - t0,
+    results: filled,
   };
 }

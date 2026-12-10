@@ -6,6 +6,7 @@ import { prefs, titleOf } from "../util";
 export interface SidebarProps {
   sites: Site[]; site?: Site; jobs: JobSummary[]; jobId: string; titles: Record<string, string>; pinned: string[]; model: string;
   hostingerOk?: boolean;
+  fullAccess?: boolean; fullAccessSource?: "env" | "saved" | "default"; approvalMode?: string; onToggleFullAccess?: (next: boolean) => void;
   onSelectSite: (id: string) => void; onAddSite: () => void; onManageSites: () => void; onToken: () => void; onIntegrations: () => void;
   onSelectJob: (id: string) => void; onNewChat: () => void; onTogglePin: (id: string) => void; onHide: () => void;
   /** Who is signed in (null = not known yet / an open local backend). */
@@ -139,11 +140,16 @@ export function Sidebar(p: SidebarProps) {
         })}
       </div>
 
-      <div className="safe-row" title="Safe mode: every change waits for your approval and is checked on the live page afterwards.">
-        <span className="safe-ico"><Icon.Shield size={14} /></span>
-        <strong>Safe mode on</strong>
+      <div className={`safe-row ${p.fullAccess ? "full-access" : ""}`} title={p.fullAccess ? "Full-Access Mode: autonomous posts, pages, plugins, theme/plugin files, WP-CLI & shell CLI unlocked for owner sessions." : "Safe mode: every change waits for your approval and restricts server/plugin file writes."}>
+        <span className="safe-ico">{p.fullAccess ? <Icon.Sparkle size={14} /> : <Icon.Shield size={14} />}</span>
+        <strong>{p.fullAccess ? "Full access" : "Safe mode on"}</strong>
         <span className="grow" />
-        {p.site && !client && <button className="safe-link" onClick={p.onIntegrations} title={p.site.hosting ? "Theme files are linked (Hostinger)" : "Connect Hostinger so the assistant can edit theme files"}>{p.site.hosting ? <><Icon.Check size={12} /> Theme files</> : <><Icon.Plug size={12} /> Connect files</>}</button>}
+        {!client && (!acc || acc.role === "owner") && p.onToggleFullAccess && p.fullAccessSource !== "env" && (
+          <button className="safe-link" onClick={() => p.onToggleFullAccess?.(!p.fullAccess)} title={p.fullAccess ? "Return to Safe Mode" : "Disable Safe Mode & unlock Full-Access Mode"}>
+            {p.fullAccess ? "Safe mode" : "Unlock"}
+          </button>
+        )}
+        {p.site && !client && <button className="safe-link" onClick={p.onIntegrations} title={p.site.hosting ? "Theme files are linked (Hostinger)" : "Connect Hostinger so the assistant can edit theme files"}>{p.site.hosting ? <><Icon.Check size={12} /> Files</> : <><Icon.Plug size={12} /> Connect files</>}</button>}
       </div>
 
       <div className="user-wrap" ref={menuRef}>

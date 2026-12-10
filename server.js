@@ -12,6 +12,7 @@ import { register } from "tsx/esm/api";
 
 // The chat UI is served from ./web/dist relative to the working directory, which the runner does not promise.
 process.chdir(path.dirname(fileURLToPath(import.meta.url)));
+try { process.loadEnvFile?.(".env"); } catch { /* .env is optional on hosts that inject env vars directly */ }
 register();
 process.env.LC_START_SERVER = "1";
 import("./src/server.ts").catch((e) => { console.error(e); process.exit(1); });

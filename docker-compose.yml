@@ -1,0 +1,18 @@
+services:
+  steel-browser:
+    image: ghcr.io/steel-dev/steel-browser:latest
+    container_name: livecrafts-steel-browser
+    restart: unless-stopped
+    ports:
+      - "3000:3000"   # Steel REST API + Live View UI (debugUrl iframe)
+      - "9223:9223"   # CDP WebSocket proxy
+    environment:
+      - HOST=0.0.0.0
+      - PORT=3000
+      - ENABLE_CDP_PROXY=true
+    shm_size: "2gb"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/v1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
