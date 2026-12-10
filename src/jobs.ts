@@ -688,7 +688,7 @@ function fallbackAnswer(tools: { toolName: string; output: any; error?: string }
     if (t.toolName === "create_blog_post") lines.push(`Created the blog post as a draft (${v.words ?? "?"} words)${v.preview ? `: ${v.preview}` : ""}.`);
     else if (t.toolName === "create_page") lines.push(`Created the page as a draft${v.preview ? `: ${v.preview}` : ""}.`);
     else if (t.toolName === "generate_image") lines.push("Generated the image and added it to the Media Library.");
-    else if (WRITE_TOOLS.has(t.toolName) && v.change?.summary) lines.push(`${v.change.summary} (draft).`);
+    else if (WRITE_TOOLS.has(t.toolName) && v.change?.summary) lines.push(`${v.change.summary} (draft${v.verification && v.verification.status !== "passed" ? `, ${v.verification.status === "failed" ? "CHECK FAILED" : "not verified"}` : ""}).`);
   }
   if (!lines.length) return "";
   return `Done.\n${lines.map((l) => "- " + l).join("\n")}\nEverything is a draft: preview it, and Deploy when it looks right.`;
@@ -703,7 +703,7 @@ function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | 
       categories: v.categories?.map((t: any) => t.name), tags: v.tags?.map((t: any) => t.name) };
   }
   if (tool === "make_change" || tool === "create_page" || tool === "revert_change" || tool === "place_component") {
-    return { changeId: v.changeId, summary: v.change?.summary, status: v.change?.status, preview: v.preview, checks: v.verification ? { passed: v.verification.passed, summary: v.verification.summary } : undefined,
+    return { changeId: v.changeId, summary: v.change?.summary, status: v.change?.status, preview: v.preview, checks: v.verification ? { status: v.verification.status, passed: v.verification.passed, summary: v.verification.summary } : undefined,
       // place_component looks at what it placed: show the person the same picture it judged the section on.
       ...(v.screenshotId ? { screenshotId: v.screenshotId, device: v.device, target: v.component } : {}) };
   }

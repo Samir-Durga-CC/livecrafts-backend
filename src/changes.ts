@@ -17,7 +17,7 @@ export interface ChangeRecord {
   revertedAt?: string; revertError?: string;
   requestId?: number;       // which person request (message) it belongs to - the Changes panel groups by this
   request?: string;
-  verification?: { passed: boolean; summary: string };
+  verification?: { status?: "passed" | "failed" | "incomplete" | "not_run"; passed: boolean; summary: string };
 }
 
 /** Build the record for a successful write tool call (null = not a write / nothing was changed). */
@@ -28,7 +28,7 @@ export function recordFor(tool: string, _input: any, out: any): ChangeRecord | n
     id: "lc_" + c.id, pluginId: Number(c.id), tool, title: String(c.summary ?? tool).slice(0, 200),
     key: `${c.kind}:${c.object ?? ""}:${c.target ?? ""}`, at: c.at ?? new Date().toISOString(), link: out.preview ?? undefined,
     status: c.status, revert: { kind: "plugin" },
-    verification: out.verification ? { passed: !!out.verification.passed, summary: String(out.verification.summary ?? "") } : undefined,
+    verification: out.verification ? { status: out.verification.status, passed: out.verification.passed === true && (out.verification.status ?? "passed") === "passed", summary: String(out.verification.summary ?? "") } : undefined,
   };
 }
 

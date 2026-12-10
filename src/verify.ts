@@ -13,8 +13,28 @@ import { componentChecks } from "./library/check.js";
  *   4. live      visitors do not see the change yet (it is a draft)
  *   5. diff      what else moved on the page: text lines added/removed and the screenshot areas that changed
  */
-export interface Check { name: string; ok: boolean | null; detail: string }
-export interface Verification { passed: boolean; checks: Check[]; summary: string }
+export interface Check {
+  name: string;
+  /** true = passed, false = failed, null = could not be decided (information only, unless `required`). */
+  ok: boolean | null;
+  detail: string;
+  /** A check that MUST come back true: when it could not be run (ok === null) the verification is incomplete, not passed. */
+  required?: boolean;
+}
+/**
+ *   passed      every required check ran and passed, nothing failed
+ *   failed      at least one check failed
+ *   incomplete  nothing failed, but a required check could not be run (page did not open, bot wall ...)
+ *   not_run     no browser check was made at all (checks switched off, or no page to check)
+ * Only "passed" is a pass: `passed` is true for that status and nothing else (fail closed).
+ */
+export type VerificationStatus = "passed" | "failed" | "incomplete" | "not_run";
+export interface Verification { status: VerificationStatus; passed: boolean; checks: Check[]; summary: string }
+
+/** The verification for a change that was not checked in a browser: never a pass. */
+export function notRun(reason: string): Verification {
+  return { status: "not_run", passed: false, checks: [], summary: `Not checked in a browser: ${reason} Do not report it as verified - tell the person to open the preview link and look.` };
+}
 
 export interface VerifyDeps {
   siteUrl: string;
@@ -93,7 +113,7 @@ export class Verifier {
     const exp = expectationOf(change);
     let preview: string;
     try { preview = await this.d.previewToken(); }
-    catch (e) { return done([...checks, { name: "draft", ok: null, detail: "Could not open the draft view: " + (e as Error).message }]); }
+    catch (e) { return done([...checks, { name: "draft", ok: null, required: true, detail: "Could not open the draft view: " + (e as Error).message }]); }
 
     // 2 + 3: the draft page, on the screen size the change is for, then the others for health
     const device = exp.device ?? "desktop";
@@ -102,21 +122,21 @@ export class Verifier {
       main = await this.audit(this.d.siteUrl, { url, device, selector: exp.selector, declarations: exp.declarations, shot: device === "desktop", component: opts.component }, { preview });
     } catch (e) {
       const msg = (e as Error).message;
-      return done([...checks, { name: "draft", ok: /^BOT_CHECK/.test(msg) ? null : false, detail: "The draft page could not be opened: " + short(msg, 200) }]);
+      return done([...checks, { name: "draft", ok: /^BOT_CHECK/.test(msg) ? null : false, required: true, detail: "The draft page could not be opened: " + short(msg, 200) }]);
     }
     const text = norm(main.lines.join(" "));
-    if (exp.text) checks.push({ name: "draft text", ok: text.includes(exp.text), detail: text.includes(exp.text) ? `The draft page shows “${short(exp.text)}”.` : `The draft page does NOT show “${short(exp.text)}”.` });
+    if (exp.text) checks.push({ name: "draft text", required: true, ok: text.includes(exp.text), detail: text.includes(exp.text) ? `The draft page shows “${short(exp.text)}”.` : `The draft page does NOT show “${short(exp.text)}”.` });
     if (main.element) {
       const el = main.element;
-      if (!el.found) checks.push({ name: "element", ok: false, detail: `No element matches ${el.selector} on the draft page (${device}).` });
-      else if (exp.hidden !== undefined) checks.push({ name: "visibility", ok: exp.hidden ? !el.visible : !!el.visible, detail: `On ${device} the element is ${el.visible ? "visible" : "hidden"} (wanted: ${exp.hidden ? "hidden" : "visible"}).` });
-      else checks.push({ name: "element", ok: !!el.visible, detail: el.visible ? `${el.selector} is on the draft page and visible (${device}).` : `${el.selector} is on the page but not visible on ${device}.` });
+      if (!el.found) checks.push({ name: "element", required: true, ok: false, detail: `No element matches ${el.selector} on the draft page (${device}).` });
+      else if (exp.hidden !== undefined) checks.push({ name: "visibility", required: true, ok: exp.hidden ? !el.visible : !!el.visible, detail: `On ${device} the element is ${el.visible ? "visible" : "hidden"} (wanted: ${exp.hidden ? "hidden" : "visible"}).` });
+      else checks.push({ name: "element", required: true, ok: !!el.visible, detail: el.visible ? `${el.selector} is on the draft page and visible (${device}).` : `${el.selector} is on the page but not visible on ${device}.` });
       for (const s of el.styles ?? []) {
         checks.push({ name: `style ${s.prop}`, ok: s.ok, detail: s.ok === null ? `${s.prop}: ${s.actual} (${s.note})` : s.ok ? `${s.prop} is ${s.actual} as intended (${device}).`
           : `${s.prop} is ${s.actual}, not ${s.expected} (${device}): another rule wins. Inspect the element and use a more specific selector (no !important).` });
       }
     }
-    checks.push(...health(main, before, device));
+    checks.push(...health(main, before, device, true));
     if (opts.component && main.component) checks.push(...componentChecks(main.component, device, opts));
     // The other screen sizes and the live page have nothing to do with each other, and each is a page load of a
     // second or more. They used to run one after another, so a change paid for all of them in sequence; now they
@@ -125,11 +145,14 @@ export class Verifier {
     const livePromise = exp.text ? this.d.liveText(url).then((t) => norm(t), (e) => ({ error: (e as Error).message })) : null;
     const otherAudits = await Promise.all(others.map((other) =>
       this.audit(this.d.siteUrl, { url, device: other, component: opts.component }, { preview })
-        .then((a) => ({ other, a }), () => null))); // a failure here is already reported by the main audit
+        .then((a) => ({ other, a }), (e) => ({ other, error: (e as Error).message }))));
 
     for (const r of otherAudits) {
-      if (!r) continue;
-      const { other, a } = r;
+      const { other } = r;
+      // The page opened on the main screen size but not on this one: the health of this size is unknown, so the
+      // verification cannot be a pass (it used to be dropped silently and the change reported as checked).
+      if (!("a" in r)) { checks.push({ name: `loads (${other})`, ok: null, required: true, detail: `The draft page could not be opened on ${other}: ${short(r.error, 160)}` }); continue; }
+      const { a } = r;
       checks.push(...health(a, null, other).filter((c) => c.ok === false));
       if (opts.component && a.component) { const cc = componentChecks(a.component, other, opts); checks.push(...cc.filter((c) => c.ok === false)); if (cc.every((c) => c.ok !== false)) checks.push({ name: `component (${other})`, ok: true, detail: `Fits, nothing overlaps or is covered on ${other}.` }); }
     }
@@ -194,7 +217,7 @@ export class NewPostCheck {
     const checks: Check[] = [{ name: "stored", ok: true, detail: "WordPress saved the new draft." }];
     let preview: string;
     try { preview = await this.d.previewToken(); }
-    catch (x) { return done([...checks, { name: "draft", ok: null, detail: "Could not open the draft view: " + (x as Error).message }]); }
+    catch (x) { return done([...checks, { name: "draft", ok: null, required: true, detail: "Could not open the draft view: " + (x as Error).message }]); }
     const title = norm(e.title).slice(0, 80);
     const body = e.content ? firstText(e.content) : undefined;
     const img = e.imageUrl ? imageKey(e.imageUrl) : undefined;
@@ -203,13 +226,13 @@ export class NewPostCheck {
       try { a = await this.audit(this.d.siteUrl, { url: previewUrl, device, selector: device === "desktop" && img ? `img[src*="${img}"], img[srcset*="${img}"]` : undefined }, { preview }); }
       catch (x) {
         const msg = (x as Error).message;
-        checks.push({ name: `draft (${device})`, ok: /^BOT_CHECK/.test(msg) ? null : false, detail: "The new draft could not be opened: " + short(msg, 200) });
+        checks.push({ name: `draft (${device})`, ok: /^BOT_CHECK/.test(msg) ? null : false, required: true, detail: "The new draft could not be opened: " + short(msg, 200) });
         continue;
       }
       if (a.status === 404) { checks.push({ name: `draft (${device})`, ok: false, detail: "The new draft answers 404 to the preview link. Is the Livecrafts plugin 0.15.1 or newer active?" }); continue; }
       const text = norm(a.lines.join(" "));
       if (device === "desktop") {
-        checks.push({ name: "title", ok: text.includes(title), detail: text.includes(title) ? `The page shows the title “${short(title)}”.` : `The page does NOT show the title “${short(title)}”.` });
+        checks.push({ name: "title", required: true, ok: text.includes(title), detail: text.includes(title) ? `The page shows the title “${short(title)}”.` : `The page does NOT show the title “${short(title)}”.` });
         if (body) checks.push({ name: "content", ok: text.includes(body), detail: text.includes(body)
           ? "The theme / page builder shows the article content."
           : `The article content does not appear on the page (looked for “${short(body)}”). The post template of this theme or page builder may not output the post content.` });
@@ -217,13 +240,13 @@ export class NewPostCheck {
           ? a.element.visible ? "The featured image shows on the post page." : "The featured image is on the page but hidden."
           : "This theme does not show the featured image on the post page itself; it is still set for blog listings and social previews." });
       }
-      checks.push(...health(a, null, device));
+      checks.push(...health(a, null, device, true));
     }
     try {
       const live = norm(await this.d.liveText(previewUrl));
       const leak = !!body && live.includes(body);
-      checks.push({ name: "live", ok: !leak, detail: leak ? "Visitors can read the new draft: it must stay hidden until deploy." : "Visitors cannot open the new draft (it is published on deploy)." });
-    } catch (x) { checks.push({ name: "live", ok: null, detail: "Could not open the page as a visitor: " + (x as Error).message }); }
+      checks.push({ name: "live", required: true, ok: !leak, detail: leak ? "Visitors can read the new draft: it must stay hidden until deploy." : "Visitors cannot open the new draft (it is published on deploy)." });
+    } catch (x) { checks.push({ name: "live", ok: null, required: true, detail: "Could not open the page as a visitor: " + (x as Error).message }); }
     return done(checks);
   }
 }
@@ -236,9 +259,9 @@ function imageKey(url: string): string | undefined {
 }
 
 /** Page health, compared with the state before the change when known (only NEW problems fail). */
-function health(a: PageAudit, before: PageAudit | null, device: Device): Check[] {
+function health(a: PageAudit, before: PageAudit | null, device: Device, required = false): Check[] {
   const out: Check[] = [];
-  out.push({ name: `loads (${device})`, ok: a.status === null || a.status < 400, detail: `HTTP ${a.status ?? "?"}` });
+  out.push({ name: `loads (${device})`, ok: a.status === null || a.status < 400, detail: `HTTP ${a.status ?? "?"}`, ...(required ? { required } : {}) });
   if (a.fatal) out.push({ name: `php (${device})`, ok: false, detail: `The page shows a PHP/WordPress error: “${a.fatal}”.` });
   if (a.overflowX > 1) out.push({ name: `layout (${device})`, ok: before ? before.overflowX > 1 ? null : false : false, detail: `The page is ${a.overflowX}px wider than the screen on ${device} (sideways scrolling)${before && before.overflowX > 1 ? " - it already was before" : ""}.` });
   const newOff = (a.offscreen ?? []).filter((o) => !(before?.offscreen ?? []).includes(o));
@@ -250,12 +273,17 @@ function health(a: PageAudit, before: PageAudit | null, device: Device): Check[]
   return out;
 }
 
-function done(checks: Check[]): Verification {
+/** The verdict of a set of checks. Fails closed: a required check that could not run makes it incomplete, never passed. */
+export function done(checks: Check[]): Verification {
   const failed = checks.filter((c) => c.ok === false);
-  return {
-    passed: !failed.length,
-    checks,
-    summary: failed.length ? `${failed.length} check${failed.length === 1 ? "" : "s"} failed: ${failed.map((c) => c.name).join(", ")}. Fix the change or revert it before reporting success.`
-      : "All checks passed.",
-  };
+  const undecided = checks.filter((c) => c.required && c.ok !== true && c.ok !== false);
+  const ranRequired = checks.some((c) => c.required && c.ok === true);
+  const s = (n: number) => (n === 1 ? "" : "s");
+  if (failed.length) return { status: "failed", passed: false, checks,
+    summary: `${failed.length} check${s(failed.length)} failed: ${failed.map((c) => c.name).join(", ")}. Fix the change or revert it before reporting success.` };
+  if (undecided.length || !ranRequired) return { status: "incomplete", passed: false, checks,
+    summary: undecided.length
+      ? `Not verified: ${undecided.length} required check${s(undecided.length)} could not run (${undecided.map((c) => c.name).join(", ")}). Nothing failed, but do not report it as checked - tell the person what could not be checked and give them the preview link.`
+      : "Not verified: no required check ran. Do not report it as checked - give the person the preview link." };
+  return { status: "passed", passed: true, checks, summary: "All checks passed." };
 }

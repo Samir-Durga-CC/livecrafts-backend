@@ -9,11 +9,13 @@ import type { FileStore } from "./files.js";
 import type { SiteFiles } from "./sitefiles.js";
 import type { HostingerClient } from "./hostinger.js";
 import type { Device } from "./browser.js";
-import { interactiveClick, interactiveClose, interactiveEval, interactiveFill, interactiveHover, interactiveOpen, interactivePress, interactiveScroll, interactiveSelect, interactiveViewport, scrapeExternalUrl, screenshotExternalUrl, screenshotPath } from "./browser.js";
+import { scrapeExternalUrl, screenshotExternalUrl, screenshotPath } from "./browser.js";
+import { forModel, runBrowserAction } from "./browserActions.js";
+import { BROWSER_TOOL_ACTIONS, INPUT_ACTIONS, type BrowserAction, type PolicyActor } from "./browserPolicy.js";
 import { config } from "./config.js";
 import { MOCKUP_PRESETS, renderStudioMockup } from "./mockups.js";
 import { runSubagentTask, runSubagentsBatch } from "./subagents.js";
-import type { Verifier } from "./verify.js";
+import { notRun, type Verifier } from "./verify.js";
 import { downloadImage, webSearch } from "./net.js";
 import type { Skills } from "./skills.js";
 import { makeComponentTools } from "./componentTools.js";
@@ -56,10 +58,13 @@ export function brandOverrides(html: string): string[] {
   return [...found];
 }
 
-/** Added to a tool's note when the browser check of a new page / post failed. */
+/** Added to a tool's note when the browser check of a new page / post did not pass (failed, incomplete or not run). */
 function failedNote(r: any): string {
   const v = r?.verification;
-  return v && v.passed === false ? ` THE BROWSER CHECK FAILED: ${v.summary} ${v.checks.filter((c: any) => c.ok === false).map((c: any) => c.detail).join(" ")} Tell the person what is wrong instead of reporting success.` : "";
+  if (!v || v.status === "passed" || (v.status === undefined && v.passed === true)) return "";
+  if (v.status === "failed" || (v.status === undefined && v.passed === false))
+    return ` THE BROWSER CHECK FAILED: ${v.summary} ${(v.checks ?? []).filter((c: any) => c.ok === false).map((c: any) => c.detail).join(" ")} Tell the person what is wrong instead of reporting success.`;
+  return ` NOT VERIFIED (${v.status}): ${v.summary}`;
 }
 
 export function htmlWords(html: string): number {
@@ -125,6 +130,8 @@ export interface ToolExtras {
   fullAccess?: boolean;                 // owner-only: Hostinger write ops + plugin/functions file edits
   allowCli?: boolean;                   // owner-only: run_command scratch/shell tool
   browserKey?: string;                  // interactive browser session key (jobId for isolation)
+  /** Who drives the interactive browser through these tools, for the browser policy: the chat agent (default) or an MCP client. */
+  actorKind?: "agent" | "mcp";
   modelId?: string;                     // resolved model spec for subagent workers
   subagentRunner?: boolean;             // internal: prevent recursive subagent spawning
   extraTools?: Record<string, any>;     // external MCP server tools merged into this session
@@ -183,7 +190,10 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     const res = await write();
     // The page is not what the session read any more. Done before the browser check, so nothing can read it stale.
     if (res?.ok !== false && !res?.unchanged) changed();
-    if (res?.ok === false || res?.unchanged || !v || !pageUrl || !res?.change) return res;
+    if (res?.ok === false || res?.unchanged || !res?.change) return res;
+    // A change that was made but not checked says so: a missing verification must never read as a pass.
+    if (!v) return { ...res, verification: notRun("page checks are switched off (LC_VERIFY_CHANGES=0).") };
+    if (!pageUrl) return { ...res, verification: notRun("no page address is known for this change.") };
     return { ...res, verification: await v.after(pageUrl, res.change, before, opts) };
   };
   /** A NEW page / post: open its preview the way the theme / page builder renders it (title, content, image, health). */
@@ -191,7 +201,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     const v = extras.verifier;
     if (res?.ok) changed();
     if (!res?.ok || !res?.preview) return res;
-    if (!v) return { ...res, verification: { passed: true, checks: [], summary: "Not checked in a browser (page checks are off). Open the preview link to see it." } };
+    if (!v) return { ...res, verification: notRun("page checks are switched off (LC_VERIFY_CHANGES=0).") };
     return { ...res, verification: await v.newPost(res.preview, e) };
   };
 
@@ -655,9 +665,12 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       }),
     }),
     view_image: tool({
-      description: "LOOK at an image from a public web address (a design reference, an image on the site) - you see it right after this call. Read-only.",
-      inputSchema: z.object({ url: z.string().url() }),
-      execute: async ({ url }) => safe(async () => {
+      description: "LOOK at an image - you see it right after this call. Read-only. Either `url`: a public web address (a design reference, an image on the site), " +
+        "or `id`: an image you saw earlier in this chat (file_... / shot_...; older pictures are not re-sent, only named, so ask for one again this way).",
+      inputSchema: z.object({ url: z.string().url().optional(), id: z.string().regex(/^(file|shot)_[a-f0-9]+$/).optional() }),
+      execute: async ({ url, id }) => safe(async () => {
+        if (id) return { ok: true, imageForModel: id, imageCaption: `Image ${id} (looked at again)` };
+        if (!url) throw new Error("Give url (an image on the web) or id (an image from earlier in this chat).");
         const img = await downloadImage(url, fetchOpts);
         const saved = files.save(img.buf, img.filename, img.mime);
         return { ok: true, fileId: saved.id, mime: img.mime, bytes: img.buf.length, imageForModel: saved.id, imageCaption: `Image from ${img.finalUrl}` };
@@ -955,6 +968,11 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       });
     }
   };
+  const browserActor: PolicyActor = { kind: extras.actorKind ?? "agent", role: extras.role };
+  const act = (tool: string, action: BrowserAction, args: Record<string, any>) => runBrowserAction({
+    actor: browserActor, site: { url: extras.siteUrl || bridge.homeUrl }, sessionKey: browserKey, approved: true, tool,
+    previewToken: extras.previewToken,
+  }, action, args);
   const universalTools = fullAccess ? {
     wp_option_get: tool({
       description: "Read any WordPress wp_options entry (e.g. blogname, permalink_structure, elementor_disable_color_schemes, plugin settings).",
@@ -991,75 +1009,90 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         return res;
       }),
     }),
+    // Every browser tool goes through runBrowserAction → browserPolicy (src/browserPolicy.ts). The chat agent's approval
+    // gate asks the same policy before execute runs, so `approved: true` here means "the gate already said yes";
+    // a "deny" is refused here again regardless.
+    browser_snapshot: tool({
+      description: "Read the open interactive browser page as TEXT: title, address, headings, the clickable / typable elements with a selector for each, and the visible text. Read-only. Use it before acting and to check what an action did; ask for browser_screenshot only when you need to SEE the layout.",
+      inputSchema: z.object({}),
+      execute: async () => safe(async () => forModel(await act("browser_snapshot", "snapshot", {}), "")),
+    }),
+    browser_screenshot: tool({
+      description: "A PICTURE of the open interactive browser page - you see it right after. Pass a selector to get just that element (a crop: cheaper and clearer than the whole screen). Read-only. Only for visual questions (layout, colours, spacing); browser_snapshot answers what is on the page.",
+      inputSchema: z.object({ selector: z.string().min(1).max(300).optional() }),
+      execute: async ({ selector }) => safe(async () => {
+        const r = await act("browser_screenshot", "screenshot", { selector });
+        emitBrowserFrame(r, { action: "screenshot", label: selector ?? r.url });
+        return forModel(r, selector ? `Browser, element ${selector}: ${r.url}` : `Browser: ${r.url}`, true);
+      }),
+    }),
     browser_open: tool({
       description:
-        "Open a URL in a stateful browser session, streamed live to the Browser workbench. " +
+        "Open a URL in a stateful browser session, streamed live to the Browser workbench; you get a text snapshot of the page back. " +
         "view \"draft\" (the DEFAULT for a page of this site) shows the unpublished changes through the plugin's own view-only token - NO login, so never open wp-admin just to look at a draft. " +
-        "view \"live\" shows what visitors see. Only open wp-admin for something that genuinely needs it, and never type anyone's password.",
+        "view \"live\" shows what visitors see. Only open wp-admin for something that genuinely needs it, and never type anyone's password. " +
+        "A wp-admin link that performs an action (nonce, trash, activate, logout) needs approval.",
       inputSchema: z.object({ url: z.string().url(), device: deviceSchema, view: viewSchema }),
       execute: async ({ url, device, view }) => safe(async () => {
-        const site = extras.siteUrl || bridge.homeUrl;
-        // A draft view needs a fresh token; wp-admin and other origins take none.
-        let preview: string | undefined;
-        const wantsDraft = view !== "live" && !/\/wp-admin|\/wp-login\.php/i.test(url);
-        if (wantsDraft && extras.previewToken) preview = await extras.previewToken().catch(() => undefined);
-        const r = await interactiveOpen(browserKey, url, site, device ?? "desktop", { preview });
+        const r = await act("browser_open", "navigate", { url, device, view });
         emitBrowserFrame(r, { action: "open", label: url });
-        return { ...r, imageForModel: r.screenshotId, imageCaption: `Browser: ${r.url}` };
+        return forModel(r, `Browser: ${r.url}`);
       }),
     }),
     browser_hover: tool({
-      description: "Move the mouse smoothly to hover over an element (shows live cursor + hover highlight in the Browser workbench and triggers CSS/JS hover menus like wp-admin flyouts).",
+      description: "Move the mouse smoothly to hover over an element (shows live cursor + hover highlight in the Browser workbench and triggers CSS/JS hover menus like wp-admin flyouts). Returns a text snapshot.",
       inputSchema: z.object({ selector: z.string().min(1).max(300) }),
       execute: async ({ selector }) => safe(async () => {
-        const r = await interactiveHover(browserKey, selector);
+        const r = await act("browser_hover", "hover", { selector });
         emitBrowserFrame(r, { action: "hover", click: r.click, label: selector });
-        return { ...r, imageForModel: r.screenshotId, imageCaption: `Hover (${selector}): ${r.url}` };
+        return forModel(r, "");
       }),
     }),
     browser_click: tool({
-      description: "Click an element by CSS/Playwright selector in the open interactive browser session and stream the live mouse move, hover ring, click ripple + updated view to the Browser workbench. Needs approval.",
+      description: "Click an element by CSS/Playwright selector in the open interactive browser session and stream the live mouse move, hover ring, click ripple + updated view to the Browser workbench. Returns a text snapshot. Needs approval.",
       inputSchema: z.object({ selector: z.string().min(1).max(300), reason: reasonSchema }),
       execute: async ({ selector }) => safe(async () => {
-        const r = await interactiveClick(browserKey, selector);
+        const r = await act("browser_click", "click", { selector });
         emitBrowserFrame(r, { action: "click", click: r.click, label: selector });
-        return { ...r, imageForModel: r.screenshotId, imageCaption: `After click (${selector}): ${r.url}` };
+        return forModel(r, "");
       }),
     }),
     browser_fill: tool({
-      description: "Fill an input/textarea by CSS/Playwright selector in the open interactive browser session (optionally press Enter) and stream the updated view. Needs approval.",
+      description: "Fill an input/textarea by CSS/Playwright selector in the open interactive browser session (optionally press Enter) and stream the updated view. Never a password field. Returns a text snapshot. Needs approval.",
       inputSchema: z.object({ selector: z.string().min(1).max(300), value: z.string().max(5000), submit: z.boolean().default(false), reason: reasonSchema }),
       execute: async ({ selector, value, submit }) => safe(async () => {
-        const r = await interactiveFill(browserKey, selector, value, !!submit);
+        const r = await act("browser_fill", "fill", { selector, value, submit });
         emitBrowserFrame(r, { action: "fill", click: r.click, label: `${selector} = ${value.slice(0, 40)}` });
-        return { ...r, imageForModel: r.screenshotId, imageCaption: `After fill (${selector}): ${r.url}` };
+        return forModel(r, "");
       }),
     }),
     browser_select: tool({
-      description: "Choose an option from a <select> dropdown in the interactive browser session.",
-      inputSchema: z.object({ selector: z.string().min(1).max(300), value: z.string().max(300) }),
+      description: "Choose an option from a <select> dropdown in the interactive browser session. Input like a click: it can change a setting or submit a form (wp-admin acts LIVE AT ONCE). Returns a text snapshot. Needs approval.",
+      inputSchema: z.object({ selector: z.string().min(1).max(300), value: z.string().max(300), reason: reasonSchema }),
       execute: async ({ selector, value }) => safe(async () => {
-        const r = await interactiveSelect(browserKey, selector, value);
+        const r = await act("browser_select", "select", { selector, value });
         emitBrowserFrame(r, { action: "click", click: r.click, label: `Select ${value}` });
-        return { ...r, imageForModel: r.screenshotId, imageCaption: `After select (${selector}): ${r.url}` };
+        return forModel(r, "");
       }),
     }),
     browser_press: tool({
-      description: "Press a keyboard key (Enter, Tab, Escape, ArrowDown, etc.) in the interactive browser session.",
-      inputSchema: z.object({ key: z.string().min(1).max(40) }),
+      description: "Press a keyboard key (Enter, Tab, Escape, ArrowDown, etc.) in the interactive browser session. Input like a click: Enter submits forms (wp-admin acts LIVE AT ONCE). Returns a text snapshot. Needs approval.",
+      inputSchema: z.object({ key: z.string().min(1).max(40), reason: reasonSchema }),
       execute: async ({ key }) => safe(async () => {
-        const r = await interactivePress(browserKey, key);
+        const r = await act("browser_press", "press", { key });
         emitBrowserFrame(r, { action: "fill", label: `Key: ${key}` });
-        return { ...r, imageForModel: r.screenshotId, imageCaption: `After key (${key}): ${r.url}` };
+        return forModel(r, "");
       }),
     }),
     browser_eval: tool({
-      description: "Run read-only JavaScript inside the open interactive browser session to inspect computed styles, DOM state, or JS globals.",
-      inputSchema: z.object({ script: z.string().min(1).max(4000) }),
-      execute: async ({ script }) => safe(() => interactiveEval(browserKey, script)),
+      description: "Run JavaScript inside the open interactive browser session (e.g. to inspect computed styles, DOM state or JS globals). " +
+        "It is NOT read-only: the script runs with the page's own rights, so it can change the page, submit forms and call the site's APIs as whoever is signed in (wp-admin acts LIVE AT ONCE). " +
+        "Needs approval; scripts that read cookies or storage are refused. To look at a page use browser_snapshot / inspect_element / read_page, which need none.",
+      inputSchema: z.object({ script: z.string().min(1).max(4000), reason: reasonSchema }),
+      execute: async ({ script }) => safe(() => act("browser_eval", "eval", { script })),
     }),
     browser_scroll: tool({
-      description: "Scroll the open interactive browser page (supports both window and inner SPA scroll containers like #/welcome) and capture a clean scrollbar-free screenshot.",
+      description: "Scroll the open interactive browser page (supports both window and inner SPA scroll containers like #/welcome). Returns a text snapshot of what is now in view.",
       inputSchema: z.object({
         selector: z.string().max(300).optional().describe("Optional CSS selector of an inner scroll container; omit to auto-detect"),
         to: z.enum(["top", "bottom", "next"]).optional().describe("Scroll jump target (next = +85% viewport height)"),
@@ -1067,24 +1100,24 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         deltaY: z.number().int().optional(),
       }),
       execute: async (a) => safe(async () => {
-        const r = await interactiveScroll(browserKey, a);
-        emitBrowserFrame(r, { action: "scroll", scrolled: r.scrolled, label: `Scroll y=${r.scrolled.y}` });
-        return { ...r, imageForModel: r.screenshotId, imageCaption: `Scrolled (y=${r.scrolled.y}/${r.scrolled.maxScroll}): ${r.url}` };
+        const r = await act("browser_scroll", "scroll", a);
+        emitBrowserFrame(r, { action: "scroll", scrolled: r.scrolled, label: `Scroll y=${r.scrolled?.y}` });
+        return forModel(r, "");
       }),
     }),
     browser_viewport: tool({
-      description: "Switch the open interactive browser session between desktop (1366x850), tablet (820x1180), and mobile (390x844) and capture a screenshot.",
+      description: "Switch the open interactive browser session between desktop (1366x850), tablet (820x1180), and mobile (390x844). Returns a text snapshot; call browser_screenshot to see it.",
       inputSchema: z.object({ device: z.enum(["desktop", "tablet", "mobile"]) }),
       execute: async ({ device }) => safe(async () => {
-        const r = await interactiveViewport(browserKey, device);
+        const r = await act("browser_viewport", "viewport", { device });
         emitBrowserFrame(r, { action: "viewport", device, label: `Viewport: ${device}` });
-        return { ...r, imageForModel: r.screenshotId, imageCaption: `Viewport ${device}: ${r.url}` };
+        return forModel(r, "");
       }),
     }),
     browser_close: tool({
       description: "Close the interactive Playwright browser session.",
       inputSchema: z.object({}),
-      execute: async () => safe(() => interactiveClose(browserKey)),
+      execute: async () => safe(() => act("browser_close", "close", {})),
     }),
     ...(ownerCliAccess ? {
       run_command: tool({
@@ -1318,9 +1351,16 @@ export function inOrder<T extends Record<string, any>>(tools: T): T {
   return out as T;
 }
 
+/**
+ * Interactive-browser tools that send input to the page or run code in it. Any of them can change state - a click,
+ * a chosen option, Enter in a form or a script all submit to wp-admin as the signed-in person, live at once - so all of
+ * them go through the same approval and ordering as other writes. Looking (open, hover, scroll, viewport, close) does not.
+ */
+export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOOL_ACTIONS).filter(([, a]) => INPUT_ACTIONS.has(a)).map(([t]) => t);
+
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", "browser_click", "browser_fill", "hostinger_execute", "run_command",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
 ] as const;
 
 /** Tools that change the site (they create history entries). */

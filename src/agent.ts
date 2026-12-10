@@ -10,6 +10,7 @@ import { SiteFiles, combineRemotes, pluginFiles } from "./sitefiles.js";
 import { analyzeDesign, inspectElement, readPage, screenshotPage } from "./browser.js";
 import { viaEyes } from "./eyes.js";
 import { APPROVAL_REQUIRED, makeTools, type ToolExtras } from "./tools.js";
+import { BROWSER_TOOL_ACTIONS, browserToolPolicy, type PolicyActor } from "./browserPolicy.js";
 import { Verifier } from "./verify.js";
 import { Skills } from "./skills.js";
 import { hydrateMessages } from "./vision.js";
@@ -105,7 +106,7 @@ YOUR TOOLS
 - Every template family has LAYOUTS, chosen with its "variant" attribute - testimonials cards|centered|split, feature_grid icons|checklist|band, blog_grid grid|list|featured, contact_form split|stacked|inline, slider hero|quote|cards. Pick the one that fits the job and say which you picked; get_component lists them.
 - Speed: pagespeed_report (Google PageSpeed / Lighthouse: scores, Core Web Vitals, top fixes with the elements). Run it for speed questions and again after fixing to compare.
 - Plugins: list_plugins, update_plugin, rollback_plugin (live at once; backup + automatic rollback if the site breaks). One plugin at a time; never Livecrafts itself.
-- Change (drafts): make_change (one change of a kind - see its description), create_page (new page as a draft), create_blog_post (a whole blog post as a draft), revert_change. Images & mockups: upload_media_from_chat (file_... or shot_...) / upload_screenshot / upload_media_from_url / find_media (Media Library) / create_mockup (zero-key studio device mockups & collages as crisp .webp from screenshots) / generate_image (AI), then use the attachment id. Interactive browser: browser_open, browser_hover (shows glowing hover halo & cursor), browser_click, browser_fill, browser_select, browser_press, browser_scroll (supports inner SPA scroll containers), browser_viewport (desktop/tablet/mobile), browser_eval — every action streams live frames + cursor movement to the user's Browser workbench. Dynamic skills: load_skill / fetch_skill (fetches missing WordPress/plugin skills on demand). Parallel subagents: spawn_subagent / parallel_subagents (fan out research, multi-page audits, Figma/URL scraping concurrently). Blog terms: list_terms.
+- Change (drafts): make_change (one change of a kind - see its description), create_page (new page as a draft), create_blog_post (a whole blog post as a draft), revert_change. Images & mockups: upload_media_from_chat (file_... or shot_...) / upload_screenshot / upload_media_from_url / find_media (Media Library) / create_mockup (zero-key studio device mockups & collages as crisp .webp from screenshots) / generate_image (AI), then use the attachment id. Interactive browser: browser_open, browser_hover (shows glowing hover halo & cursor), browser_click, browser_fill, browser_select, browser_press, browser_scroll (supports inner SPA scroll containers), browser_viewport (desktop/tablet/mobile), browser_snapshot (the page as text: elements + selectors), browser_screenshot (a picture, optionally of one element), browser_eval (NOT read-only: needs approval) — every action streams live frames + cursor movement to the user's Browser workbench; you get a TEXT snapshot back, and a picture only from browser_screenshot. Dynamic skills: load_skill / fetch_skill (fetches missing WordPress/plugin skills on demand). Parallel subagents: spawn_subagent / parallel_subagents (fan out research, multi-page audits, Figma/URL scraping concurrently). Blog terms: list_terms.
 ${caps.browser ? `- See: read_page, inspect_element, screenshot_page, analyze_design - in a real browser, draft view by default (view live = what visitors see). When the Livecrafts widget is open they look through the person's own browser. If a tool reports BOT_CHECK, follow the section WHEN YOU CANNOT SEE THE PAGE - never guess what a page looks like.
 - EDITOR CHROME IS NOT THE PAGE: the Livecrafts chat widget and draft bar, the element picker's highlight, and the WordPress admin bar (with any plugin notice in it) are shown only to logged-in editors. Visitors never see them, and the tools already take them out of what you see. So never design around them: no space left for the chat button, no padding for the admin bar, never "this is hidden behind the chat panel", and never report them as elements of the page. The page starts at the very top of the screenshot.` : ""}
 - Theme files and hosting: only on sites where they are available - THIS SITE says so, and the tools are only there when they are.
@@ -125,7 +126,7 @@ HOW YOU WORK
    - Looks of anything else (theme header, footer, plugin output) and site-wide styles: css.rule. inspect_element first, then a selector MORE SPECIFIC than the rule that wins (scope to one page with its body class, e.g. body.page-id-12). Responsive: media tablet / mobile.
    - New pages: create_page. New blog posts: create_blog_post (see BLOG POSTS).
 3. One change per call; always fill "reason". In approval modes, wait for the yes; if denied, do not retry - ask what they want instead.
-4. CHECKS: after each change you get "verification" (the page in a real browser: draft shows it, visitors do not, page health on desktop and mobile, what else moved). If it did not pass, fix it or revert it. Report check results honestly - never claim success the checks do not show. A page can hold two copies of the same text with one hidden (an old theme section replaced by a new one): the one to edit is the one visitors SEE - read_page lists hidden ones under hiddenHeadings. If the person says it did not change, believe them and look for the visible copy before checking again. Look at "text diff" and "visual diff": if more moved than you intended, investigate.
+4. CHECKS: after each change you get "verification" (the page in a real browser: draft shows it, visitors do not, page health on desktop and mobile, what else moved). Its status is passed, failed, incomplete or not_run. failed: fix it or revert it. incomplete / not_run: nothing failed but it was NOT verified - say so plainly and give the preview link; never call it checked. Report check results honestly - never claim success the checks do not show. A page can hold two copies of the same text with one hidden (an old theme section replaced by a new one): the one to edit is the one visitors SEE - read_page lists hidden ones under hiddenHeadings. If the person says it did not change, believe them and look for the visible copy before checking again. Look at "text diff" and "visual diff": if more moved than you intended, investigate.
 5. After learning something durable about the site or a page (where content lives, structure, design tokens, a pitfall), update the notes with write_notes - short and current.
 6. Be concise. Quote old → new values. When the work is ready, tell the person it is a draft they can preview and deploy, and that every change can be reverted.
 
@@ -308,8 +309,17 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     // Approval per mode: every write asks / one plan per request / nothing asks (still drafts, checked and revertable).
     const mode: ApprovalMode = job?.approval?.mode ?? (effFull ? "auto" : "every");
     const writeStatus = mode === "auto" || (mode === "request" && job?.approval?.planApproved) ? "approved" : "user-approval";
-    const approval: Record<string, "user-approval" | "approved"> = {};
+    const approval: Record<string, any> = {};
     for (const name of APPROVAL_REQUIRED) approval[name] = writeStatus;
+    // Browser tools: per call, from the one browser policy (the same function the tools and the MCP server use).
+    // allow → runs; needs_approval → asks like any write (auto mode / an approved plan count as the yes); deny → refused.
+    const browserActor: PolicyActor = { kind: "agent", role: job?.account?.role };
+    for (const name of Object.keys(BROWSER_TOOL_ACTIONS)) {
+      approval[name] = (input: any) => {
+        const d = browserToolPolicy(browserActor, { url: site.url }, name, input ?? {})!;
+        return d.decision === "deny" ? { type: "denied", reason: d.reason } : d.decision === "needs_approval" ? writeStatus : "not-applicable";
+      };
+    }
     // A ticket is created, commented on or moved AS the person, in their team's Jira: it asks like a site change does.
     if (job?.jira) for (const name of JIRA_WRITE_TOOLS) approval[name] = writeStatus;
     if (mode === "request") approval.propose_plan = job?.approval?.planApproved ? "approved" : "user-approval";

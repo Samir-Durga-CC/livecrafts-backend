@@ -45,7 +45,9 @@ import { canUseSite, verifyWidgetToken, type Caller } from "./auth.js";
 import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
-import { analyzeDesign, closeBrowser, getInteractiveSessionInfo, interactiveClick, interactiveClickAt, interactiveHover, interactiveOpen, interactivePress, interactiveScroll, interactiveSelect, interactiveTypeActive, interactiveViewport, screenshotPath, subscribeBrowserStream } from "./browser.js";
+import { analyzeDesign, closeBrowser, getInteractiveSessionInfo, screenshotPath, subscribeBrowserStream } from "./browser.js";
+import { BrowserApprovalRequired, runBrowserAction } from "./browserActions.js";
+import { BrowserPolicyError, type BrowserAction } from "./browserPolicy.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
@@ -946,35 +948,27 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         const b = await readJson(req);
         const action = m[2];
         const bKey = j.id;
+        // The person's own clicks and keys, through the same policy as the assistant's (actor "person": their input
+        // is allowed, a client account is refused, and there is no script route).
+        const role = caller.via === "account" ? caller.account.role : undefined;
+        const ROUTE_ACTION: Record<string, BrowserAction> = { open: "navigate", click: "click", hover: "hover", type: "type", select: "select", press: "press", scroll: "scroll", viewport: "viewport" };
         let out: any;
-        if (action === "open") {
-          const targetUrl = String(b.url || s.url).trim();
-          out = await interactiveOpen(bKey, targetUrl, s.url, b.device ?? "desktop");
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "open", label: targetUrl, liveViewUrl: out.liveViewUrl });
-        } else if (action === "hover") {
-          out = await interactiveHover(bKey, String(b.selector ?? ""));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "hover", click: out.click, label: out.click?.selector, liveViewUrl: out.liveViewUrl });
-        } else if (action === "click") {
-          out = typeof b.x === "number" && typeof b.y === "number"
-            ? await interactiveClickAt(bKey, b.x, b.y)
-            : await interactiveClick(bKey, String(b.selector ?? ""));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "click", click: out.click, label: out.click?.selector, liveViewUrl: out.liveViewUrl });
-        } else if (action === "type") {
-          out = await interactiveTypeActive(bKey, String(b.text ?? ""), !!b.submit);
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "fill", label: String(b.text ?? "").slice(0, 40), liveViewUrl: out.liveViewUrl });
-        } else if (action === "select") {
-          out = await interactiveSelect(bKey, String(b.selector ?? ""), String(b.value ?? ""));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "click", click: out.click, label: `${b.selector} = ${b.value}`, liveViewUrl: out.liveViewUrl });
-        } else if (action === "press") {
-          out = await interactivePress(bKey, String(b.key ?? "Enter"));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "fill", label: `Key: ${b.key}`, liveViewUrl: out.liveViewUrl });
-        } else if (action === "scroll") {
-          out = await interactiveScroll(bKey, { selector: b.selector, to: b.to, y: b.y, deltaY: b.deltaY });
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "scroll", scrolled: out.scrolled, label: `Scroll y=${out.scrolled?.y}`, liveViewUrl: out.liveViewUrl });
-        } else {
-          out = await interactiveViewport(bKey, b.device ?? "desktop");
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "viewport", device: b.device, label: `Viewport: ${b.device}`, liveViewUrl: out.liveViewUrl });
+        try {
+          out = await runBrowserAction({ actor: { kind: "person", role }, site: { url: s.url }, sessionKey: bKey, tool: `pane:${action}` }, ROUTE_ACTION[action],
+            action === "open" ? { ...b, url: String(b.url || s.url).trim(), view: "live" } : action === "press" ? { key: String(b.key ?? "Enter") } : b);
+        } catch (e) {
+          if (e instanceof BrowserPolicyError || e instanceof BrowserApprovalRequired) return send(res, 403, { error: e.message });
+          throw e;
         }
+        const frame = { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, liveViewUrl: out.liveViewUrl };
+        if (action === "open") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "open", label: String(b.url || s.url).trim() });
+        else if (action === "hover") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "hover", click: out.click, label: out.click?.selector });
+        else if (action === "click") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "click", click: out.click, label: out.click?.selector });
+        else if (action === "type") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "fill", label: String(b.text ?? "").slice(0, 40) });
+        else if (action === "select") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "click", click: out.click, label: `${b.selector} = ${b.value}` });
+        else if (action === "press") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "fill", label: `Key: ${b.key}` });
+        else if (action === "scroll") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "scroll", scrolled: out.scrolled, label: `Scroll y=${out.scrolled?.y}` });
+        else runner.emitExternal(j.id, "browser_frame", { ...frame, action: "viewport", device: b.device, label: `Viewport: ${b.device}` });
         return send(res, 200, out);
       }
 

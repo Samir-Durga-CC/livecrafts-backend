@@ -59,6 +59,27 @@ try {
     }
   });
 
+  await check("browser input and browser_eval are writes: approval, ordering, no read-only label", () => {
+    const tools: any = makeTools(bridge, files, { role: "owner" });
+    for (const t of ["browser_click", "browser_fill", "browser_select", "browser_press", "browser_eval"]) {
+      assert.ok((APPROVAL_REQUIRED as readonly string[]).includes(t), `${t} must require approval`);
+      assert.ok(tools[t].inputSchema.safeParse({ selector: "#a", value: "x", key: "Enter", script: "1" }).success === false, `${t} must ask for a reason`);
+    }
+    assert.ok(!/read-only JavaScript/i.test(tools.browser_eval.description) && /NOT read-only/.test(tools.browser_eval.description), "browser_eval must not be described as read-only");
+    for (const t of ["browser_open", "browser_hover", "browser_scroll", "browser_viewport", "browser_close"]) assert.ok(!(APPROVAL_REQUIRED as readonly string[]).includes(t), `${t} only looks`);
+  });
+
+  await check("MCP server: approval tools carry readOnlyHint false (browser_eval/select/press included)", async () => {
+    const { server } = createLivecraftsMcpServer({ id: "s1", name: "Test", url: "https://example.test", username: "u", appPassword: "p", createdAt: "" }, {});
+    const reg = (server as any)._registeredTools as Record<string, any>;
+    for (const t of ["browser_eval", "browser_select", "browser_press", "browser_click", "wp_rest_write"]) {
+      assert.ok(reg[t], `${t} registered`); assert.equal(reg[t].annotations?.readOnlyHint, false, `${t} readOnlyHint`);
+    }
+    assert.equal(reg.browser_open.annotations?.readOnlyHint, false); // navigation runs page scripts: not read-only either
+    assert.equal(reg.browser_snapshot.annotations?.readOnlyHint, true);
+    await server.close();
+  });
+
   await check("webSearch parses results cleanly", async () => {
     const html = `<div class="result__body"><a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fwordpress.org%2Fplugins%2F">WordPress Plugins</a><a class="result__snippet">Browse plugins</a></div>`;
     const r = await webSearch("wordpress plugins", 5, async () => new Response(html, { status: 200 }));
