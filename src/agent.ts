@@ -326,7 +326,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
       }),
       tools: { ...makeTools(bridge, files, {
         siteFiles, allowThemeWrites: themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
-        pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
+        pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", previewToken: () => tok().catch(() => undefined), fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
         speed: opts.speed !== undefined ? opts.speed : defaultSpeedRuns(), siteId: site.id, siteUrl: site.url,
         cache: job?.cache ?? null, role: job?.account?.role, projectId: job?.project?.id, accountId: job?.accountId,
         browserKey: job?.jobId || site.id,

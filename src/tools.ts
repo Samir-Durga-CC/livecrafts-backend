@@ -106,6 +106,8 @@ export interface ToolExtras {
   pageUrl?: () => string | undefined;
   /** Reference stored with every change: which chat and request made it. */
   ref?: () => string;
+  /** A fresh view-only token so the live browser can show drafts without a login (agent.ts supplies it). */
+  previewToken?: () => Promise<string | undefined>;
   skills?: Skills | null;
   planTool?: boolean;                   // "once per request" approval mode: offer propose_plan
   /** Offer offer_layouts: the person picks a section's layout from pictures. Off = the assistant decides alone. */
@@ -990,10 +992,18 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       }),
     }),
     browser_open: tool({
-      description: "Open a URL in a stateful Playwright browser session (your site's wp-admin or a public page), returning interactive elements and a screenshot streamed live to the Browser workbench.",
-      inputSchema: z.object({ url: z.string().url(), device: deviceSchema }),
-      execute: async ({ url, device }) => safe(async () => {
-        const r = await interactiveOpen(browserKey, url, extras.siteUrl || bridge.homeUrl, device ?? "desktop");
+      description:
+        "Open a URL in a stateful browser session, streamed live to the Browser workbench. " +
+        "view \"draft\" (the DEFAULT for a page of this site) shows the unpublished changes through the plugin's own view-only token - NO login, so never open wp-admin just to look at a draft. " +
+        "view \"live\" shows what visitors see. Only open wp-admin for something that genuinely needs it, and never type anyone's password.",
+      inputSchema: z.object({ url: z.string().url(), device: deviceSchema, view: viewSchema }),
+      execute: async ({ url, device, view }) => safe(async () => {
+        const site = extras.siteUrl || bridge.homeUrl;
+        // A draft view needs a fresh token; wp-admin and other origins take none.
+        let preview: string | undefined;
+        const wantsDraft = view !== "live" && !/\/wp-admin|\/wp-login\.php/i.test(url);
+        if (wantsDraft && extras.previewToken) preview = await extras.previewToken().catch(() => undefined);
+        const r = await interactiveOpen(browserKey, url, site, device ?? "desktop", { preview });
         emitBrowserFrame(r, { action: "open", label: url });
         return { ...r, imageForModel: r.screenshotId, imageCaption: `Browser: ${r.url}` };
       }),

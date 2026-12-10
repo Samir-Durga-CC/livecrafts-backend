@@ -976,8 +976,16 @@ async function saveSessionAuth(sess: { ctx: BrowserContext; authFile?: string })
   await sess.ctx.storageState({ path: sess.authFile }).catch(() => {});
 }
 
-export async function interactiveOpen(sessionKey: string, url: string, siteUrl?: string, device: Device = "desktop") {
+export async function interactiveOpen(sessionKey: string, url: string, siteUrl?: string, device: Device = "desktop", view: View = {}) {
   const u = await assertUrlAllowed(url, siteUrl);
+  // The draft view, the same way every check tool does it: a short-lived, view-only token from the plugin shows the
+  // unpublished changes WITHOUT anyone signing in. Without this the only way to see a draft in this browser was
+  // wp-admin, which needs a login the agent must not type.
+  if (view.preview && siteUrl) {
+    try {
+      if (new URL(u.href).origin === new URL(siteUrl + "/").origin) u.searchParams.set("lc_preview", view.preview);
+    } catch { /* not our origin: open it as it is */ }
+  }
   let sess = interactiveSessions.get(sessionKey);
   if (!sess || sess.page.isClosed()) {
     if (useRemoteSession(sessionKey)) {
