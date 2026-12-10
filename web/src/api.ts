@@ -34,6 +34,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export type BrowserTab = "admin" | "preview";
 export interface BrowserStatus { open: boolean; tab?: BrowserTab; tabs?: BrowserTab[]; url?: string; title?: string; control?: "assistant" | "person"; width?: number; height?: number }
 /** control = this person may take over; available = the server has a browser at all. */
+export interface SnapElement { x: number; y: number; w: number; h: number; tag: string; label: string; selector: string; text?: string; elementor?: { id: string; type: string; widget?: string } }
+export interface PageSnapshot { ok: boolean; screenshotId: string; device: string; url: string; width: number; height: number; full: boolean; elements: SnapElement[] }
 export interface BrowserTicket { ticket: string; expiresIn: number; control: boolean; available: boolean; status: BrowserStatus }
 
 export interface TermItem { id: number; name: string; count: number }
@@ -222,6 +224,8 @@ export const api = {
   },
   sectionSite: (siteId: string, layout: Record<string, unknown>) => request<{ ok: boolean; layout: any; containerSynced: boolean }>("POST", `/sites/${siteId}/sections/site`, { layout }),
   addSection: (siteId: string, body: { id: string; post: number; place?: string; layout?: Record<string, unknown> | null }) => request<{ ok: boolean; name: string; place: string; builder: string; change: any }>("POST", `/sites/${siteId}/sections/add`, body),
+  /** Comment mode: a full-page picture of a page and where its elements are on it (draft view unless view is "live"). */
+  snapshot: (siteId: string, b: { url?: string; device?: "desktop" | "tablet" | "mobile"; view?: "draft" | "live" }) => request<PageSnapshot>("POST", `/sites/${siteId}/snapshot`, b),
   plugins: (siteId: string, refresh = false) => request<PluginList>("GET", `/sites/${siteId}/plugins${refresh ? "?refresh=1" : ""}`),
   pluginHistory: (siteId: string) => request<{ history: PluginHistoryEntry[] }>("GET", `/sites/${siteId}/plugins/history`),
   pluginVersions: (siteId: string, plugin: string) => request<{ versions: string[]; note?: string }>("GET", `/sites/${siteId}/plugins/versions?plugin=${encodeURIComponent(plugin)}`),

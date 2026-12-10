@@ -29,6 +29,7 @@ const DOING: Record<string, string> = {
   fetch_url: "Scraping reference URL", screenshot_url: "Capturing reference URL", web_search: "Searching the web",
   read_figma: "Reading Figma design", read_document: "Reading project document",
   pagespeed_report: "Running PageSpeed test", pagespeed_compare: "Comparing PageSpeed runs",
+  show_in_workspace: "Changing your screen",
   install_plugin: "Installing plugin", activate_plugin: "Activating plugin", deactivate_plugin: "Deactivating plugin", update_plugin: "Updating plugin", rollback_plugin: "Rolling back plugin",
   wp_admin_open: "Opening wp-admin", wp_admin_act: "Working in wp-admin", wp_admin_save: "Saving in wp-admin", section_markup: "Preparing a section",
 };
@@ -54,6 +55,7 @@ const DONE: Record<string, string> = {
   fetch_url: "Scraped reference URL", screenshot_url: "Captured reference URL", web_search: "Searched the web",
   read_figma: "Read Figma design", read_document: "Read document",
   pagespeed_report: "PageSpeed report ready", pagespeed_compare: "Compared PageSpeed runs",
+  show_in_workspace: "Changed your screen",
   install_plugin: "Installed plugin", activate_plugin: "Activated plugin", deactivate_plugin: "Deactivated plugin", update_plugin: "Updated plugin", rollback_plugin: "Rolled back plugin",
   wp_admin_open: "Opened wp-admin", wp_admin_act: "Worked in wp-admin", wp_admin_save: "Saved in wp-admin", section_markup: "Prepared a section",
 };

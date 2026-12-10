@@ -235,7 +235,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     if (!file.startsWith(webRoot)) return false; // path traversal guard
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { file = path.join(webRoot, "index.html"); rel = "/index.html"; } // single-page-app fallback
     res.writeHead(200, { "Content-Type": MIME[path.extname(file)] ?? "application/octet-stream", "Cache-Control": rel.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-store" }); // the page itself is never cached, so an update shows at once
-    fs.createReadStream(file).pipe(res);
+    // A file that vanishes mid-request (web/dist being rebuilt) ends this response; it must never take the server down.
+    fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
     return true;
   }
 

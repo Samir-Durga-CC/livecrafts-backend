@@ -14,8 +14,9 @@ The app (`/`, `/tasks`, `/admin`, `/model-usage`, `/templates`, `/section-usage`
 
 ## Visual system
 
-**Palette** - graphite, anchored on `#2f3032` and `#bebfbf`. There is no brand hue: the interface is monochrome and
-colour means state, never decoration. Every token is `light-dark(light, dark)`; the theme follows the OS and
+**Palette** - graphite, anchored on `#2f3032` and `#bebfbf`, with one brand hue: **Pine** (`--primary`, `#1f6f5c` light,
+`#4fb394` dark). Pine is the primary action and the one thing switched on (Comment mode, Auto-approve, the count on
+"Review changes"); everything else is graphite, and colour beyond Pine means state, never decoration. Every token is `light-dark(light, dark)`; the theme follows the OS and
 `[data-theme]` on `<html>` pins it (`setTheme()`, stored as `lc_theme`; `applyTheme()` runs before the first render).
 
 | Use | Token |
@@ -23,7 +24,7 @@ colour means state, never decoration. Every token is `light-dark(light, dark)`; 
 | Canvas · card / dialog · well, table head · hover fill | `--bg` · `--surface` · `--inset` · `--hover` |
 | Text: primary · body · muted · faint (large text, icons) | `--fg` · `--fg-2` · `--fg-3` · `--fg-4` |
 | Lines: default · inputs and hover | `--line` · `--line-strong` |
-| Primary action (graphite; light grey in dark mode) | `--primary` `--primary-hover` `--primary-ink` |
+| Primary action, and what is switched on (Pine) | `--primary` `--primary-hover` `--primary-ink` · soft fill `--primary-soft` |
 | The selected thing · its soft fill and line · focus ring | `--accent` · `--accent-soft` `--accent-line` · `--ring` |
 | State: **blue working**, **amber needs you**, **green done**, **red failed** | `--info` `--warning` `--success` `--danger`, each with `-bg` and `-line` |
 | Live | `--signal` (`.live-dot`) |
@@ -31,9 +32,9 @@ colour means state, never decoration. Every token is `light-dark(light, dark)`; 
 No purple, gradients, gradient text, glow or glass. The old names (`--text`, `--muted`, `--card`, `--ok`, `--bad`,
 `--accent` as a hue…) are bridged in `theme.css` so the older screens still render; don't use them in new code.
 
-**Type** - Bricolage Grotesque (`--display`, `.font-display`) for titles and big numbers, Inter (`--sans`) for
-everything else, JetBrains Mono (`--mono`) for code. Weights 400/500/600. Body 13-14px, labels 12.5px, eyebrows
-`.eyebrow`. Every number that can change gets `.num` (tabular figures). Page titles come from `PageHeader` (24px).
+**Type** - IBM Plex Sans (`--sans`, and `--display` for titles and big numbers), JetBrains Mono (`--mono`, `.mono`)
+for code, addresses and ids. Weights 400/500/600. Body 13-14px, labels 12.5px. Labels, menu group
+labels and eyebrows are sentence case, never tracked capitals. Every number that can change gets `.num` (tabular figures). Page titles come from `PageHeader` (24px).
 
 **Shape** - a scale, not one value: `--r-xs` 4 · `--r-sm` 6 (badges) · `--r-md` 8 (buttons, inputs) · `--r-lg` 10
 (cards, tables) · `--r-xl` 12 (dialogs). Cards are flat: a `--line` border on `--surface`, no shadow. Shadows only on
@@ -121,8 +122,30 @@ menu opened inside a dialog lands on top of it, and its Cancel doesn't close the
 
 `theme.css` (tokens, the ui-sdk layer import, ui-sdk part styles) → `styles.css`, `phase2.css` (older screens,
 bridged) → `ui.css` (shared parts, and overrides that bring the older screens in line) → `tasks.css` (the task
-board) → `workspace/workspace.css` (the chat's side panel, the assistant's browser, the chat's top bar on phones).
+board) → `workspace/workspace.css` (the chat page: the workspace shell, its panes, Settings).
 Imported in that order in `main.tsx`. New shared rules go in `ui.css`; a feature's own rules in its own file.
+
+## The workspace (the chat page, `App.tsx` + `src/workspace/`)
+
+- **Shell**: a top bar (site switcher, chat title and status, Layout menu, theme, chat menu, "Review changes"), a rail
+  with labels (Chats opens the sessions drawer, Health, Site, Tasks, Settings, Hide), then the chat and the browser
+  pane side by side with a resizable divider (drag, or focus it and use the arrows).
+- **Layouts** (`workspace/layout.ts`): Chat only, Chat and browser, Browser only (the composer docks under the pane),
+  Focus (no rail). Keys 1-4, S swaps sides, C toggles Comment mode. The address bar keeps `?layout=&tab=&site=&job=`,
+  so a link opens the same view. Under 900px one pane shows at a time, switched by the Chat / Site control.
+- **Pane tabs** (ui-sdk Tabs): Health (`HealthPane`: speed, plugins, stack, ranked suggestions, each with "Fix with
+  Livecrafts"), Preview (`PreviewPane`: the browser strip - back, forward, reload, address, open, Comment, device and
+  draft/live, browser only, more), Changes, Browser (the assistant's live and wp-admin browsers), Compare (`ComparePane`,
+  only once the assistant sends one) and Activity (commands, helpers, background work, log).
+- **Comment mode** works on a picture: `POST /sites/:id/snapshot` takes a full-page screenshot with every element's
+  box, so the click lands on an element even though the site is cross-origin. Comments go with the next message
+  (`commentsMessage`), with selectors and Elementor ids.
+- **The assistant drives the screen** with the `show_in_workspace` tool (`src/workspace.ts` on the backend): layout,
+  tab, page, device, and a before/after comparison of two speed reports or two screenshots. Only fresh results (under
+  15 s) move the screen, so reopening an old chat never jumps around.
+- **Approvals** sit in the composer (`ApprovalMenu`: Auto-approve, once per request, every change) and in Settings.
+- **Settings** (`SettingsView`) holds every setting and integration: General, AI agent, Sites, AI connections, MCP,
+  Voice, Image and Figma, Browser/hosting/speed, Account, and links to every other screen.
 
 The assistant's browser (`workspace/BrowserPane.tsx`) streams only while its tab is visible: it asks for a one-time
 ticket, then opens the WebSocket `/jobs/:id/browser`. Keep it that way. The tabs unmount hidden panels, and the

@@ -45,9 +45,11 @@
   --fg-4: light-dark(var(--g-500), #77787c);       /* dark: 4.0:1, large text and icons only */
 
   /* the one emphasis: graphite ink */
-  --primary: light-dark(var(--g-800), var(--g-300));
-  --primary-hover: light-dark(var(--g-900), #d6d7d7);
-  --primary-ink: light-dark(#ffffff, #18191a);     /* on --primary: 13:1 / 10:1 */
+  /* Pine: the one primary action per view (the workspace design, 2026-12-10). Everything else stays graphite. */
+  --primary: light-dark(#1f6f5c, #4fb394);
+  --primary-hover: light-dark(#195c4c, #63c4a5);
+  --primary-ink: light-dark(#ffffff, #0e1f1a);     /* on --primary: 6.2:1 / 8.1:1 */
+  --primary-soft: light-dark(#e4efea, #18302a);
   --accent: light-dark(var(--g-800), #e4e4e4);     /* text and icons that mark the active thing */
   --accent-ink: var(--primary-ink);
   --accent-soft: light-dark(#e9e9e9, #2a2b2e);
@@ -61,6 +63,8 @@
   --warning: light-dark(#a15c07, #f0b545);  --warning-bg: light-dark(#fffaeb, #2a2210); --warning-line: light-dark(#fedf89, #57461a);
   --success: light-dark(#067647, #4cc38a);  --success-bg: light-dark(#ecfdf3, #12261d); --success-line: light-dark(#abefc6, #1f5139);
   --info: light-dark(#175cd3, #84b6f8);     --info-bg: light-dark(#eff8ff, #13202f);    --info-line: light-dark(#b2ddff, #26405f);
+  --info-ink: light-dark(#ffffff, #0b1524);  /* text on --info (the assistant's cursor label) */
+  --cursor-shadow: rgb(0 0 0 / .3);         /* the assistant's cursor, over any page */
   --signal: var(--success);                 /* live */
 
   /* data: graphite first, then Okabe-Ito; one graphite ramp for ordinal data */
@@ -77,8 +81,8 @@
   --viz-grid: var(--line);
 
   /* type */
-  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --display: "Bricolage Grotesque", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --sans: "IBM Plex Sans", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "IBM Plex Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* shape: badges 6, buttons and inputs 8, cards 10, dialogs 12 */
@@ -298,7 +302,7 @@ code, .mono, pre, kbd { font-family: var(--mono); font-size: 12.5px; }
 [data-slot="menu-item"][data-highlighted] > svg { color: var(--fg); }
 [data-slot="menu-item-indicator"] { margin-left: auto; display: inline-flex; color: var(--fg); }
 [data-slot="menu-separator"] { height: 1px; margin: 4px 2px; background: var(--line); }
-[data-slot="menu-group-label"] { padding: 7px 8px 3px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-4); }
+[data-slot="menu-group-label"] { padding: 7px 8px 3px; font-size: 12px; font-weight: 500; color: var(--fg-4); }
 [data-slot="menu-shortcut"] { margin-left: auto; font-size: 11.5px; color: var(--fg-4); }
 .menu-meta { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .menu-meta small { color: var(--fg-4); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
