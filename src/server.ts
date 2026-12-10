@@ -908,7 +908,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         const ms = sites.get(mcpMatch[1]);
         if (!ms || !canUseSite(caller, ms.id)) return send(res, 404, { error: "Unknown site" });
         const mcpJobId = url.searchParams.get("jobId") || undefined;
-        const role = caller.via === "account" ? caller.account.role : "owner";
+        // A call made for a chat: it must be that site's chat, it acts with the chat's own role, and every tool call
+        // passes the backend's approval gate (browser policy, approvals, approval mode) - whatever engine made it.
+        const mcpJob = mcpJobId ? runner.get(mcpJobId) : undefined;
+        if (mcpJobId && (!mcpJob || mcpJob.siteId !== ms.id)) return send(res, 404, { error: "Unknown chat for this site" });
+        const jobRole = mcpJob?.accountId ? accounts.get(mcpJob.accountId)?.role : undefined;
+        const role = jobRole ?? (caller.via === "account" ? caller.account.role : "owner");
         const isOwner = role === "owner";
         const effFull = config.fullAccess || secrets.fullAccess();
         const body = req.method === "POST" ? await readJson(req) : undefined;
@@ -918,11 +923,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           fullAccess: isOwner && effFull,
           allowCli: isOwner && (config.allowCli || effFull),
           role,
-          browserKey: ms.id,
+          browserKey: mcpJobId ?? ms.id, // a chat's calls drive that chat's browser session (the one its Browser pane shows)
           ref: mcpJobId ? `${mcpJobId}#mcp` : "mcp-http",
           onProgress: mcpJobId ? (ev, d) => runner.emitExternal(mcpJobId, ev as any, d) : undefined,
           onToolStart: mcpJobId ? (t, inp) => runner.recordMcpToolStart(mcpJobId, t, inp) : undefined,
           onToolEnd: mcpJobId ? (t, inp, val, ok, err) => runner.recordMcpToolEnd(mcpJobId, t, inp, val, ok, err) : undefined,
+          gate: mcpJobId ? (t, inp) => runner.gateToolCall(mcpJobId, t, inp ?? {}) : undefined,
         });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         res.on("close", () => { void transport.close().catch(() => {}); void mcp.close().catch(() => {}); });
@@ -1156,6 +1162,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     if (!inTime) void words.then((w) => d.addSiteWords(w));
   });
 
+  // The chat's own MCP address (Claude CLI native MCP, OpenCode) is known as soon as this server listens - also when
+  // it is embedded (tests) rather than started by main().
+  server.on("listening", () => {
+    const addr = server.address();
+    if (!runner.localServerUrl && addr && typeof addr !== "string") runner.localServerUrl = `http://127.0.0.1:${addr.port}`;
+  });
   return server;
 }
 

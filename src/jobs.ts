@@ -20,6 +20,8 @@ import { log, recordUsage, tokensOf } from "./usage.js";
 import type { ApprovalMode, Job, JobEvent, JobStatus, PendingApproval, Site } from "./types.js";
 import { APPROVAL_MODES } from "./types.js";
 import { WRITE_TOOLS, compactMap } from "./tools.js";
+import { decideToolCall } from "./toolGate.js";
+import { runOpenCode, type StartOpenCodeHost } from "./opencode/engine.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
 
 export interface RequestOptions {
@@ -59,9 +61,13 @@ export class JobRunner {
   /** Per running job: Stop flag, abort switch, and how many tools are executing right now. */
   private control = new Map<string, { abort: AbortController; stop: boolean; toolsRunning: number }>();
   private stopRequested = new Set<string>();
+  /** Live approvals (see PendingApproval.live): approvalId → the waiting tool call. */
+  private liveApprovals = new Map<string, { jobId: string; resolve: (r: { approved: boolean; reason?: string }) => void }>();
   /** Set by server.ts once listening so Claude CLI can attach directly via StreamableHTTP MCP. */
   public localServerUrl = "";
   public internalMcpToken = "";
+  /** How an OpenCode server is started for an "opencode:" chat (default: the `opencode` binary; tests pass a fake). */
+  public openCodeHost?: StartOpenCodeHost;
   private current(id: string): Job { return this.live.get(id) ?? this.mustGet(id); }
 
   /** Emit a live event (e.g. from direct interactive browser clicks or HTTP MCP tools) onto a running/idle job stream. */
@@ -102,7 +108,9 @@ export class JobRunner {
   /** Jobs that were running when the server stopped are marked interrupted (resume them explicitly). */
   recover() {
     for (const j of this.jobs.list()) {
-      if (j.status === "running" || j.status === "queued") {
+      const hadLive = j.pending.some((p) => p.live);
+      if (hadLive) j.pending = j.pending.filter((p) => !p.live); // the tool call that waited for it is gone
+      if (j.status === "running" || j.status === "queued" || (j.status === "waiting_approval" && hadLive && !j.pending.length)) {
         if (j.partial) { keepFinished(j, j.partial.steps, j.partial.tools, "The server restarted while you were working."); j.partial = undefined; }
         j.status = "interrupted";
         this.emit(j, "status", { status: "interrupted", note: "Server restarted while this job was running. Resume it to continue." });
@@ -164,6 +172,8 @@ export class JobRunner {
 
   /** The person answers an approval card. When every pending request is answered the job continues. */
   respond(jobId: string, approvalId: string, approved: boolean, reason?: string, actorToken?: string): Job {
+    const live = this.liveApprovals.get(approvalId);
+    if (live && live.jobId === jobId) return this.respondLive(jobId, approvalId, approved, reason, actorToken);
     const job = this.mustGet(jobId);
     if (actorToken) job.actorToken = actorToken;
     if (job.status !== "waiting_approval") throw new Error(`Job is ${job.status}, not waiting for approval.`);
@@ -188,6 +198,62 @@ export class JobRunner {
       this.jobs.put(job);
     }
     return job;
+  }
+
+  /**
+   * A tool call that is running right now asks the person first (an external engine's MCP call, e.g. OpenCode). It
+   * shows the same approval card as any write; the call waits until it is answered, the chat is stopped, or the run
+   * ends. Only for a job that is running.
+   */
+  awaitApproval(jobId: string, toolName: string, input: unknown): Promise<{ approved: boolean; reason?: string }> {
+    const ctl = this.control.get(jobId);
+    if (!ctl || ctl.abort.signal.aborted) return Promise.resolve({ approved: false, reason: "This chat is not running, so nothing can be approved now." });
+    const job = this.current(jobId);
+    const approvalId = newId("appr");
+    const entry: PendingApproval = { approvalId, toolCallId: approvalId, toolName, input, live: true };
+    job.pending = [...job.pending, entry];
+    return new Promise((resolve) => {
+      this.liveApprovals.set(approvalId, { jobId, resolve });
+      ctl.abort.signal.addEventListener("abort", () => {
+        if (!this.liveApprovals.delete(approvalId)) return;
+        const j = this.current(jobId);
+        j.pending = j.pending.filter((x) => x.approvalId !== approvalId);
+        resolve({ approved: false, reason: "Stopped before it was approved." });
+      }, { once: true });
+      this.emit(job, "approval_request", { approvalId, tool: toolName, input });
+      this.setStatus(job, "waiting_approval", { count: job.pending.filter((x) => x.approved === undefined).length });
+    });
+  }
+
+  private respondLive(jobId: string, approvalId: string, approved: boolean, reason?: string, actorToken?: string): Job {
+    const job = this.current(jobId);
+    if (actorToken) job.actorToken = actorToken;
+    const waiting = this.liveApprovals.get(approvalId)!;
+    this.liveApprovals.delete(approvalId);
+    const p = job.pending.find((x) => x.approvalId === approvalId);
+    job.pending = job.pending.filter((x) => x.approvalId !== approvalId);
+    if (approved && (job.approvalMode ?? "every") === "request") job.planApprovedFor = job.requestSeq ?? 1;
+    this.emit(job, "approval_response", { approvalId, toolName: p?.toolName, approved, reason });
+    if (!job.pending.some((x) => x.approved === undefined)) this.setStatus(job, "running");
+    waiting.resolve({ approved, reason });
+    return job;
+  }
+
+  /**
+   * The approval gate for a tool call made over MCP on behalf of this job (OpenCode, Claude CLI native MCP): the
+   * same rules as the chat agent - the browser policy per call, APPROVAL_REQUIRED for writes, the chat's approval
+   * mode - and a live approval card when the person has to say yes.
+   */
+  async gateToolCall(jobId: string, toolName: string, args: Record<string, any>): Promise<{ ok: true } | { ok: false; error: string }> {
+    const job = this.current(jobId);
+    const role = job.accountId ? accounts.get(job.accountId)?.role : undefined;
+    const site = this.sites.get(job.siteId);
+    const mode = job.approvalMode ?? (secrets.fullAccess() ? "auto" : "every");
+    const d = decideToolCall({ tool: toolName, args, role, siteUrl: site?.url ?? "", mode, planApproved: mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1) });
+    if (d.decision === "allow") return { ok: true };
+    if (d.decision === "deny") return { ok: false, error: `Not allowed: ${d.reason}` };
+    const answer = await this.awaitApproval(jobId, toolName, args);
+    return answer.approved ? { ok: true } : { ok: false, error: `The person did not approve this${answer.reason ? `: ${answer.reason}` : "."} Do not try it again another way; ask what they want instead.` };
   }
 
   /** Continue an interrupted or failed job from its saved conversation. */
@@ -304,7 +370,9 @@ export class JobRunner {
    */
   stop(jobId: string): Job {
     const job = this.current(jobId);
-    if (job.status === "waiting_approval") { this.setStatus(job, "paused", { note: "Stopped while waiting for approval." }); return job; }
+    // A card from the model's own step: the run has ended, just pause. A live card (an engine's tool call waiting on
+    // it) still has a run behind it, which must be stopped below.
+    if (job.status === "waiting_approval" && !job.pending.some((p) => p.live)) { this.setStatus(job, "paused", { note: "Stopped while waiting for approval." }); return job; }
     const c = this.control.get(jobId);
     if (!c) {
       if (job.status === "queued") { this.stopRequested.add(jobId); this.again.delete(jobId); if (!this.active.has(jobId)) this.setStatus(job, "paused"); return job; }
@@ -522,8 +590,49 @@ export class JobRunner {
         }
       }
 
+      // OpenCode as the engine ("opencode:<provider>/<model>"): it drives the steps, our MCP endpoint for this chat
+      // runs the tools, and every tool call passes this backend's approval gate (gateToolCall) - so unlike the
+      // Claude CLI native path above, it works in every approval mode.
+      if (requestedModel.startsWith("opencode:")) {
+        if (!this.localServerUrl) throw new Error("OpenCode needs the backend's own MCP endpoint, and the server is not listening yet.");
+        const isOwner = !acc?.role || acc.role === "owner";
+        const effFull = config.fullAccess || secrets.fullAccess();
+        const sys = systemPrompt(site, {
+          files: true, themeWrites: config.allowThemeWrites || effFull, fullAccess: isOwner && effFull, allowCli: isOwner && (config.allowCli || effFull),
+          browser: true, hostinger: !!secrets.hostingerToken(), skills: "", mode, persona, account: ctx.account, project: ctx.project,
+          jira: ctx.jira ? { projectKey: ctx.jira.projectKey, site: ctx.jira.connection.siteUrl } : undefined, siteContext: ctx.siteContext, pageUrl: ctx.pageUrl,
+        }) + "\n\nTOOLS: every Livecraft tool is available as `livecraft_<name>` (for example livecraft_make_change). Changes that need the person's yes wait for it inside the tool call - do not ask for approval in text, and if a call comes back refused, do not retry it another way.";
+        const hist = job.messages.map((m: any) => {
+          const c = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : JSON.stringify(m.content);
+          return `## ${String(m.role).toUpperCase()}\n${c}`;
+        }).join("\n\n");
+        let step = 0;
+        const oc = await runOpenCode({
+          model: requestedModel, system: sys, prompt: hist, title: `${site.name}: ${lastRequestText(job).slice(0, 60)}`,
+          mcpUrl: `${this.localServerUrl}/mcp/${site.id}?jobId=${encodeURIComponent(job.id)}`,
+          mcpHeaders: this.internalMcpToken ? { "X-Livecrafts-Internal": this.internalMcpToken } : {},
+          providerKeys: { anthropic: secrets.providerKey("anthropic"), openai: secrets.providerKey("openai"), openrouter: secrets.providerKey("openrouter"), google: secrets.providerKey("google"), groq: secrets.providerKey("groq") },
+          abortSignal, startHost: this.openCodeHost,
+          onTextDelta: (d) => this.broadcast(job, "text_delta", { text: d }),
+          onLog: (level, message) => this.emit(job, "bg_log", { level, message }),
+          onUsage: (u) => {
+            recordUsage({ at: new Date().toISOString(), site: site.id, job: job.id, request: job.requestSeq ?? 1, user: job.actor?.login, account: job.accountId, model: `opencode:${u.model}`, step: ++step,
+              input: u.input, output: u.output, cachedInput: u.cacheRead, total: u.input + u.output, ms: 0, finish: "stop" });
+            job.usage = { input: (job.usage?.input ?? 0) + u.input, output: (job.usage?.output ?? 0) + u.output, calls: (job.usage?.calls ?? 0) + 1 };
+          },
+        });
+        const answer = oc.text || "Done.";
+        this.emit(job, "text", { text: answer });
+        job.messages.push({ role: "assistant", content: [{ type: "text", text: answer }] } as ModelMessage);
+        job.result = answer;
+        if (ctl.stop) { this.setStatus(job, "paused"); return; }
+        this.emit(job, "done", { text: job.result });
+        this.setStatus(job, "completed");
+        return;
+      }
+
       const { agent, model } = this.factory(site, ctx);
-      const saveProgress = () => { job.partial = { steps: [...stepMessages], tools: [...toolResults] }; this.jobs.put(job); };
+      const saveProgress =() => { job.partial = { steps: [...stepMessages], tools: [...toolResults] }; this.jobs.put(job); };
       let step = 0;
       let stepStart = Date.now();
       const result = await agent.stream({

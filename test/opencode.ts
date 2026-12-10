@@ -1,0 +1,162 @@
+/**
+ * OpenCode as the chat engine ("opencode:<provider>/<model>"), end to end WITHOUT the opencode binary or a model key:
+ *   real JobRunner + HTTP API + MCP endpoint + fake WordPress site, the real @opencode-ai/sdk client,
+ *   and a fake OpenCode server (test/fakeOpenCode.ts) whose scripted model calls our MCP endpoint as OpenCode would.
+ * Proves: locked-down config, approvals owned by the backend (live approval cards), policy denials, OpenCode's own
+ * permission prompts refused, streamed text + usage, Stop, and that a chat's MCP endpoint is bound to its own site.
+ *   node --import tsx test/opencode.ts
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import assert from "node:assert/strict";
+
+process.env.LC_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "lc-oc-"));
+process.env.LC_VERIFY_CHANGES = "0";
+delete process.env.LC_API_TOKEN;
+const { JsonStore } = await import("../src/store.js");
+const { FileStore } = await import("../src/files.js");
+const { buildAgent } = await import("../src/agent.js");
+const { JobRunner } = await import("../src/jobs.js");
+const { createApp } = await import("../src/server.js");
+const { openCodeConfig, parseOpenCodeModel, OPENCODE_BUILTINS } = await import("../src/opencode/config.js");
+const { decideToolCall } = await import("../src/toolGate.js");
+const { scripted, say } = await import("./mockModel.js");
+const { startFakeSite } = await import("./fakeSite.js");
+const { fakeOpenCode } = await import("./fakeOpenCode.js");
+
+let passed = 0;
+const ok = (n: string) => { passed++; console.log("  ✓ " + n); };
+
+const wpFake = await startFakeSite();
+const wp = wpFake.s;
+const sites = new JsonStore<any>(path.join(process.env.LC_DATA_DIR!, "sites"));
+const jobs = new JsonStore<any>(path.join(process.env.LC_DATA_DIR!, "jobs"));
+const files = new FileStore();
+const runner = new JobRunner(jobs, sites, buildAgent(files, { model: scripted([() => say("(AI SDK path - must not be used)")]) as any, hostinger: null, browser: null }));
+const oc = fakeOpenCode();
+runner.openCodeHost = oc.host;
+const app = createApp(runner, sites, files);
+await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
+const api = `http://127.0.0.1:${(app.address() as any).port}`;
+const http = (method: string, p: string, body?: unknown) => fetch(api + p, { method, headers: body !== undefined ? { "Content-Type": "application/json" } : {}, body: body !== undefined ? JSON.stringify(body) : undefined })
+  .then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) as any }));
+const added = await http("POST", "/sites", { name: "Aero", url: wpFake.url, username: "admin", appPassword: "abcd efgh" });
+assert.equal(added.status, 201);
+const site = sites.get(added.body.id)!;
+assert.ok(runner.localServerUrl, "the runner knows its own MCP address once the server listens");
+const MODEL = "opencode:anthropic/claude-sonnet-5-5";
+const heroWrites = () => wp.changes.filter((c: any) => c.target === "field_hero_title").length;
+
+console.log("\n1) the OpenCode config has no hands of its own");
+{
+  assert.deepEqual(parseOpenCodeModel(MODEL), { providerID: "anthropic", modelID: "claude-sonnet-5-5" });
+  assert.throws(() => parseOpenCodeModel("opencode:sonnet"), /provider and a model/);
+  const c: any = openCodeConfig({ model: parseOpenCodeModel(MODEL), mcpUrl: "http://127.0.0.1:1/mcp/s?jobId=j", mcpHeaders: { "X-Livecrafts-Internal": "t" }, providerKeys: { anthropic: "k", openai: "" } });
+  for (const t of OPENCODE_BUILTINS) { assert.equal(c.tools[t], false, t); assert.equal(c.permission[t], "deny", t); }
+  assert.ok(["bash", "edit", "read", "webfetch"].every((t) => (OPENCODE_BUILTINS as readonly string[]).includes(t)));
+  assert.equal(c.tools["livecraft_*"], true); assert.equal(c.permission["livecraft_*"], "allow"); assert.equal(c.permission.task, "deny");
+  assert.deepEqual(Object.entries(c.permission).filter(([, v]) => v !== "deny").map(([k]) => k), ["livecraft_*"]);
+  ok("shell, files, web, LSP and every other built-in are off AND denied; only livecraft_* tools are allowed");
+  assert.equal(c.mcp.livecraft.type, "remote"); assert.equal(c.mcp.livecraft.oauth, false); assert.equal(c.share, "disabled"); assert.equal(c.autoupdate, false);
+  assert.deepEqual(c.provider, { anthropic: { options: { apiKey: "k" } } }); ok("our MCP endpoint is its only tool source; no sharing, no self-update; only configured keys are passed");
+}
+
+console.log("\n2) the backend's gate decides (pure)");
+{
+  const base = { args: {}, siteUrl: site.url, planApproved: false };
+  assert.equal(decideToolCall({ ...base, tool: "make_change", mode: "every" }).decision, "ask");
+  assert.equal(decideToolCall({ ...base, tool: "make_change", mode: "auto" }).decision, "allow");
+  assert.equal(decideToolCall({ ...base, tool: "make_change", mode: "request", planApproved: true }).decision, "allow");
+  assert.equal(decideToolCall({ ...base, tool: "get_page_map", mode: "every" }).decision, "allow");
+  assert.equal(decideToolCall({ ...base, tool: "browser_eval", args: { script: "document.cookie" }, mode: "auto" }).decision, "deny");
+  assert.equal(decideToolCall({ ...base, tool: "browser_click", args: { selector: "#x" }, mode: "every" }).decision, "ask");
+  assert.equal(decideToolCall({ ...base, tool: "browser_snapshot", mode: "every" }).decision, "allow");
+  ok("writes ask (unless auto / approved plan), reads run, the browser policy decides browser calls; deny holds even in auto");
+}
+
+console.log("\n3) a change through OpenCode waits for the person's yes on a normal approval card");
+{
+  let toolText = "";
+  oc.setScript(async (s) => {
+    assert.match(s.system, /livecraft_make_change/); assert.match(s.prompt, /change the hero title/);
+    await s.call("get_page_map", {});
+    toolText = (await s.call("make_change", { kind: "acf.field", target: "field_hero_title", value: "Via OpenCode", reason: "asked" })).text;
+    s.say("Changed the hero title to Via OpenCode (draft).");
+  });
+  const before = heroWrites();
+  const job = runner.create(site.id, "change the hero title to Via OpenCode", undefined, [], { approvalMode: "every", model: MODEL, pageUrl: wpFake.url + "/" });
+  const w = await runner.waitUntilSettled(job.id);
+  assert.equal(w.status, "waiting_approval"); assert.equal(w.pending.length, 1); assert.equal(w.pending[0].toolName, "make_change"); assert.equal(w.pending[0].live, true);
+  assert.equal(heroWrites(), before); ok("paused on an approval card while OpenCode's tool call waits; nothing written before the yes");
+  const scratch = oc.starts.at(-1)!.directory;
+  assert.ok(path.basename(scratch).startsWith("lc-opencode-") && fs.existsSync(scratch) && fs.readdirSync(scratch).length === 0);
+  ok("OpenCode works in an empty scratch folder, not the backend's own files");
+  runner.respond(job.id, w.pending[0].approvalId, true);
+  const done = await runner.waitUntilSettled(job.id);
+  assert.equal(done.status, "completed", String(done.error ?? "")); assert.equal(heroWrites(), before + 1); assert.equal(wp.changes.at(-1)!.status, "draft");
+  ok("approved → the call continues, the draft is written, the chat completes");
+  assert.match(toolText, /"ok": true/); assert.equal(done.result, "Changed the hero title to Via OpenCode (draft).");
+  const end: any = done.events.find((e: any) => e.type === "tool_end" && e.data.tool === "make_change");
+  assert.ok(end && end.data.ok); assert.equal(done.changes!.at(-1)!.verification!.status, "not_run");
+  ok("the tool is recorded once, by our MCP endpoint (timeline + change ledger, verification status not_run with checks off)");
+  assert.ok(done.events.some((e: any) => e.type === "approval_response" && e.data.approved === true));
+  assert.ok(done.usage && done.usage.input >= 1200 && done.usage.output >= 100); ok("OpenCode's token usage is added to the chat's usage");
+  assert.equal(oc.closed, oc.starts.length); assert.ok(!fs.existsSync(oc.starts.at(-1)!.directory)); ok("the OpenCode server is closed and its scratch folder removed after the request");
+}
+
+console.log("\n4) a no is a no; a denied browser action never asks; OpenCode's own prompts are refused");
+{
+  let refused = "";
+  oc.setScript(async (s) => { refused = (await s.call("make_change", { kind: "acf.field", target: "field_hero_title", value: "Nope", reason: "x" })).text; s.say("Understood, nothing changed."); });
+  const before = heroWrites();
+  const job = runner.create(site.id, "change it", undefined, [], { approvalMode: "every", model: MODEL });
+  const w = await runner.waitUntilSettled(job.id);
+  runner.respond(job.id, w.pending[0].approvalId, false, "not now");
+  const done = await runner.waitUntilSettled(job.id);
+  assert.equal(done.status, "completed"); assert.equal(heroWrites(), before); assert.match(refused, /did not approve.*not now/);
+  ok("denied → the tool does not run, OpenCode is told why, the chat still answers");
+
+  let pw = "";
+  oc.setScript(async (s) => { pw = (await s.call("browser_fill", { selector: "#user_pass", value: "hunter2", submit: true, reason: "x" })).text; s.say("Please sign in yourself."); });
+  const pj = runner.create(site.id, "log in for me", undefined, [], { approvalMode: "auto", model: MODEL });
+  const pd = await runner.waitUntilSettled(pj.id);
+  assert.equal(pd.status, "completed"); assert.match(pw, /passwords/); assert.ok(!pd.events.some((e: any) => e.type === "approval_request"));
+  ok("a password fill is refused by the browser policy, without an approval card, even in auto mode");
+
+  let reply = "";
+  oc.setScript(async (s) => { reply = await s.askPermission("bash"); s.say("No shell here."); });
+  const bj = runner.create(site.id, "run ls", undefined, [], { approvalMode: "auto", model: MODEL });
+  const bd = await runner.waitUntilSettled(bj.id);
+  assert.equal(bd.status, "completed"); assert.equal(reply, "reject"); assert.equal(oc.replies.at(-1)!.reply, "reject");
+  assert.ok(bd.events.some((e: any) => e.type === "bg_log" && /refused/.test(String(e.data.message))));
+  ok("OpenCode asking for its own tools (bash) is answered reject, and logged");
+}
+
+console.log("\n5) Stop while a change waits for approval");
+{
+  oc.setScript(async (s) => { await s.call("make_change", { kind: "acf.field", target: "field_hero_title", value: "Stopped", reason: "x" }); if (!s.aborted()) s.say("should not get here"); });
+  const before = heroWrites();
+  const job = runner.create(site.id, "change it", undefined, [], { approvalMode: "every", model: MODEL });
+  const w = await runner.waitUntilSettled(job.id);
+  assert.equal(w.status, "waiting_approval");
+  runner.stop(job.id);
+  const done = await new Promise<any>((resolve) => {
+    const off = runner.subscribe(job.id, () => { const j = runner.get(job.id)!; if (j.status !== "waiting_approval" && j.status !== "running") { off(); resolve(j); } }, Number.MAX_SAFE_INTEGER);
+  });
+  assert.equal(done.status, "paused"); assert.equal(heroWrites(), before); assert.deepEqual(done.pending, []);
+  assert.ok(oc.aborts.includes("ses_fake1")); ok("Stop: the waiting call is refused, OpenCode's session is aborted, the chat is paused, nothing written");
+}
+
+console.log("\n6) a chat's MCP endpoint is bound to that chat's site");
+{
+  const other = sites.put({ id: "site_other", name: "Other", url: "https://other.example", username: "a", appPassword: "b", createdAt: new Date().toISOString() });
+  const job = runner.list().find((j) => j.siteId === site.id)!;
+  const r = await fetch(`${api}/mcp/${other.id}?jobId=${job.id}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  assert.equal(r.status, 404); sites.delete(other.id);
+  ok("a chat id used against another site's MCP endpoint is refused");
+}
+
+console.log(`\nALL GOOD: ${passed} OpenCode checks passed.\n`);
+app.close(); wpFake.close();
+process.exit(0);

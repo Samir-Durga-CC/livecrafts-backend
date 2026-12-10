@@ -57,6 +57,11 @@ export interface LivecraftsMcpOptions {
   onProgress?: (event: string, data: Record<string, unknown>) => void;
   onToolStart?: (toolName: string, input: any) => void;
   onToolEnd?: (toolName: string, input: any, result: any, ok: boolean, error?: string) => void;
+  /**
+   * Asked before EVERY tool call; the tool runs only on { ok: true }. For calls made on behalf of a chat this is the
+   * backend's approval gate (JobRunner.gateToolCall): it may wait for the person's yes on an approval card.
+   */
+  gate?: (toolName: string, input: any) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions = {}) {
@@ -144,7 +149,8 @@ export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions
       },
       async (args: any) => {
         opts.onToolStart?.(name, args ?? {});
-        const res = await (t as any).execute(args ?? {}, {});
+        const allowed = opts.gate ? await opts.gate(name, args ?? {}) : { ok: true as const };
+        const res = allowed.ok ? await (t as any).execute(args ?? {}, {}) : { ok: false, error: allowed.error };
         const ok = (res as any)?.ok !== false;
         opts.onToolEnd?.(name, args ?? {}, res, ok, ok ? undefined : String((res as any)?.error ?? ""));
         const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
