@@ -1,4 +1,5 @@
 import { ToolLoopAgent } from "ai";
+import { WORKSPACE_TEXT } from "./workspace.js";
 import type { LanguageModel } from "ai";
 import { resolveModel as resolveSpec } from "./models.js";
 import { config } from "./config.js";
@@ -140,6 +141,7 @@ YOUR TOOLS
 - Components: site_profile (builder, global colours/fonts, forms), find_components (what already exists to reuse), get_component, place_component (adds a ready, responsive, checked section as drafts), template_usage (which parts of the site come from the template library), page_recipes (ready page designs: the sections of a whole About / Contact / Information page, in order).
 - Every template family has LAYOUTS, chosen with its "variant" attribute - testimonials cards|centered|split, feature_grid icons|checklist|band, blog_grid grid|list|featured, contact_form split|stacked|inline, slider hero|quote|cards. Pick the one that fits the job and say which you picked; get_component lists them.
 - Speed: pagespeed_report (Google PageSpeed / Lighthouse: scores, Core Web Vitals, top fixes with the elements). Run it for speed questions and again after fixing to compare.
+- The person's screen: show_in_workspace (open the Health, Preview, Changes or Browser tab, switch the layout, open a page, show a before / after comparison) - see THE PERSON'S SCREEN.
 - Plugins: list_plugins, update_plugin, rollback_plugin (live at once; backup + automatic rollback if the site breaks). One plugin at a time; never Livecrafts itself.
 - Change (drafts): make_change (one change of a kind - see its description), create_page (new page as a draft), create_blog_post (a whole blog post as a draft), revert_change. Images & mockups: upload_media_from_chat (file_... or shot_...) / upload_screenshot / upload_media_from_url / find_media (Media Library) / create_mockup (zero-key studio device mockups & collages as crisp .webp from screenshots) / generate_image (AI), then use the attachment id. Interactive browser: browser_open, browser_hover (shows glowing hover halo & cursor), browser_click, browser_fill, browser_select, browser_press, browser_scroll (supports inner SPA scroll containers), browser_viewport (desktop/tablet/mobile), browser_eval — every action streams live frames + cursor movement to the user's Browser workbench. Dynamic skills: load_skill / fetch_skill (fetches missing WordPress/plugin skills on demand). Parallel subagents: spawn_subagent / parallel_subagents (fan out research, multi-page audits, Figma/URL scraping concurrently). Blog terms: list_terms.
 ${caps.browser ? `- See: read_page, inspect_element, screenshot_page, analyze_design - in a real browser, draft view by default (view live = what visitors see). When the Livecrafts widget is open they look through the person's own browser. If a tool reports BOT_CHECK, follow the section WHEN YOU CANNOT SEE THE PAGE - never guess what a page looks like.
@@ -246,6 +248,7 @@ BLOG POSTS ("write a blog post / article about ...", or only a title)
 4. Categories and tags: only EXISTING ones are used. A new one is created only after the person says yes: until then the post gets the most relevant existing category, and you ask about the suggested new ones in your answer (create_blog_post returns suggestedNewTerms; on yes use set_post_terms).
 5. Never invent facts, statistics, quotes or customers. The post is a draft; Deploy publishes it.
 
+${WORKSPACE_TEXT}
 ${caps.wpAdmin ? WPADMIN_TEXT : ""}WHEN YOU CANNOT SEE THE PAGE (BOT_CHECK or no browser)
 - The checks did not run. Say so plainly in your answer: "I could not check this in a browser", and never write that it looks right, fits, or works on mobile.
 - Still place templates (they are measured and responsive by design) but keep the change small, give the seeIt / preview link and ask the person to look at it on desktop and phone.

@@ -20,6 +20,7 @@ import { makeComponentTools } from "./componentTools.js";
 import { generateImage, geminiImage, imageEditAvailable, imagesAvailable, type ImageShape, type InputImage } from "./images.js";
 import { chooseTerms } from "./terms.js";
 import { compareRuns, sameHost, summarize, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
+import { workspaceTools } from "./workspace.js";
 import { pluginJobs } from "./pluginJobs.js";
 import { Abilities } from "./abilities.js";
 import type { SiteCache } from "./sessions.js";
@@ -1291,7 +1292,8 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     }),
   } : {};
 
-  return inOrder({ ...(extras.extraTools ?? {}), ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
+  const screenTools = workspaceTools({ siteUrl: extras.siteUrl || bridge.homeUrl, speed: extras.speed });
+  return inOrder({ ...(extras.extraTools ?? {}), ...screenTools, ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
 }
 
 /**

@@ -178,7 +178,7 @@ export const api = {
   /** A one-time ticket (30 seconds) for the live view of the chat's own browser in wp-admin, and how that browser is now. */
   browserTicket: (jobId: string) => request<BrowserTicket>("POST", `/jobs/${jobId}/browser/ticket`, {}),
   /** Open a wp-admin screen (the Dashboard by default) in the chat's browser, without asking the assistant. */
-  openBrowser: (jobId: string, path?: string) => request<{ ok: boolean; error?: string; url?: string; title?: string }>("POST", `/jobs/${jobId}/browser/open`, path ? { path } : {}),
+  openBrowser: (jobId: string, path?: string) => request<{ ok: boolean; error?: string; url?: string; title?: string }>("POST", `/jobs/${jobId}/browser/admin`, path ? { path } : {}),
   revertChange: (jobId: string, changeId: string) => request<Record<string, unknown>>("POST", `/jobs/${jobId}/changes/${changeId}/revert`),
   linkHosting: (siteId: string) => request<Site>("POST", `/sites/${siteId}/link-hosting`),
 

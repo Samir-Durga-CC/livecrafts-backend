@@ -22,6 +22,8 @@ import { APPROVAL_MODES } from "./types.js";
 import { WRITE_TOOLS, compactMap } from "./tools.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
 import { wpAdmin } from "./wpadmin.js";
+import { healthLines } from "./workspace.js";
+import { defaultSpeedRuns } from "./pagespeed.js";
 
 export interface RequestOptions {
   approvalMode?: ApprovalMode; model?: string; /** "note" / "edit" = said while paused: same request continues */ kind?: "new" | "note" | "edit";
@@ -460,7 +462,7 @@ export class JobRunner {
         actorToken: job.actorToken,
         pageUrl: job.pageUrl,
         ref: `${job.id}#${job.requestSeq ?? 1}`,
-        siteContext: await siteContext(new Bridge(site, job.actorToken), job.pageUrl, cache),
+        siteContext: await siteContext(new Bridge(site, job.actorToken), job.pageUrl, cache, site.id),
         voice: job.voice,
         cache,
         shouldStop: () => ctl.stop,
@@ -714,6 +716,7 @@ function fallbackAnswer(tools: { toolName: string; output: any; error?: string }
 /** Small, safe bits of a tool result the chat UI needs (screenshot ids, which file changed) - never whole file contents. */
 function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | undefined {
   if (!v || typeof v !== "object" || v.ok === false) return undefined;
+  if (tool === "show_in_workspace") return { view: v.view, layout: v.layout, url: v.url, device: v.device, compare: v.compare };
   if (tool === "screenshot_page" && v.screenshotId) return { screenshotId: v.screenshotId, device: v.device, target: v.target };
   if (tool === "create_blog_post") {
     return { changeId: v.changeId, summary: v.change?.summary, status: "draft", id: v.id, link: v.preview, preview: v.preview, edit: v.edit, words: v.words, image: v.featured_media?.url,
@@ -774,7 +777,7 @@ function lastRequestText(job: Job): string {
  * It is read fresh for every run (once per voice session, see sessions.ts) and any write empties that cache, so
  * what is pasted here is never older than the request it belongs to.
  */
-async function siteContext(bridge: Bridge, pageUrl?: string, cache?: SiteCache | null): Promise<string> {
+async function siteContext(bridge: Bridge, pageUrl?: string, cache?: SiteCache | null, siteId?: string): Promise<string> {
   const lines: string[] = [];
   const once = <T>(key: string, read: () => Promise<T>): Promise<T> => (cache ? cache.get(key, read) : read());
   // The status and the page map do not depend on each other, so they are asked for together; the notes need the
@@ -801,6 +804,10 @@ async function siteContext(bridge: Bridge, pageUrl?: string, cache?: SiteCache |
     if (n.page?.text) lines.push(`\nYOUR NOTES FOR THIS PAGE:\n${String(n.page.text).slice(0, 4000)}`);
     if (!n.site?.text && !n.page?.text) lines.push("No notes yet - write them as you learn the site (write_notes).");
   } catch { /* notes are optional */ }
+  if (siteId) {
+    const health = await healthLines(siteId, defaultSpeedRuns(), () => once("plugins", () => bridge.plugins())).catch(() => []);
+    if (health.length) lines.push(`\nSITE HEALTH (the person sees this in the Health tab):\n${health.join("\n")}`);
+  }
   if (map) lines.push(`\nTHIS PAGE, MAPPED (get_page_map for ${mapUrl}, draft view - do not call it again for this page unless you change it):\n${mapText(map)}`);
   return lines.join("\n");
 }

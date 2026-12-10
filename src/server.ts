@@ -53,6 +53,7 @@ import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
 import { steelConfig, steelHealth } from "./steel.js";
 import { browserState, checkBrowser, scrub, wpAdmin } from "./wpadmin.js";
+import { snapshotPage } from "./browser.js";
 import { fitFromDesign } from "./library/templates.js";
 import { speak, siteWordsFromMap, transcribe, voiceInfo } from "./voice.js";
 import { Dictation, DICTATE_RATE, dictateModel } from "./dictation.js";
@@ -181,7 +182,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   /** Answered without LC_API_TOKEN: the app asks /health whether it needs a token, and the connector program is only code. */
   const PUBLIC_ROUTES = new Set(["GET /health", "GET /connector.mjs", "GET /integrations/connector/script", ...AUTH_PUBLIC_ROUTES]);
   const rootKeyMatches = (t: string) => { const a = Buffer.from(t), b = Buffer.from(config.apiToken); return !!config.apiToken && a.length === b.length && nodeCrypto.timingSafeEqual(a, b); };
-  const WIDGET_ROUTES = /^(GET \/(health|sites|models|models\/usage|voice)|POST \/sites|POST \/voice\/(transcribe|speak|realtime\/session)|GET \/voice\/stream|GET \/sites\/[\w-]+\/(assistant|eyes|media|terms|pagespeed|templates|templates\/render|sections|sections\/preview)|POST \/sites\/[\w-]+\/sections\/(add|site)|(POST \/sites\/[\w-]+\/pagespeed|GET \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+|PUT \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+\/fix|GET \/sites\/[\w-]+\/plugins(\/(history|versions|jobs\/plj_[a-f0-9]+))?|POST \/sites\/[\w-]+\/plugins\/(update|rollback))|POST \/sites\/[\w-]+\/eyes\/eye_[a-f0-9]+|POST \/files|GET \/(files|screens)\/[\w-]+|GET \/jobs|POST \/jobs|(GET|DELETE) \/jobs\/[\w-]+|POST \/jobs\/[\w-]+\/(messages|approvals|stop|resume|browser\/(ticket|open))|PUT \/jobs\/[\w-]+\/approval-mode|GET \/jobs\/[\w-]+\/(events|changes\/lc_\d+\/diff)|POST \/jobs\/[\w-]+\/(changes\/lc_\d+\/revert|requests\/\d+\/revert))$/;
+  const WIDGET_ROUTES = /^(GET \/(health|sites|models|models\/usage|voice)|POST \/sites|POST \/voice\/(transcribe|speak|realtime\/session)|GET \/voice\/stream|GET \/sites\/[\w-]+\/(assistant|eyes|media|terms|pagespeed|templates|templates\/render|sections|sections\/preview)|POST \/sites\/[\w-]+\/sections\/(add|site)|(POST \/sites\/[\w-]+\/pagespeed|GET \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+|PUT \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+\/fix|GET \/sites\/[\w-]+\/plugins(\/(history|versions|jobs\/plj_[a-f0-9]+))?|POST \/sites\/[\w-]+\/plugins\/(update|rollback))|POST \/sites\/[\w-]+\/eyes\/eye_[a-f0-9]+|POST \/files|GET \/(files|screens)\/[\w-]+|GET \/jobs|POST \/jobs|(GET|DELETE) \/jobs\/[\w-]+|POST \/jobs\/[\w-]+\/(messages|approvals|stop|resume|browser\/(ticket|open|admin))|PUT \/jobs\/[\w-]+\/approval-mode|GET \/jobs\/[\w-]+\/(events|changes\/lc_\d+\/diff)|POST \/jobs\/[\w-]+\/(changes\/lc_\d+\/revert|requests\/\d+\/revert))$/;
 
   async function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer> {
     const chunks: Buffer[] = []; let size = 0;
@@ -330,6 +331,20 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       if (await handleBoardRoutes(rc)) return;
 
       // ---- sites
+      // ---- the workspace's Comment mode: a full-page picture of a page and where its elements are on it
+      const sn = url.pathname.match(/^\/sites\/([\w-]+)\/snapshot$/);
+      if (sn && req.method === "POST") {
+        const ss = sites.get(sn[1]);
+        if (!ss || !canUseSite(caller, ss.id)) return send(res, 404, { error: "Unknown site" });
+        const b = await readJson(req);
+        const device = b.device === "mobile" || b.device === "tablet" ? b.device : "desktop";
+        const page = typeof b.url === "string" && b.url ? b.url : ss.url;
+        if (!sameHost(ss.url, page)) return send(res, 400, { error: "Only pages of this site can be commented on." });
+        let preview: string | undefined;
+        if (b.view !== "live") preview = await new Bridge(ss).previewToken().then((t) => t.token).catch(() => undefined);
+        try { return send(res, 200, await snapshotPage(ss.url, { url: page, device }, { preview })); }
+        catch (e) { return send(res, 502, { error: (e as Error).message }); }
+      }
       const pt = url.pathname.match(/^\/sites\/([\w-]+)\/preview-token$/);
       if (pt && req.method === "POST") { // the console preview shows the DRAFT view (what editors see) with a short-lived view-only token
         const ps = sites.get(pt[1]);
@@ -1076,7 +1091,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         return send(res, 200, { ticket: browserTickets.issue(j.id, control), expiresIn: 30, control, available: browserState() !== false, status: await wpAdmin.status(j.id) });
       }
       // The pane's "Open wp-admin": the chat's browser on a wp-admin screen (the Dashboard), without asking the model.
-      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/open$/);
+      // (/browser/open is the interactive Workbench browser above; this one is the wp-admin browser.)
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/admin$/);
       if (m && req.method === "POST") {
         const j = runner.get(m[1]);
         const s = j ? sites.get(j.siteId) : undefined;

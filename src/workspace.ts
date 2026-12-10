@@ -1,0 +1,127 @@
+import { tool } from "ai";
+import { z } from "zod";
+import { compareRuns, sameHost, type SpeedRuns } from "./pagespeed.js";
+
+/**
+ * The person's workspace in the web app: a chat beside a pane with the tabs Health, Preview, Changes and Browser, in
+ * one of four layouts. `show_in_workspace` lets the assistant put on screen what it is talking about: a tab, a layout,
+ * a page in the preview, or a before / after comparison. It changes nothing on the site; the app follows the tool's
+ * result as it arrives (an old chat that is replayed does not move the screen).
+ */
+export const WORKSPACE_VIEWS = ["health", "preview", "changes", "browser", "compare"] as const;
+export const WORKSPACE_LAYOUTS = ["chat", "split", "browser", "focus"] as const;
+export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number];
+export type WorkspaceLayout = (typeof WORKSPACE_LAYOUTS)[number];
+
+export interface WorkspaceCompare {
+  title: string;
+  beforeLabel: string;
+  afterLabel: string;
+  beforeScreenshotId?: string;
+  afterScreenshotId?: string;
+  /** compareRuns() of two PageSpeed runs, when both report ids were given. */
+  speed?: ReturnType<typeof compareRuns>;
+}
+
+export interface WorkspaceShow {
+  ok: true;
+  view?: WorkspaceView;
+  layout?: WorkspaceLayout;
+  url?: string;
+  device?: "desktop" | "tablet" | "mobile";
+  compare?: WorkspaceCompare;
+  note: string;
+}
+
+const SHOT = /^shot_[\w-]+$/;
+
+export function workspaceTools(o: { siteUrl: string; speed?: SpeedRuns | null }) {
+  return {
+    show_in_workspace: tool({
+      description:
+        "Put something on the person's screen in the Livecrafts workspace (nothing on the site changes). view: health (the site's health report: speed, plugins, " +
+        "suggestions), preview (the site, optionally at url and device), changes (this chat's changes), browser (your live browser), compare (a before / after " +
+        "comparison). layout: chat (chat only), split (chat and pane), browser (the pane only), focus (the pane only, no sidebar). For compare give " +
+        "beforeReportId + afterReportId (two pagespeed_report runs) and/or beforeScreenshotId + afterScreenshotId (two screenshot_page shots). Use it when " +
+        "showing beats telling: after a speed fix (run pagespeed_report again, then compare), to open the page you changed, or when the person asks to see something.",
+      inputSchema: z.object({
+        view: z.enum(WORKSPACE_VIEWS).optional(),
+        layout: z.enum(WORKSPACE_LAYOUTS).optional(),
+        url: z.string().optional().describe("A page of this site, for view preview"),
+        device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+        compare: z.object({
+          title: z.string().optional(),
+          beforeLabel: z.string().optional(),
+          afterLabel: z.string().optional(),
+          beforeReportId: z.string().optional(),
+          afterReportId: z.string().optional(),
+          beforeScreenshotId: z.string().optional(),
+          afterScreenshotId: z.string().optional(),
+        }).optional(),
+      }),
+      execute: async (a): Promise<WorkspaceShow | { ok: false; error: string }> => {
+        if (!a.view && !a.layout && !a.url && !a.compare) return { ok: false, error: "Say what to show: a view, a layout, a url or a comparison." };
+        if (a.url && !sameHost(o.siteUrl, a.url)) return { ok: false, error: "Only pages of this site can be opened in the preview." };
+        let compare: WorkspaceCompare | undefined;
+        if (a.compare || a.view === "compare") {
+          const c = a.compare ?? {};
+          compare = { title: c.title?.trim() || "Before and after", beforeLabel: c.beforeLabel?.trim() || "Before", afterLabel: c.afterLabel?.trim() || "After" };
+          if (c.beforeScreenshotId || c.afterScreenshotId) {
+            if (!c.beforeScreenshotId || !c.afterScreenshotId) return { ok: false, error: "A picture comparison needs both beforeScreenshotId and afterScreenshotId." };
+            if (!SHOT.test(c.beforeScreenshotId) || !SHOT.test(c.afterScreenshotId)) return { ok: false, error: "Screenshot ids look like shot_... (from screenshot_page)." };
+            compare.beforeScreenshotId = c.beforeScreenshotId;
+            compare.afterScreenshotId = c.afterScreenshotId;
+          }
+          if (c.beforeReportId || c.afterReportId) {
+            if (!c.beforeReportId || !c.afterReportId) return { ok: false, error: "A speed comparison needs both beforeReportId and afterReportId." };
+            if (!o.speed) return { ok: false, error: "PageSpeed is not available on this site." };
+            const [before, after] = await Promise.all([o.speed.wait(c.beforeReportId), o.speed.wait(c.afterReportId)]);
+            if (!before || before.status !== "done") return { ok: false, error: `The report ${c.beforeReportId} was not found or did not finish.` };
+            if (!after || after.status !== "done") return { ok: false, error: `The report ${c.afterReportId} was not found or did not finish.` };
+            compare.speed = compareRuns(before, after);
+          }
+          if (!compare.speed && !compare.beforeScreenshotId) return { ok: false, error: "A comparison needs two report ids or two screenshot ids." };
+        }
+        const view = a.view ?? (compare ? "compare" : a.url ? "preview" : undefined);
+        return {
+          ok: true, view, layout: a.layout, url: a.url, device: a.device, compare,
+          note: "On the person's screen now. Refer to it in one line (\"the comparison is open beside the chat\"); do not repeat its numbers in full.",
+        };
+      },
+    }),
+  };
+}
+
+/** The workspace, for the system prompt. */
+export const WORKSPACE_TEXT = `THE PERSON'S SCREEN (the Livecrafts workspace)
+- The person sees this chat beside a pane with the tabs Health (speed scores, outdated plugins, ranked suggestions), Preview (the site), Changes (this chat's changes) and Browser (your live browser). show_in_workspace opens a tab, switches the layout (chat, split, browser, focus), opens a page in the preview, or shows a before / after comparison.
+- Speed work: pagespeed_report first (keep its reportId), fix, pagespeed_report again, then show_in_workspace view compare with both report ids, and say in one line what changed.
+- Design work: screenshot_page before and after, then show_in_workspace view compare with both screenshot ids.
+- A request that starts from the Health tab ("Fix with Livecrafts") names the finding; fix exactly that.
+`;
+
+/**
+ * What the Health tab shows, in a few lines for THIS SITE: the newest speed report and the plugins that wait for an
+ * update. The assistant reads it with every request, so "fix the speed" or "what needs updating?" starts informed.
+ * Plugins are asked for with a short limit: a slow WordPress.org check must not hold the request up.
+ */
+export async function healthLines(siteId: string, speed: SpeedRuns | null, plugins: () => Promise<import("./bridge.js").PluginList>): Promise<string[]> {
+  const out: string[] = [];
+  const run = speed?.history(siteId, undefined, 5).find((r) => r.status === "done");
+  if (run) {
+    for (const rep of run.reports) {
+      const s = rep.scores;
+      const top = rep.fixes.slice(0, 3).map((f) => `${f.title}${f.assistant ? " (you can fix)" : ""}`).join("; ");
+      out.push(`- Speed, ${rep.device} (${run.url}, report ${run.id}, ${run.finishedAt ?? run.startedAt}): performance ${s.performance ?? "-"}, accessibility ${s.accessibility ?? "-"}, best practices ${s.bestPractices ?? "-"}, SEO ${s.seo ?? "-"}.${top ? ` Top fixes: ${top}.` : ""}`);
+    }
+  } else out.push("- Speed: no PageSpeed report yet (pagespeed_report runs one).");
+  const list = await Promise.race([plugins().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
+  if (list) {
+    const old = list.plugins.filter((p) => p.update && !p.self);
+    out.push(old.length
+      ? `- Plugins: ${old.length} of ${list.plugins.length} have an update: ${old.slice(0, 8).map((p) => `${p.name} ${p.version} -> ${p.update!.version}${p.update!.compatible ? "" : " (not marked compatible)"}`).join("; ")}.`
+      : `- Plugins: all ${list.plugins.length} are up to date.`);
+    out.push(`- WordPress ${list.wp}, PHP ${list.php}.`);
+  }
+  return out;
+}

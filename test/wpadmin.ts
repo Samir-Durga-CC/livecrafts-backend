@@ -257,14 +257,14 @@ await new Promise((res, rej) => { ws.on("open", res); ws.on("error", rej); });
 await sleep(200);
 assert.equal(got[0]?.state, "closed");
 // The pane's own "Open wp-admin" (no model involved): the answer says where it landed, never the screen or a token.
-const opened = await fetch(`${api}/jobs/${job.id}/browser/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: "options-general.php" }) });
+const opened = await fetch(`${api}/jobs/${job.id}/browser/admin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: "options-general.php" }) });
 const openedBody = await opened.json() as any;
 assert.equal(opened.status, 200, JSON.stringify(openedBody));
 assert.equal(openedBody.ok, true);
 assert.match(openedBody.url, /\/wp-admin\/options-general\.php$/);
 assert.equal(openedBody.page, undefined);
 assert.ok(!JSON.stringify(openedBody).includes("lc_login"));
-assert.equal((await fetch(`${api}/jobs/job_nope/browser/open`, { method: "POST" })).status, 404);
+assert.equal((await fetch(`${api}/jobs/job_nope/browser/admin`, { method: "POST" })).status, 404);
 ok("the pane's Open wp-admin opens the chat's browser without the model, and answers with the address only");
 await sleep(600);
 assert.ok(got.some((m) => m.type === "url" && /options-general/.test(m.url)), JSON.stringify(got.slice(0, 5)));

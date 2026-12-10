@@ -1326,3 +1326,89 @@ export async function interactiveClose(sessionKey: string) {
   await releaseSteelSession(sessionKey);
   return { ok: true };
 }
+
+/* ------------------------------------------------------------------ comment snapshot (the workspace's Comment mode) */
+
+export interface SnapElement {
+  /** Position and size on the full page, in CSS pixels of this device. */
+  x: number; y: number; w: number; h: number;
+  tag: string; label: string; selector: string; text?: string;
+  /** Elementor: the element's id and widget type, when the page is built with it. */
+  elementor?: { id: string; type: string; widget?: string };
+}
+
+/**
+ * A full-page picture of a page with the elements a person may want to comment on: headings, text, buttons, links,
+ * images, form fields and the builder's sections and widgets, each with where it sits on the picture. The workspace
+ * draws the picture, highlights the element under the pointer and sends the chosen elements with the comments.
+ */
+export async function snapshotPage(siteUrl: string, a: { url?: string; device?: Device }, view: View = {}) {
+  const device = a.device ?? "desktop";
+  const { page } = await openPage(siteUrl, a.url, device, view);
+  try {
+    const dir = path.join(config.dataDir, "screens");
+    fs.mkdirSync(dir, { recursive: true });
+    const id = newId("shot");
+    const file = path.join(dir, id + ".png");
+    const elements: SnapElement[] = await page.evaluate(() => {
+      const CHROME = "[data-livecrafts],#wpadminbar,.lcw-hoverbox,.lcw-pickhint";
+      const sx = window.scrollX, sy = window.scrollY;
+      const pick = "h1,h2,h3,h4,h5,h6,p,li,blockquote,a,button,img,picture,video,input,textarea,select,label,figure,table," +
+        "[data-element_type],section,header,footer,nav,form,[class*='wp-block-']";
+      const out: any[] = [];
+      const seen = new Set<Element>();
+      const css = (s: string) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/[^\w-]/g, "\$&"));
+      const selectorOf = (el: Element): string => {
+        if (el.id && !/^\d/.test(el.id) && document.querySelectorAll("#" + css(el.id)).length === 1) return "#" + css(el.id);
+        const eid = el.getAttribute("data-id");
+        if (eid && el.hasAttribute("data-element_type")) return `[data-id="${eid}"]`;
+        const parts: string[] = [];
+        let cur: Element | null = el;
+        while (cur && cur !== document.body && parts.length < 6) {
+          const p: Element | null = cur.parentElement;
+          let part = cur.tagName.toLowerCase();
+          if (p) {
+            const same = Array.from(p.children).filter((c) => c.tagName === cur!.tagName);
+            if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
+          }
+          parts.unshift(part);
+          const sel = parts.join(" > ");
+          try { if (document.querySelectorAll(sel).length === 1) return sel; } catch { /* keep going */ }
+          const pid = p?.getAttribute("data-id");
+          if (p && pid && p.hasAttribute("data-element_type")) { const s2 = `[data-id="${pid}"] > ${sel}`; try { if (document.querySelectorAll(s2).length === 1) return s2; } catch { /* keep going */ } }
+          cur = p;
+        }
+        return parts.join(" > ");
+      };
+      const NAMES: Record<string, string> = { h1: "Heading", h2: "Heading", h3: "Heading", h4: "Heading", h5: "Heading", h6: "Heading", p: "Text", li: "List item",
+        blockquote: "Quote", a: "Link", button: "Button", img: "Image", picture: "Image", video: "Video", input: "Field", textarea: "Field", select: "Field",
+        label: "Label", figure: "Figure", table: "Table", section: "Section", header: "Header", footer: "Footer", nav: "Menu", form: "Form" };
+      for (const el of Array.from(document.querySelectorAll(pick))) {
+        if (out.length >= 600) break;
+        if (seen.has(el) || el.closest(CHROME)) continue;
+        seen.add(el);
+        const r = el.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8) continue;
+        const st = getComputedStyle(el);
+        if (st.visibility === "hidden" || st.display === "none" || Number(st.opacity) === 0) continue;
+        const tag = el.tagName.toLowerCase();
+        const text = ((el as HTMLElement).innerText || (el as HTMLImageElement).alt || "").replace(/\s+/g, " ").trim().slice(0, 120);
+        const etype = el.getAttribute("data-element_type");
+        const wtype = el.getAttribute("data-widget_type");
+        const elementor = etype ? { id: el.getAttribute("data-id") || "", type: etype, widget: wtype ? wtype.replace(/\.default$/, "") : undefined } : undefined;
+        let label = NAMES[tag] ?? (el.className && typeof el.className === "string" && el.className.includes("wp-block-") ? "Block" : tag);
+        if (elementor) label = elementor.widget ? `Elementor ${elementor.widget.replace(/-/g, " ")} widget` : `Elementor ${elementor.type}`;
+        else if (/^h\d$/.test(tag)) label = `Heading ${tag.slice(1)}`;
+        const block = typeof el.className === "string" ? /wp-block-([\w-]+)/.exec(el.className)?.[1] : undefined;
+        if (!elementor && block && !NAMES[tag]) label = `${block.replace(/-/g, " ")} block`;
+        out.push({ x: Math.round(r.left + sx), y: Math.round(r.top + sy), w: Math.round(r.width), h: Math.round(r.height), tag, label, selector: selectorOf(el), text: text || undefined, elementor });
+      }
+      return out;
+    });
+    let full = true;
+    try { await page.screenshot({ path: file, fullPage: true, timeout: 45_000 }); }
+    catch { full = false; await page.screenshot({ path: file, timeout: 20_000 }); }
+    const size = await page.evaluate(() => ({ width: document.documentElement.clientWidth, height: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0) }));
+    return { ok: true, screenshotId: id, device, url: cleanUrl(page.url()), width: size.width, height: full ? size.height : Math.min(size.height, 900), full, elements };
+  } finally { await page.close().catch(() => {}); }
+}
