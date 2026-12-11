@@ -84,7 +84,15 @@ export const wpAdminSaveApproval = (writeStatus: "user-approval" | "approved") =
   input?.kind === "draft" ? writeStatus : "user-approval";
 
 /** How to work in the assistant's own wp-admin browser (only in chats that have it). */
+/** With the wp-admin browser on, it is the person's one browser: the separate interactive browser_* tools go. */
+function oneBrowser<T extends Record<string, unknown>>(tools: T, wp: boolean): T {
+  if (!wp) return tools;
+  return Object.fromEntries(Object.entries(tools).filter(([k]) => !(k.startsWith("browser_") && k in BROWSER_TOOL_ACTIONS))) as T;
+}
+
 const WPADMIN_TEXT = `YOUR OWN BROWSER IN WP-ADMIN (wp_admin_open / wp_admin_act / wp_admin_save; the person watches it live beside the chat)
+- ONE BROWSER: this is the only browser the person sees, a real one with tabs. The browser_* tools are not yours here: wherever these instructions say browser_open / browser_hover / browser_click / browser_fill / browser_scroll, use wp_admin_open (a wp-admin path, or url = any page of the site) and wp_admin_act (click, type, scroll, hover like a person). Work like a person: open the screen, scroll to the control, click it, type, then save with wp_admin_save. A link that opens a new tab gets a tab of its own.
+- SIGN-IN OR ANYTHING ONLY THE PERSON CAN DO (a password, a 2FA code, a captcha): stop and ask them in one line to press Take control (or click in the page), do it, and press Return to agent. When they return the browser you get the page as they left it: carry on from there.
 - Use it for what needs wp-admin's own screens: a COMPLETE NEW PAGE built where the person can watch, ACF field groups, menus, widgets, settings, WooCommerce and plugin screens - anything no other tool does. Changes to EXISTING content stay with make_change / place_component (drafts with history and revert).
 - Work from the listing: act on refs, batch the steps you can predict (up to 20) in one wp_admin_act, then read what changed. look: true only to judge a layout or when the listing is not enough.
 - Saving is only wp_admin_save. Everything except a draft asks the person, with your summary - so build and check first, then ask once. Never say something is saved or live until wp_admin_save returns ok with its notice.
@@ -143,6 +151,7 @@ YOUR TOOLS
 - Every template family has LAYOUTS, chosen with its "variant" attribute - testimonials cards|centered|split, feature_grid icons|checklist|band, blog_grid grid|list|featured, contact_form split|stacked|inline, slider hero|quote|cards. Pick the one that fits the job and say which you picked; get_component lists them.
 - Speed: pagespeed_report (Google PageSpeed / Lighthouse: scores, Core Web Vitals, top fixes with the elements). Run it for speed questions and again after fixing to compare.
 - The person's screen: show_in_workspace (open the Health, Preview, Changes or Browser tab, switch the layout, open a page, show a before / after comparison) - see THE PERSON'S SCREEN.
+- Site health (the Health tab's own data and steps; whatever they do shows there at once): site_health (what the dashboard shows, free), health_cycle (step 'check' = the BEFORE, then fix, then step 'recheck' = AFTER + comparison), update_plugins (several, one at a time, safely). For health, speed or plugin work use these - NEVER hosting (hostinger_*) tools: they cost far more and the dashboard does not see them. End a cycle with show_in_workspace on the Health tab.
 - Plugins: list_plugins, update_plugin, rollback_plugin (live at once; backup + automatic rollback if the site breaks). One plugin at a time; never Livecrafts itself.
 - Change (drafts): make_change (one change of a kind - see its description), create_page (new page as a draft), create_blog_post (a whole blog post as a draft), revert_change. Images & mockups: upload_media_from_chat (file_... or shot_...) / upload_screenshot / upload_media_from_url / find_media (Media Library) / create_mockup (zero-key studio device mockups & collages as crisp .webp from screenshots) / generate_image (AI), then use the attachment id. Interactive browser: browser_open, browser_hover (shows glowing hover halo & cursor), browser_click, browser_fill, browser_select, browser_press, browser_scroll (supports inner SPA scroll containers), browser_viewport (desktop/tablet/mobile), browser_snapshot (the page as text: elements + selectors), browser_screenshot (a picture, optionally of one element), browser_eval (NOT read-only: needs approval) — every action streams live frames + cursor movement to the user's Browser workbench; you get a TEXT snapshot back, and a picture only from browser_screenshot. Dynamic skills: load_skill / fetch_skill (fetches missing WordPress/plugin skills on demand). Parallel subagents: spawn_subagent / parallel_subagents (fan out research, multi-page audits, Figma/URL scraping concurrently). Blog terms: list_terms.
 ${caps.browser ? `- See: read_page, inspect_element, screenshot_page, analyze_design - in a real browser, draft view by default (view live = what visitors see). When the Livecrafts widget is open they look through the person's own browser. If a tool reports BOT_CHECK, follow the section WHEN YOU CANNOT SEE THE PAGE - never guess what a page looks like.
@@ -377,7 +386,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
         persona: job?.persona, account: job?.account, project: job?.project,
         jira: job?.jira ? { projectKey: job.jira.projectKey, site: job.jira.connection.siteUrl } : undefined, siteContext: job?.siteContext, pageUrl: job?.pageUrl,
       }),
-      tools: { ...makeTools(bridge, files, {
+      tools: oneBrowser({ ...makeTools(bridge, files, {
         siteFiles, allowThemeWrites: themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
         pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", previewToken: () => tok().catch(() => undefined), fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
         speed: opts.speed !== undefined ? opts.speed : defaultSpeedRuns(), siteId: site.id, siteUrl: site.url,
@@ -388,7 +397,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
         abortSignal: job?.abortSignal,
         extraTools: job?.extraTools,
         blockMarkup: wp,
-      }), ...(job?.jira ? jiraTools(job.jira) : {}), ...(wp ? wpAdminTools({ jobId: job!.jobId!, site, bridge, actor: () => job?.actorName ?? "" }) : {}) },
+      }), ...(job?.jira ? jiraTools(job.jira) : {}), ...(wp ? wpAdminTools({ jobId: job!.jobId!, site, bridge, actor: () => job?.actorName ?? "" }) : {}) }, wp),
       toolApproval: approval,
       // Right before every model call: turn image markers / screenshots into real pictures the model can see.
       prepareStep: ({ messages }: any) => ({ messages: hydrateMessages(messages, files) }),

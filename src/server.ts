@@ -1194,15 +1194,19 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     let chain: Promise<unknown> = Promise.resolve();
     let queued = 0;
     ws.on("message", (raw, isBinary) => {
-      if (isBinary || !control) return;
+      if (isBinary) return;
+      // The pane's size goes from anyone watching: it only fits the page to their window.
+      if (!control) { try { const v = JSON.parse(String(raw)); if (v?.type === "viewport") void wpAdmin.resize(jobId, Number(v.width) || 0, Number(v.height) || 0); } catch { /* not for us */ } return; }
       let m: any;
       try { m = JSON.parse(String(raw)); } catch { return; }
       if (!m || typeof m !== "object") return;
       if (m.type === "mouse" && m.action === "move" && queued > 2) return;
       queued++;
       chain = chain.then(() => {
+        if (m.type === "viewport") return wpAdmin.resize(jobId, Number(m.width) || 0, Number(m.height) || 0);
         if (m.type === "control") return wpAdmin.takeOver(jobId, m.on === true);
-        if (m.type === "tab") return wpAdmin.showTab(jobId, m.tab === "preview" ? "preview" : "admin");
+        if (m.type === "tab" && typeof m.tab === "string" && /^(admin|preview|t\d{1,4})$/.test(m.tab)) return wpAdmin.showTab(jobId, m.tab);
+        if (m.type === "newtab" || m.type === "closetab" || m.type === "goto") return wpAdmin.personTab(jobId, m);
         return wpAdmin.input(jobId, m);
       }).catch(() => {}).finally(() => { queued--; });
     });

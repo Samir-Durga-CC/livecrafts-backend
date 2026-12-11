@@ -158,6 +158,8 @@ export async function startFakeSite() {
     }
     const html = (body: string, title = "Dashboard") => { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(`<!doctype html><html><head><meta charset="utf-8"><title>${title} ‹ Fake Site — WordPress</title></head><body>${body}</body></html>`); };
     if (u.pathname === "/wp-login.php") {
+      // The person signing in by hand (the test goes here instead of typing a password): cookie, then wp-admin.
+      if (req.method === "POST" || u.searchParams.get("fake_signin") === "1") { res.writeHead(302, { Location: "/wp-admin/", "Set-Cookie": "wp_fake_auth=ok; Path=/; HttpOnly" }); return res.end(); }
       return html(`<form method="post" action="/wp-login.php"><label for="user_login">Username</label><input id="user_login" name="log"><label for="user_pass">Password</label><input id="user_pass" type="password" name="pwd"><input type="submit" value="Log In"></form>`, "Log In");
     }
     if (u.pathname.startsWith("/wp-admin/")) {

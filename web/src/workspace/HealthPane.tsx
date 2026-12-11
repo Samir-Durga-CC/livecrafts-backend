@@ -3,7 +3,8 @@ import { api } from "../api";
 import { Icon } from "../icons";
 import { Badge, Skeleton, confirmAction, cx, toast } from "../components/ui";
 import { PHASE_TEXT, updatable, type PluginInfo, type PluginList } from "../plugins";
-import { RATING_LABEL, reportHtml, savingsLabel, scoreTone, whenLabel, type SpeedFix, type SpeedReport, type SpeedRun } from "../speed";
+import { RATING_LABEL, reportHtml, savingsLabel, scoreTone, whenLabel, type SpeedFix, type SpeedReport, type SpeedRun, type SpeedRunSummary } from "../speed";
+import { CycleStrip, HistoryTable, Kpi, SpeedChart, pointsOf } from "./HealthViz";
 import type { Site, SiteStatus } from "../types";
 
 /** One finding the person can act on, ranked by what it costs the site. */
@@ -21,6 +22,8 @@ export interface HealthData {
   status: SiteStatus | null;
   plugins: PluginList | null;
   run: SpeedRun | null;
+  /** Every finished speed test of the home page, newest first: the before / after and the history. */
+  history: SpeedRunSummary[];
   /** A speed test is running now. */
   testing: boolean;
   checkedAt: string | null;
@@ -91,7 +94,7 @@ export function suggestionsOf(d: HealthData): Suggestion[] {
 
 /** Load everything the Health tab shows. A first visit with no speed report starts one (both devices). */
 export function useHealth(site: Site | undefined, autoTest: boolean) {
-  const [d, setD] = useState<HealthData>({ status: null, plugins: null, run: null, testing: false, checkedAt: null, errors: {} });
+  const [d, setD] = useState<HealthData>({ status: null, plugins: null, run: null, history: [], testing: false, checkedAt: null, errors: {} });
   const [loading, setLoading] = useState(true);
   const poll = useRef<number | null>(null);
   const stopPoll = () => { if (poll.current) window.clearInterval(poll.current); poll.current = null; };
@@ -108,13 +111,14 @@ export function useHealth(site: Site | undefined, autoTest: boolean) {
         if (r.status === "running") return;
         stopPoll();
         setD((x) => ({ ...x, run: r.status === "done" ? r : x.run, testing: false, errors: { ...x.errors, speed: r.status === "failed" ? r.error ?? "The speed test failed." : undefined } }));
+        if (r.status === "done") void api.speedHistory(siteId).then((h) => { if (current.current === siteId) setD((x) => ({ ...x, history: h.runs.filter((y) => y.status === "done") })); }).catch(() => {});
       }).catch(() => {});
     }, 4000);
   }, []);
 
-  const load = useCallback(async (refresh = false) => {
+  const load = useCallback(async (refresh = false, quiet = false) => {
     if (!site) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     const id = site.id;
     const [status, plugins, hist] = await Promise.allSettled([api.siteStatus(id), api.plugins(id, refresh), api.speedHistory(id)]);
     const runs = hist.status === "fulfilled" ? hist.value.runs : [];
@@ -125,7 +129,7 @@ export function useHealth(site: Site | undefined, autoTest: boolean) {
     setD({
       status: status.status === "fulfilled" ? status.value : null,
       plugins: plugins.status === "fulfilled" ? plugins.value : null,
-      run, testing: !!running, checkedAt: new Date().toISOString(),
+      run, history: runs.filter((r) => r.status === "done"), testing: !!running, checkedAt: new Date().toISOString(),
       errors: {
         status: status.status === "rejected" ? String((status.reason as Error).message) : undefined,
         plugins: plugins.status === "rejected" ? String((plugins.reason as Error).message) : undefined,
@@ -140,7 +144,7 @@ export function useHealth(site: Site | undefined, autoTest: boolean) {
     }
   }, [site?.id, autoTest, follow]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { setD({ status: null, plugins: null, run: null, testing: false, checkedAt: null, errors: {} }); void load(); return stopPoll; }, [load]);
+  useEffect(() => { setD({ status: null, plugins: null, run: null, history: [], testing: false, checkedAt: null, errors: {} }); void load(); return stopPoll; }, [load]);
 
   const testSpeed = useCallback(async (url?: string) => {
     if (!site) return;
@@ -148,23 +152,13 @@ export function useHealth(site: Site | undefined, autoTest: boolean) {
     if (r) follow(site.id, r.id);
   }, [site?.id, follow]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { data: d, loading, reload: () => load(true), testSpeed };
+  // The assistant changed something the dashboard shows (a plugin update, a speed test): read it again, no skeleton.
+  const sync = useCallback(() => load(true, true), [load]);
+  return { data: d, loading, reload: () => load(true), sync, testSpeed };
 }
 
-function ScoreTile({ label, report }: { label: string; report?: SpeedReport }) {
-  const v = report?.scores.performance ?? null;
-  const tone = scoreTone(v);
-  const word = tone === "good" ? "Good" : tone === "ok" ? "Needs work" : tone === "bad" ? "Poor" : "Not measured";
-  return (
-    <div className="hp-tile">
-      <span className="hp-label">{label}</span>
-      <span className="hp-value num">{v ?? "–"}</span>
-      <Badge tone={tone === "good" ? "success" : tone === "ok" ? "warning" : tone === "bad" ? "danger" : "outline"}>
-        {tone === "good" ? <Icon.CircleCheck size={12} /> : tone === "none" ? null : <Icon.Alert size={12} />}{word}
-      </Badge>
-    </div>
-  );
-}
+/** What "Run full cycle" asks the assistant: the same tools this page uses, in the same order, saved to its history. */
+export const CYCLE_PROMPT = "Run the full site health cycle with health_cycle: check the site, list the highest-impact issues, fix what is safe (plugin updates one at a time with a backup; speed fixes as drafts), re-check, and show the before / after comparison in the Health tab. Do not use hosting tools for this.";
 
 /**
  * Health: everything worth fixing on the site, on one page. Speed on phone and desktop, the suggestions ranked by what
@@ -224,14 +218,17 @@ export function HealthPane({ site, health, onAsk, busy }: {
         <div className="row-gap">
           <button type="button" className="btn sm" onClick={() => void reload()} disabled={loading}><Icon.Retry size={14} />Check again</button>
           <button type="button" className="btn sm" onClick={printReport} disabled={!d.run}><Icon.Page size={14} />Report</button>
+          <button type="button" className="btn sm primary" disabled={busy} onClick={() => onAsk(CYCLE_PROMPT)}><Icon.Sparkle size={14} />Run full cycle</button>
         </div>
       </header>
+
+      <CycleStrip data={d} suggestions={suggestions.length} outdated={old.length} busy={busy} />
 
       <section className="hp-strip" aria-label="Summary">
         {loading && !d.checkedAt ? Array.from({ length: 4 }, (_, i) => <div key={i} className="hp-tile"><Skeleton style={{ width: "60%" }} /><Skeleton style={{ height: 26, width: "40%" }} /></div>) : (
           <>
             {d.testing && !d.run ? <div className="hp-tile wide"><span className="hp-label">Speed</span><span className="hp-testing"><span className="spin" />Testing phone and desktop, about a minute</span></div>
-              : <><ScoreTile label="Phone speed" report={mobile} /><ScoreTile label="Desktop speed" report={desktop} /></>}
+              : <><Kpi label="Phone speed" device="mobile" history={d.history} fallback={mobile} /><Kpi label="Desktop speed" device="desktop" history={d.history} fallback={desktop} /></>}
             <div className="hp-tile">
               <span className="hp-label">Plugins to update</span>
               <span className="hp-value num">{d.plugins ? <>{old.length}<small> of {d.plugins.plugins.length}</small></> : "–"}</span>
@@ -245,6 +242,13 @@ export function HealthPane({ site, health, onAsk, busy }: {
           </>
         )}
       </section>
+
+      {pointsOf(d.history).length > 0 && (
+        <section className="hp-sec" aria-labelledby="hp-trend">
+          <div className="hp-sec-head"><h3 id="hp-trend">Speed over time</h3><span className="hp-sub">performance score, home page</span></div>
+          <SpeedChart history={d.history} />
+        </section>
+      )}
 
       <section className="hp-sec" aria-labelledby="hp-sugg">
         <div className="hp-sec-head">
@@ -322,6 +326,14 @@ export function HealthPane({ site, health, onAsk, busy }: {
               </div>
             ))}
           </div>
+        </section>
+      )}
+
+      {d.history.length > 0 && (
+        <section className="hp-sec" aria-labelledby="hp-hist">
+          <div className="hp-sec-head"><h3 id="hp-hist">History</h3><span className="hp-sub">every check, newest first</span></div>
+          <HistoryTable history={d.history} busy={busy}
+            onCompare={(a, b) => onAsk(`Compare speed test ${b.id} (before, ${new Date(b.startedAt).toLocaleString()}) with ${a.id} (after, ${new Date(a.startedAt).toLocaleString()}) using pagespeed_compare, and show the before / after in the workspace. Say in plain words what got better or worse and why.`)} />
         </section>
       )}
 

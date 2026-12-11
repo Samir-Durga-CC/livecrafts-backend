@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CompositionEvent, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { ApiError, api, type BrowserStatus, type BrowserTab } from "../api";
+import { ApiError, api, type BrowserStatus, type BrowserTab, type BrowserTabInfo } from "../api";
 import { Icon } from "../icons";
-import { Badge, EmptyState, Segmented, Skeleton, Tip, cx, toast } from "../components/ui";
+import { EmptyState, Skeleton, Tip, cx, toast } from "../components/ui";
 
 /**
  * The assistant's own browser, live: the chat's wp-admin tab (and its preview tab) as the backend's browser shows it.
@@ -12,18 +12,21 @@ import { Badge, EmptyState, Segmented, Skeleton, Tip, cx, toast } from "../compo
 
 type Link = "connecting" | "live" | "lost" | "gone";
 type Run = "starting" | "ready" | "working" | "idle" | "closed" | "signed-out";
-interface Screen { active: BrowserTab; tabs: BrowserTab[]; device: string; width: number; height: number }
+interface Screen { active: BrowserTab; tabs: BrowserTab[]; list: BrowserTabInfo[]; device: string; width: number; height: number }
 interface Act { kind: string; x: number; y: number; w: number; h: number; label: string; tab: BrowserTab; n: number }
 type Out =
   | { type: "control"; on: boolean }
   | { type: "tab"; tab: BrowserTab }
+  | { type: "newtab" }
+  | { type: "closetab"; tab: BrowserTab }
+  | { type: "goto"; url: string }
+  | { type: "viewport"; width: number; height: number }
   | { type: "nav"; action: "back" | "forward" | "reload" }
   | { type: "mouse"; action: "move" | "down" | "up" | "wheel"; x: number; y: number; button?: string; count?: number; dx?: number; dy?: number }
   | { type: "key"; key: string }
   | { type: "text"; text: string };
 
-const ADMIN: Screen = { active: "admin", tabs: ["admin"], device: "desktop", width: 1280, height: 800 };
-const DEVICE: Record<string, string> = { desktop: "desktop", tablet: "tablet", mobile: "phone" };
+const ADMIN: Screen = { active: "admin", tabs: ["admin"], list: [], device: "desktop", width: 1280, height: 800 };
 const BUTTONS = ["left", "middle", "right"];
 const MODIFIER_KEYS = ["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock", "NumLock", "Dead", "Unidentified", "Process"];
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -67,7 +70,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
   const [control, setControl] = useState(false); // this person may take over
   const [open, setOpen] = useState(false);
   const [screen, setScreen] = useState<Screen>(ADMIN);
-  const [addr, setAddr] = useState<Record<BrowserTab, { url: string; title: string }>>({ admin: { url: "", title: "" }, preview: { url: "", title: "" } });
+  const [addr, setAddr] = useState<Record<BrowserTab, { url: string; title: string }>>({});
   const [by, setBy] = useState<"assistant" | "person">("assistant");
   const [run, setRun] = useState<Run>("idle");
   const [signedOut, setSignedOut] = useState(false);
@@ -89,9 +92,15 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
   useEffect(() => { onDriver?.(open ? by : null); }, [open, by, onDriver]);
   useEffect(() => () => onDriver?.(null), [onDriver]);
 
+  // Input-to-screen delay: from the person's last press to the next frame that shows it.
+  const sentAt = useRef(0);
+  const [lag, setLag] = useState<number | null>(null);
   const send = useCallback((m: Out) => {
     const ws = sock.current;
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(m));
+      if (m.type !== "control" && m.type !== "viewport" && !(m.type === "mouse" && m.action === "move")) sentAt.current = performance.now();
+    }
   }, []);
 
   // ---- the live line: a ticket over HTTP (it checks who is asking), then the socket; reconnects by itself
@@ -99,7 +108,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
     if (lastJob.current !== jobId) {
       lastJob.current = jobId;
       setKnown(false); setOpen(false); setFramed(false); setAct(null); setBy("assistant"); setRun("idle"); setSignedOut(false);
-      setScreen(ADMIN); setAddr({ admin: { url: "", title: "" }, preview: { url: "", title: "" } });
+      setScreen(ADMIN); setAddr({});
     }
     setLink("connecting");
     if (!jobId || !visible) return; // a hidden page stops watching: the backend only streams while someone looks
@@ -121,6 +130,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
       c.getContext("2d")?.drawImage(bmp, 0, 0);
       bmp.close();
       setFramed(true);
+      if (sentAt.current) { setLag(Math.round(performance.now() - sentAt.current)); sentAt.current = 0; }
     };
     const status = (st: BrowserStatus) => {
       setOpen(st.open);
@@ -131,7 +141,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
     const event = (m: any) => {
       switch (m?.type) {
         case "tab":
-          setScreen({ active: m.active, tabs: m.tabs, device: m.device, width: m.width, height: m.height });
+          setScreen({ active: m.active, tabs: m.tabs, list: Array.isArray(m.list) ? m.list : m.tabs.map((id: string) => ({ id, title: "", url: "" })), device: m.device, width: m.width, height: m.height });
           setOpen(true);
           break;
         case "url": {
@@ -194,7 +204,13 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const fit = box.w && box.h ? Math.min(1, (box.w - 16) / screen.width, (box.h - 16) / screen.height) : 0;
+  // Like a real browser window: the page takes the pane's size (the server keeps it within a desktop range).
+  useEffect(() => {
+    if (!box.w || !box.h || link !== "live" || !open) return;
+    const t = window.setTimeout(() => send({ type: "viewport", width: box.w, height: box.h }), 250);
+    return () => clearTimeout(t);
+  }, [box.w, box.h, link, open, send]);
+  const fit = box.w && box.h ? Math.min(1, box.w / screen.width, box.h / screen.height) : 0;
   const dw = Math.max(0, Math.round(screen.width * fit)), dh = Math.max(0, Math.round(screen.height * fit));
 
   // ---- the assistant's cursor: the ring shows the target for a moment, the label a little longer
@@ -208,6 +224,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
     return () => { clearTimeout(a); clearTimeout(b); };
   }, [act]);
   const here = act && act.tab === screen.active && !mine ? act : null;
+  const clickish = !!here && ["click", "dblclick", "save", "check", "select"].includes(here.kind);
   const cx0 = here ? clamp(here.x + here.w / 2, 6, screen.width - 6) * fit : 0;
   const cy0 = here ? clamp(here.y + here.h / 2, 6, screen.height - 6) * fit : 0;
   const ringBox = here ? {
@@ -228,7 +245,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
   const moveAt = useRef<{ x: number; y: number } | null>(null);
   const moveTimer = useRef(0);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (!mine) return;
+    if (!mine) { if (control && open) { e.preventDefault(); takeOver(true); } return; }
     e.preventDefault();
     keys.current?.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -299,95 +316,123 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
     finally { setOpening(false); }
   };
 
-  const page = addr[screen.active];
-  const { host, path } = splitUrl(page.url);
+  const page = addr[screen.active] ?? { url: "", title: "" };
   const busy = !mine && (run === "working" || run === "starting" || (running && open && run !== "closed"));
   const canSwitch = control && (mine || !running);
-  const navTip = (what: string) => (mine ? what : `${what}: take over to use the browser yourself`);
+  const [typed, setTyped] = useState<string | null>(null); // the address bar while the person edits it
+  // Tab actions as in any browser. While the assistant drives, using them takes control first (the server runs the
+  // messages in order, so the action lands after the switch).
+  const asPerson = (m: Out) => { if (!control) return; if (!mine) takeOver(true); send(m); };
+  const tabTitle = (t: BrowserTabInfo) => {
+    const a = addr[t.id];
+    const title = a?.title || t.title;
+    if (title) return title.replace(/\s+[‹«|-]\s+[^‹«|-]*WordPress\s*$/, "").replace(/\s+[‹«]\s+.*$/, "") || title;
+    const { path } = splitUrl(a?.url || t.url);
+    return t.id === "admin" ? "wp-admin" : path || "New tab";
+  };
+  const list = screen.list.length ? screen.list : screen.tabs.map((id) => ({ id, title: "", url: "" }));
 
   let empty: ReactNode = null;
   if (!jobId) {
     empty = <EmptyState icon={<Icon.Window size={22} />} title="Your assistant's browser"
-      description="Ask for something that needs wp-admin, like “Create an About page with our story and team”. The assistant opens wp-admin here and you watch every click." />;
+      description="Ask for something that needs wp-admin, like “Create an About page with our story and team”. The assistant opens a real browser here and you watch every click." />;
   } else if (link === "gone") {
     empty = <EmptyState icon={<Icon.Window size={22} />} title="This browser is not available" description="The chat was deleted, or you are no longer signed in." />;
   } else if (!known) {
     empty = <Skeleton className="bp-skeleton" />;
   } else if (!available) {
     empty = <EmptyState icon={<Icon.Window size={22} />} title="No browser on this server"
-      description="To work in wp-admin, the assistant needs Chrome or Edge on the computer that runs Livecrafts. This server has neither." />;
+      description="This server has no browser of its own. Connect Steel Browser in Settings › Browser and the assistant opens one here." />;
   } else if (!open && (opening || run === "starting")) {
-    empty = <div className="bp-wait" role="status"><span className="spin" /> Opening wp-admin…</div>;
+    empty = <div className="bp-wait" role="status"><span className="spin" /> Opening the browser…</div>;
   } else if (!open) {
-    empty = <EmptyState icon={<Icon.Window size={22} />} title="wp-admin is not open"
-      description="When a request needs wp-admin, the assistant opens it here and you watch every click. Every save asks you first."
+    empty = <EmptyState icon={<Icon.Window size={22} />} title="The browser is closed"
+      description="When a request needs it, the assistant opens wp-admin here and works like a person: it scrolls, clicks and types while you watch. Every save asks you first."
       action={control ? <button type="button" className="btn sm" onClick={() => void openAdmin()} disabled={opening}><Icon.Window size={14} /> Open wp-admin</button> : undefined} />;
   }
 
   return (
-    <div className="bp">
-      {open && screen.tabs.length > 1 && (
-        <div className="bp-tabs" title={canSwitch ? undefined : control ? "Take control to switch tabs while the assistant works" : undefined}>
-          <Segmented size="sm" aria-label="Browser tab" value={screen.active} readOnly={!canSwitch}
-            onValueChange={(t) => { if (canSwitch && t !== screen.active) send({ type: "tab", tab: t }); }}
-            items={[{ value: "admin", label: "wp-admin" }, { value: "preview", label: `Preview · ${DEVICE[screen.device] ?? screen.device}` }]} />
-        </div>
-      )}
+    <div className={cx("bp", mine && "bp-mine")}>
       {open && (
-        <div className="bp-bar">
-          <div className="bp-nav">
-            <Tip content={navTip("Back")} blocked={!mine}><button type="button" className="ghost-icon sm" aria-label="Back" onClick={() => send({ type: "nav", action: "back" })}><Icon.ChevronLeft size={16} /></button></Tip>
-            <Tip content={navTip("Forward")} blocked={!mine}><button type="button" className="ghost-icon sm" aria-label="Forward" onClick={() => send({ type: "nav", action: "forward" })}><Icon.ChevronRight size={16} /></button></Tip>
-            <Tip content={navTip("Reload")} blocked={!mine}><button type="button" className="ghost-icon sm" aria-label="Reload" onClick={() => send({ type: "nav", action: "reload" })}><Icon.Retry size={14} /></button></Tip>
+        <div className="bp-chrome">
+          <div className="bp-strip" aria-label="Browser tabs">
+            {list.map((t) => {
+              const on = t.id === screen.active;
+              return (
+                <div key={t.id} className={cx("bp-tab", on && "on")}>
+                  <button type="button" className="bp-tab-main" aria-pressed={on} disabled={!canSwitch && !on} title={tabTitle(t)}
+                    onClick={() => { if (!on && canSwitch) send({ type: "tab", tab: t.id }); }}>
+                    <span className={cx("bp-fav", t.id === "admin" && "wp")} aria-hidden="true">{t.id === "admin" ? "W" : <Icon.Globe size={11} />}</span>
+                    <span className="bp-tab-text">{tabTitle(t)}</span>
+                  </button>
+                  {list.length > 1 && control && (
+                    <button type="button" className="bp-tab-x" aria-label={`Close ${tabTitle(t)}`} onClick={() => asPerson({ type: "closetab", tab: t.id })}><Icon.Close size={12} /></button>
+                  )}
+                </div>
+              );
+            })}
+            {control && <Tip content="New tab"><button type="button" className="bp-newtab" aria-label="New tab" onClick={() => asPerson({ type: "newtab" })}><Icon.Plus size={14} /></button></Tip>}
           </div>
-          <div className="bp-addr" title={page.title || page.url}>
-            <Icon.Globe size={13} />
-            {page.url ? <><span className="bp-host">{host}</span><span className="bp-path">{path}</span></> : <span className="bp-host">Loading…</span>}
+          <div className="bp-bar">
+            <div className="bp-nav">
+              <Tip content="Back"><button type="button" className="ghost-icon sm" aria-label="Back" disabled={!control} onClick={() => asPerson({ type: "nav", action: "back" })}><Icon.ChevronLeft size={16} /></button></Tip>
+              <Tip content="Forward"><button type="button" className="ghost-icon sm" aria-label="Forward" disabled={!control} onClick={() => asPerson({ type: "nav", action: "forward" })}><Icon.ChevronRight size={16} /></button></Tip>
+              <Tip content="Reload"><button type="button" className="ghost-icon sm" aria-label="Reload" disabled={!control} onClick={() => asPerson({ type: "nav", action: "reload" })}><Icon.Retry size={14} /></button></Tip>
+            </div>
+            <form className="bp-addr" onSubmit={(e) => { e.preventDefault(); if (typed && typed.trim()) asPerson({ type: "goto", url: typed.trim() }); setTyped(null); (document.activeElement as HTMLElement | null)?.blur(); }}>
+              <Icon.Lock size={12} />
+              <input className="mono" aria-label="Address" spellCheck={false} readOnly={!control}
+                value={typed ?? page.url} placeholder="Loading…"
+                onFocus={(e) => { if (control) { setTyped(page.url); requestAnimationFrame(() => e.target.select()); } }}
+                onChange={(e) => setTyped(e.target.value)} onBlur={() => setTyped(null)}
+                onKeyDown={(e) => { if (e.key === "Escape") { setTyped(null); e.currentTarget.blur(); } }} />
+            </form>
+            {screen.device !== "desktop" && <span className="bp-device mono">{screen.width}×{screen.height}</span>}
           </div>
         </div>
       )}
       {open && signedOut && (
         <div className="bp-banner" role="status">
           <Icon.Key size={14} />
-          <span><b>Not signed in to wp-admin.</b> An administrator can turn on “Let the assistant work in wp-admin” in Settings › Livecrafts (plugin 1.3.0 or newer).{control ? " Or take over and sign in yourself." : ""}</span>
+          <span><b>Sign-in needed.</b> Click in the page to take control, sign in, then press Return to agent: it carries on from where you left it.</span>
         </div>
       )}
 
       <div className="bp-stage" ref={stage}>
-        <div ref={screenEl} className={cx("bp-screen", mine && "is-mine")} hidden={!open} style={{ width: dw, height: dh }}
+        <div ref={screenEl} className={cx("bp-screen", mine && "is-mine", !mine && control && open && "can-take")} hidden={!open} style={{ width: dw, height: dh }}
           onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerMove={onPointerMove}
           onContextMenu={(e) => { if (mine) e.preventDefault(); }}>
-          <canvas ref={canvas} role="img" aria-label={`Live view: ${page.title || "wp-admin"}`} />
+          <canvas ref={canvas} role="img" aria-label={`Live view: ${page.title || "the assistant's browser"}`} />
           {mine && (
             <textarea ref={keys} className="bp-keys" aria-label="Your typing goes to the page" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
               onKeyDown={onKeyDown} onInput={onInput} onCompositionEnd={onCompositionEnd}
               onPaste={(e) => { const t = e.clipboardData.getData("text/plain"); e.preventDefault(); if (t) send({ type: "text", text: t.slice(0, 2000) }); }} />
           )}
           {ringBox && <div className={cx("bp-ring", ring && "on")} style={ringBox} />}
-          <div className={cx("bp-cursor", here && "on", cx0 > dw - 170 && "flip")} style={{ transform: `translate(${cx0}px, ${cy0}px)` }} aria-hidden="true">
-            <svg width="18" height="22" viewBox="0 0 18 22"><path d="M2 1.6v17.1l4.5-4.3 3.1 6.5 3-1.4-3.1-6.4h6.3z" fill="var(--info)" stroke="#fff" strokeWidth="1.5" strokeLinejoin="round" /></svg>
-            {here?.label && <span className={cx("bp-label", label && "on")}>{here.label}</span>}
+          {here && clickish && <span key={here.n} className="bp-ripple" style={{ left: cx0, top: cy0 }} aria-hidden="true" />}
+          <div className={cx("bp-cursor", (here || (busy && act)) && !mine && "on", cx0 > dw - 190 && "flip")} style={{ transform: `translate(${cx0 || dw / 2}px, ${cy0 || dh / 2}px)` }} aria-hidden="true">
+            <svg width="20" height="24" viewBox="0 0 18 22"><path d="M2 1.6v17.1l4.5-4.3 3.1 6.5 3-1.4-3.1-6.4h6.3z" fill="#16181b" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg>
+            {here?.label && <span className={cx("bp-label", label && "on")}>Livecrafts · {here.label}</span>}
           </div>
-          {open && !framed && <div className="bp-wait" role="status"><span className="spin" /> Loading the screen…</div>}
+          {open && !framed && <div className="bp-wait" role="status"><span className="spin" /> Loading the page…</div>}
         </div>
         {empty && <div className="bp-empty">{empty}</div>}
       </div>
 
       {open && (
-        <div className="bp-foot">
-          <div className="bp-status" role="status">
-            {link === "lost" ? <Badge tone="outline">Reconnecting…</Badge>
-              : mine ? <Badge tone="warning" dot>You have control</Badge>
-              : waiting ? <Badge tone="warning" dot>Needs you</Badge>
-              : busy ? <Badge tone="info" dot>Working</Badge>
-              : <Badge>Idle</Badge>}
-            <span className="bp-doing">
-              {mine ? "The assistant waits until you give it back." : waiting ? "The assistant waits for your answer in the chat." : busy && here && label ? here.label : page.title}
-            </span>
-          </div>
+        <div className="bp-foot" role="status">
+          <span className={cx("bp-live", link === "lost" && "lost")}><span className="bp-live-dot" />{link === "lost" ? "Reconnecting…" : <>Live{lag !== null && <> · <span className="num">{lag}</span> ms</>}</>}</span>
+          <span className="bp-sep" />
+          <span className={cx("bp-who", mine ? "mine" : busy ? "busy" : waiting ? "wait" : "")}>
+            {mine ? "You have control · the assistant is paused" : waiting ? "Waiting for your answer in the chat" : busy ? (here && label ? here.label : "The assistant is working") : "Idle"}
+          </span>
+          <span className="grow" />
           {control && (mine
             ? <Tip content="The assistant reads the page as you left it, then carries on."><button type="button" className="btn sm primary" onClick={() => takeOver(false)}><Icon.Check size={14} /> Return to agent</button></Tip>
-            : <Tip content="Use this browser yourself. The assistant pauses until you return it."><button ref={takeBtn} type="button" className="btn sm" onClick={() => takeOver(true)}><Icon.Cursor size={14} /> Take control</button></Tip>)}
+            : <>
+                <span className="bp-hint">Click anywhere in the page to take control</span>
+                <button ref={takeBtn} type="button" className="btn sm" onClick={() => takeOver(true)}><Icon.Cursor size={14} /> Take control</button>
+              </>)}
         </div>
       )}
     </div>

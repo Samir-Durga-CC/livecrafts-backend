@@ -231,6 +231,36 @@ ok("while the person has control the assistant's next step waits; on Return to a
 r = await wpAdmin.act(JOB, [{ do: "scroll", dir: "down" }]);
 assert.equal(r.ok, true, JSON.stringify(r));
 ok("after the hand-back the next call runs normally");
+
+// ------------------------------------------------------------------ tabs like a real browser: new tab, address bar, ×
+const lastTab = () => seen.filter((m) => m.type === "tab").at(-1);
+await wpAdmin.personTab(JOB, { type: "newtab" }); // only while the person has control
+await sleep(200);
+assert.deepEqual(lastTab().tabs, ["admin", "preview"]);
+await wpAdmin.takeOver(JOB, true);
+await wpAdmin.personTab(JOB, { type: "newtab" });
+await sleep(400);
+let tabMsg = lastTab();
+assert.deepEqual(tabMsg.tabs, ["admin", "preview", "t3"], JSON.stringify(tabMsg.tabs));
+assert.equal(tabMsg.active, "t3");
+assert.ok(Array.isArray(tabMsg.list) && tabMsg.list.length === 3 && tabMsg.list[2].url.startsWith(fake.url), JSON.stringify(tabMsg.list));
+await wpAdmin.personTab(JOB, { type: "goto", url: "wp-admin/options-general.php" });
+await sleep(300);
+assert.match(lastTab().list.find((t: any) => t.id === "t3").url, /\/wp-admin\/options-general\.php$/);
+await wpAdmin.personTab(JOB, { type: "goto", url: "https://example.org/" }); // another site: refused
+await sleep(200);
+assert.match(lastTab().list.find((t: any) => t.id === "t3").url, /options-general/);
+await wpAdmin.personTab(JOB, { type: "closetab", tab: "t3" });
+await sleep(300);
+tabMsg = lastTab();
+assert.deepEqual(tabMsg.tabs, ["admin", "preview"]);
+assert.notEqual(tabMsg.active, "t3");
+await wpAdmin.personTab(JOB, { type: "closetab", tab: "preview" });
+await wpAdmin.personTab(JOB, { type: "closetab", tab: "admin" }); // the last tab stays
+await sleep(300);
+assert.deepEqual(lastTab().tabs, ["admin"]);
+await wpAdmin.takeOver(JOB, false);
+ok("tabs like a browser: the person opens a new tab, types an address (this site only), closes tabs with × and the last one stays");
 unwatch();
 await wpAdmin.close(JOB);
 
@@ -243,6 +273,28 @@ assert.match(r.url, /wp-login\.php/);
 await wpAdmin.close("job_wp2");
 fake.s.wpAdminOff = false;
 ok("with the plugin setting off the browser shows the sign-in form and the assistant is told to ask the person");
+
+// ------------------------------------------------------------------ the person signs in while watching: the assistant resumes
+fake.s.wpAdminOff = true;
+const seen3: any[] = [];
+const unwatch3 = await wpAdmin.watch("job_wp3", (m) => seen3.push(m));
+const opening = wpAdmin.open("job_wp3", site as any, { bridge, actor: "x", path: "options-general.php" });
+const pausing = () => seen3.some((m) => m.type === "state" && m.state === "signed-out" && m.note === "waiting");
+for (let i = 0; i < 100 && !pausing(); i++) await sleep(100);
+assert.ok(pausing(), "the pane hears that the assistant waits for a sign-in");
+await wpAdmin.takeOver("job_wp3", true);
+await wpAdmin.personTab("job_wp3", { type: "goto", url: `${fake.url}/wp-login.php?fake_signin=1` }); // stands in for typing a password
+await sleep(300);
+await wpAdmin.takeOver("job_wp3", false);
+r = await opening;
+assert.equal(r.ok, true, JSON.stringify(r));
+assert.match(r.url, /\/wp-admin\/options-general\.php$/);
+assert.match(r.note, /person signed in/);
+assert.ok(seen3.some((m) => m.type === "state" && m.state === "ready"));
+unwatch3();
+await wpAdmin.close("job_wp3");
+fake.s.wpAdminOff = false;
+ok("at a sign-in form with someone watching, the assistant pauses; the person signs in and returns control; it resumes on the screen it wanted");
 
 // ------------------------------------------------------------------ the socket: one-time ticket, events and frames
 const sites = new JsonStore<any>(path.join(process.env.LC_DATA_DIR!, "sites"));

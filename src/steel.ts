@@ -135,7 +135,7 @@ export function getSteelSession(sessionKey: string): SteelSession | null {
 /** Create (or reuse) an isolated Steel Browser session for one concurrent Livecrafts sessionKey. */
 export async function ensureSteelSession(
   sessionKey: string,
-  opts: { width?: number; height?: number; userAgent?: string } = {},
+  opts: { width?: number; height?: number; userAgent?: string; timeoutMs?: number } = {},
 ): Promise<SteelSession | null> {
   const existing = activeSessions.get(sessionKey);
   if (existing) return existing;
@@ -145,6 +145,7 @@ export async function ensureSteelSession(
   const body: Record<string, unknown> = {
     dimensions: { width: opts.width ?? 1366, height: opts.height ?? 850 },
     ...(opts.userAgent ? { userAgent: opts.userAgent } : {}),
+    ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
     ...(cfg.useProxy ? { useProxy: true } : {}),
     ...(cfg.solveCaptcha ? { solveCaptcha: true } : {}),
   };

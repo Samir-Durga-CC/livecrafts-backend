@@ -241,6 +241,18 @@ export default function App() {
 
   const healthData = useHealth(site, autoHealth && firstLook.current);
   const suggestions = useMemo(() => suggestionsOf(healthData.data), [healthData.data]);
+  // The dashboard follows the assistant: when one of the tools it shares with the Health tab finishes (a plugin update,
+  // a speed test, a health check), read the site again - plugin list, speed history and all.
+  const healthSeen = useRef(new Set<number>());
+  useEffect(() => {
+    let changed = false;
+    for (const t of timeline) {
+      if (t.kind !== "tool" || t.state !== "ok" || !HEALTH_TOOLS.has(t.tool) || healthSeen.current.has(t.seq)) continue;
+      healthSeen.current.add(t.seq);
+      changed = true;
+    }
+    if (changed) void healthData.sync();
+  }, [timeline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function send(prompt: string, fileIds: string[]) {
     setProblem("");
@@ -656,30 +668,33 @@ export default function App() {
  * The Browser tab: the assistant's own browsers, watched live. "Live browser" is the one it clicks through pages
  * with (frames as it works); "wp-admin" is its signed-in admin browser, which the person can take over.
  */
+/** Agent tools whose results change what the Health tab shows. */
+const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "list_plugins"]);
+
 function AgentBrowser({ jobId, site, ctxPage, reloadKey, navigate, frames, working, waiting, onDriver }: {
   jobId: string; site?: Site; ctxPage?: string; reloadKey: number; navigate?: { url: string; n: number }; frames: BrowserFrame[]; working: boolean; waiting: boolean;
   onDriver: (d: "assistant" | "person" | null) => void;
 }) {
-  const [which, setWhich] = useState<"live" | "admin">("live");
+  // One browser on screen. It is the chat's own browser (tabs, take control). Only a chat that cannot have it (no
+  // wp-admin access) and whose assistant used the older page browser shows that one instead - never both, no switch.
+  const [adminOpen, setAdminOpen] = useState(false);
+  const driver = useCallback((d: "assistant" | "person" | null) => { setAdminOpen(d !== null); onDriver(d); }, [onDriver]);
   if (!jobId) {
     return (
       <div className="pv2-empty">
         <span className="viewfinder"><Icon.Window size={22} /></span>
         <b>The assistant’s browser</b>
-        <p>When Livecrafts opens pages or works in wp-admin, you watch it here, live.</p>
+        <p>When Livecrafts works in wp-admin, you watch it here, live, and can take control at any time.</p>
       </div>
     );
   }
+  const legacy = frames.length > 0 && !adminOpen;
   return (
     <div className="ab">
-      <div className="ab-bar">
-        <Segmented aria-label="Which browser" size="sm" value={which} onValueChange={setWhich}
-          items={[{ value: "live", label: "Live browser" }, { value: "admin", label: "wp-admin" }]} />
-      </div>
       <div className="ab-stage">
-        {which === "live"
+        {legacy
           ? <LiveBrowserPane jobId={jobId} siteUrl={site?.url} siteId={site?.id} pageUrl={ctxPage} reloadKey={reloadKey} navigate={navigate} frames={frames} liveSignal={frames.at(-1)?.seq ?? 0} />
-          : <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={onDriver} />}
+          : <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={driver} />}
       </div>
     </div>
   );

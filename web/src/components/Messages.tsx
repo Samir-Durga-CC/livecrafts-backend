@@ -448,7 +448,27 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
 
   // Jump instantly: with smooth scrolling the scroll events fired mid-animation look like "the reader scrolled up".
   const toBottom = (el: HTMLElement) => el.scrollTo({ top: el.scrollHeight, behavior: "instant" as ScrollBehavior });
-  useEffect(() => { const el = scroller.current; if (el && stick.current) toBottom(el); }, [size, thinking]);
+  // Away from the bottom: a floating arrow takes the reader to the newest message (with a dot once something new came).
+  const [away, setAway] = useState(false);
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => { const el = scroller.current; if (el && stick.current) toBottom(el); else if (away) setFresh(true); }, [size, thinking]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A new message from the person (a new task, an answer): always go to it, wherever they had scrolled.
+  const userCount = items.filter((i) => i.kind === "user").length;
+  const seenUsers = useRef(userCount);
+  useEffect(() => {
+    if (userCount > seenUsers.current) {
+      const el = scroller.current;
+      stick.current = true; setAway(false); setFresh(false);
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+    seenUsers.current = userCount;
+  }, [userCount]);
+  const jump = () => {
+    const el = scroller.current;
+    if (!el) return;
+    stick.current = true; setAway(false); setFresh(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
   // Content can grow after render (screenshots, images loading) - keep the newest message in view.
   const inner = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -461,7 +481,12 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
 
   if (!items.length) return <div className="transcript empty">{welcome}</div>;
   return (
-    <div className="transcript" ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+    <div className="transcript" ref={scroller} onScroll={(e) => {
+      const el = e.currentTarget, gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      stick.current = gap < 80;
+      const far = gap > 240;
+      if (far !== away) { setAway(far); if (!far) setFresh(false); }
+    }}>
       <div className="transcript-inner" ref={inner}>
         {blocks.map((b, idx) => {
           switch (b.kind) {
@@ -522,6 +547,11 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
             onNeverAsk={() => { onNeverAskLayout?.(); onAsk("You choose the layout, and do not ask me about layouts again."); }} />
         )}
         {thinking && <div className="thinking"><span className="dots"><i /><i /><i /></span><span className="shimmer">Thinking</span></div>}
+      </div>
+      <div className="jump-wrap" aria-hidden={!away}>
+        <button type="button" className={away ? "jump-latest on" : "jump-latest"} tabIndex={away ? 0 : -1} onClick={jump} aria-label="Go to the newest message" title="Go to the newest message">
+          <Icon.ArrowDown size={16} />{fresh && <span className="jump-dot" />}
+        </button>
       </div>
     </div>
   );

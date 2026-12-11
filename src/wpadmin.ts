@@ -23,12 +23,14 @@ import type { Site } from "./types.js";
  * Nothing here ever shows, logs or returns the sign-in address: it is a password that works once.
  */
 
-export type WpTab = "admin" | "preview";
+/** A browser tab: "admin" (wp-admin), "preview" (the assistant's page checks) or "t<n>" (any other tab). */
+export type WpTab = string;
+export interface TabInfo { id: WpTab; title: string; url: string }
 export type ActKind = "click" | "dblclick" | "hover" | "type" | "press" | "select" | "check" | "scroll" | "drag" | "paste" | "upload" | "save" | "open";
 export type WpEvent =
   | { type: "act"; kind: ActKind; x: number; y: number; w: number; h: number; label: string; tab: WpTab }
   | { type: "url"; url: string; title: string; tab: WpTab }
-  | { type: "tab"; active: WpTab; tabs: WpTab[]; device: Device; width: number; height: number }
+  | { type: "tab"; active: WpTab; tabs: WpTab[]; list: TabInfo[]; device: Device; width: number; height: number }
   | { type: "control"; by: "assistant" | "person" }
   | { type: "state"; state: "starting" | "ready" | "working" | "idle" | "closed" | "signed-out"; note?: string };
 export type WpMessage = WpEvent | { type: "frame"; data: Buffer; width: number; height: number };
@@ -49,6 +51,11 @@ interface Session {
   jobId: string; site: Site; origin: string;
   ctx: BrowserContext;
   pages: Record<WpTab, Page | null>;
+  /** The desktop viewport: the size of the person's pane, so the page fills it like a real browser window. */
+  view: { width: number; height: number };
+  /** Tab order as the person sees it, and the next id for a new one. */
+  order: WpTab[];
+  seq: number;
   active: WpTab;
   device: Device;
   /** Which frame each ref lives in (the block editor's canvas is an iframe of its own). */
@@ -73,6 +80,8 @@ interface Session {
   leftSite: string | null;
   /** The last address on the site, per tab (where a link that left the site is sent back to). */
   lastGood: Record<WpTab, string>;
+  /** Each tab's page title, for the tab strip. */
+  titles: Record<WpTab, string>;
   closed: boolean;
   /** Tabs this session is opening itself (pageFor): the context's "page" event fires before newPage() returns them. */
   opening: number;
@@ -172,8 +181,19 @@ class WpAdminManager {
         note = again;
       }
       if (isLoginScreen(page.url())) {
-        this.emit(s, { type: "state", state: "signed-out", note });
-        note = note ?? "WordPress shows its sign-in form: the assistant is not signed in. Never type a password - ask the person to press Take control in the browser pane and sign in, then continue.";
+        // Someone watches the browser: pause right here for them to sign in in this tab, then carry on by itself.
+        const watched = s.watchers.size > 0;
+        this.emit(s, { type: "state", state: "signed-out", note: watched ? "waiting" : note });
+        if (watched && await this.waitForSignIn(s, page)) {
+          this.emit(s, { type: "state", state: "ready", note: "Signed in. The assistant carries on." });
+          if (!sameAddress(page.url(), target)) {
+            const err = await this.go(s, page, target, true);
+            if (err) return { ok: false, error: err };
+          }
+          note = "The person signed in in the browser; you are on the screen you asked for. Carry on.";
+        } else {
+          note = note ?? "WordPress shows its sign-in form: the assistant is not signed in. Never type a password - ask the person to click in the browser (or press Take control), sign in, and press Return to agent; then open the screen again.";
+        }
       }
       const snap = await this.snapshot(s, true);
       return { ok: true, tab, device: tab === "preview" ? s.device : "desktop", ...snap, ...this.notes(s), ...(a.look ? await this.look(s) : {}), note };
@@ -312,7 +332,7 @@ class WpAdminManager {
     this.join(s, w);
     s.usedAt = Date.now();
     const page = s.pages[s.active];
-    l({ type: "tab", active: s.active, tabs: this.tabs(s), device: s.device, ...this.size(s, s.active) });
+    l(this.tabMsg(s));
     l({ type: "control", by: s.control });
     if (page && !page.isClosed()) {
       l({ type: "url", url: cleanAdminUrl(page.url()), title: await page.title().catch(() => ""), tab: s.active });
@@ -366,6 +386,46 @@ class WpAdminManager {
     } catch { /* an unknown key, a navigation that was cancelled: nothing to do */ }
   }
 
+  /**
+   * The person's own tab actions, like in any browser: a new tab (the site's home), closing a tab, and an address typed
+   * in the bar. Only while they have control, and only pages of this site.
+   */
+  async personTab(jobId: string, m: { type: string; tab?: string; url?: string }) {
+    const s = await this.existing(jobId);
+    if (s.control !== "person") return;
+    s.usedAt = Date.now();
+    if (m.type === "newtab") {
+      const id = `t${++s.seq}`;
+      const p = await this.pageFor(s, id);
+      this.switchTo(s, id);
+      await p.goto(`${this.base(s)}/`, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+    } else if (m.type === "closetab" && typeof m.tab === "string") {
+      if (this.tabs(s).length <= 1) return; // a browser keeps one tab
+      await s.pages[m.tab]?.close().catch(() => {});
+    } else if (m.type === "goto" && typeof m.url === "string") {
+      let u: URL;
+      try { u = new URL(/^https?:\/\//i.test(m.url) ? m.url : `${this.base(s)}/${m.url.replace(/^\/+/, "")}`); } catch { return; }
+      if (!this.onSite(s, u.href)) { s.leftSite = u.host; this.emit(s, { type: "state", state: "ready", note: `Only pages of ${new URL(s.origin).host} open here.` } as WpMessage); return; }
+      await s.pages[s.active]?.goto(u.href, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+    }
+  }
+
+  /**
+   * The pane's size changed: desktop tabs take it (within a desktop range, so wp-admin keeps its desktop layout), and
+   * the cast restarts at the new size. Anyone watching may send it; it changes nothing on the site.
+   */
+  async resize(jobId: string, width: number, height: number) {
+    const p = this.sessions.get(jobId);
+    const s = p ? await p.catch(() => null) : null;
+    if (!s || s.closed) return;
+    const w = Math.round(Math.max(1024, Math.min(1680, width))), h = Math.round(Math.max(600, Math.min(1100, height)));
+    if (Math.abs(w - s.view.width) < 8 && Math.abs(h - s.view.height) < 8) return;
+    s.view = { width: w, height: h };
+    for (const t of this.tabs(s)) if (t === "admin" || s.device === "desktop") await s.pages[t]!.setViewportSize(s.view).catch(() => {});
+    this.emit(s, this.tabMsg(s));
+    if (s.watchers.size) await this.stopCast(s).then(() => this.startCast(s)).catch(() => {});
+  }
+
   /** Show the other tab in the pane (the person's choice; the assistant's next step without a ref uses it too). */
   async showTab(jobId: string, tab: WpTab) {
     const s = await this.existing(jobId);
@@ -395,9 +455,15 @@ class WpAdminManager {
   // ------------------------------------------------------------------ internals
 
   private base(s: Session) { return s.site.url.replace(/\/+$/, ""); }
-  private tabs(s: Session): WpTab[] { return (["admin", "preview"] as WpTab[]).filter((t) => s.pages[t]); }
+  private tabs(s: Session): WpTab[] { return s.order.filter((t) => s.pages[t] && !s.pages[t]!.isClosed()); }
+  private tabList(s: Session): TabInfo[] {
+    return this.tabs(s).map((id) => { const p = s.pages[id]!; return { id, url: cleanAdminUrl(p.url()), title: s.titles[id] ?? "" }; });
+  }
+  private tabMsg(s: Session): WpMessage {
+    return { type: "tab", active: s.active, tabs: this.tabs(s), list: this.tabList(s), device: s.device, ...this.size(s, s.active) };
+  }
   private size(s: Session, tab: WpTab): { width: number; height: number } {
-    return tab === "preview" && s.device !== "desktop" ? { ...DEVICES[s.device] } : { ...ADMIN_SIZE };
+    return tab !== "admin" && s.device !== "desktop" ? { ...DEVICES[s.device] } : { ...s.view };
   }
 
   private emit(s: Session, m: WpMessage) {
@@ -481,24 +547,23 @@ class WpAdminManager {
       await ctx.route((u) => u.origin === origin, (route) => route.continue({ headers: { ...route.request().headers(), ...config.browserHeaders } }));
     }
     const s: Session = {
-      jobId, site, origin, ctx, pages: { admin: null, preview: null }, active: "admin", device: "desktop", frames: new Map(), last: new Map(), lastKey: "", counter: 1,
+      jobId, site, origin, ctx, pages: { admin: null, preview: null }, view: { ...ADMIN_SIZE }, order: [], seq: 2, titles: {}, active: "admin", device: "desktop", frames: new Map(), last: new Map(), lastKey: "", counter: 1,
       control: "assistant", released: null, release: null, watchers: new Set(), cast: null, usedAt: Date.now(), held: false, queue: Promise.resolve(),
       saving: false, leaving: false, dialogs: [], leftSite: null, lastGood: { admin: "", preview: "" }, closed: false, opening: 0,
     };
-    // A link that opens a new tab (View Page, Preview in new tab): it becomes the preview tab.
+    // A link that opens a new tab (View Page, Preview in new tab): it gets a tab of its own, like in any browser.
     ctx.on("page", (p) => {
       // Our own tabs: pageFor() is still waiting for newPage() when this fires, so the tab is not registered yet.
-      if (s.opening > 0 || p === s.pages.admin || p === s.pages.preview) return;
+      if (s.opening > 0 || Object.values(s.pages).includes(p)) return;
       void (async () => {
         await p.waitForLoadState("domcontentloaded", { timeout: 20_000 }).catch(() => {});
-        if (p === s.pages.admin || p === s.pages.preview) return;
+        if (Object.values(s.pages).includes(p)) return;
         if (!this.onSite(s, p.url())) { await p.close().catch(() => {}); s.leftSite = hostOf(p.url()); return; }
-        const old = s.pages.preview;
-        this.wire(s, p, "preview");
-        s.pages.preview = p;
-        if (s.device !== "desktop") await p.setViewportSize(DEVICES[s.device]).catch(() => {});
-        if (old && old !== p) await old.close().catch(() => {});
-        this.switchTo(s, "preview");
+        const id = `t${++s.seq}`;
+        this.wire(s, p, id);
+        s.pages[id] = p; s.order.push(id);
+        await p.setViewportSize(s.device !== "desktop" ? DEVICES[s.device] : s.view).catch(() => {});
+        this.switchTo(s, id);
       })();
     });
     // Panes that were already watching this chat join the new browser.
@@ -534,8 +599,14 @@ class WpAdminManager {
       for (const [ref, fr] of s.frames) if (fr.page() === p && (fr === f || fr.parentFrame() === f || fr.isDetached())) s.frames.delete(ref);
       void p.title().catch(() => "").then((title) => this.emit(s, { type: "url", url: cleanAdminUrl(u), title, tab }));
     });
-    p.on("load", () => { void p.title().catch(() => "").then((title) => this.emit(s, { type: "url", url: cleanAdminUrl(p.url()), title, tab })); });
-    p.on("close", () => { if (s.pages[tab] === p) { s.pages[tab] = null; if (s.active === tab) this.switchTo(s, "admin"); else this.emit(s, { type: "tab", active: s.active, tabs: this.tabs(s), device: s.device, ...this.size(s, s.active) }); } });
+    p.on("load", () => { void p.title().catch(() => "").then((title) => { s.titles[tab] = title; this.emit(s, { type: "url", url: cleanAdminUrl(p.url()), title, tab }); this.emit(s, this.tabMsg(s)); }); });
+    p.on("close", () => {
+      if (s.pages[tab] !== p) return;
+      s.pages[tab] = null; s.order = s.order.filter((t) => t !== tab); delete s.titles[tab];
+      if (s.closed) return;
+      if (s.active === tab) { const next = this.tabs(s).at(-1); if (next) this.switchTo(s, next); else this.emit(s, this.tabMsg(s)); }
+      else this.emit(s, this.tabMsg(s));
+    });
   }
 
   private async pageFor(s: Session, tab: WpTab): Promise<Page> {
@@ -546,7 +617,8 @@ class WpAdminManager {
     try { p = await s.ctx.newPage(); } finally { s.opening--; }
     this.wire(s, p, tab);
     s.pages[tab] = p;
-    if (tab === "preview" && s.device !== "desktop") await p.setViewportSize(DEVICES[s.device]);
+    if (!s.order.includes(tab)) { if (tab === "admin") s.order.unshift(tab); else s.order.push(tab); }
+    await p.setViewportSize(tab !== "admin" && s.device !== "desktop" ? DEVICES[s.device] : s.view).catch(() => {});
     return p;
   }
 
@@ -554,20 +626,19 @@ class WpAdminManager {
     if (!s.pages[tab]) return;
     const changed = s.active !== tab;
     s.active = tab;
-    this.emit(s, { type: "tab", active: tab, tabs: this.tabs(s), device: s.device, ...this.size(s, tab) });
+    this.emit(s, this.tabMsg(s));
     if (s.watchers.size && (changed || !s.cast)) void this.stopCast(s).then(() => this.startCast(s)).catch(() => {});
   }
 
   /** Bring the tab a page belongs to to the front, so the person sees where the assistant acts. */
   private showPage(s: Session, page: Page) {
-    const tab: WpTab = page === s.pages.preview ? "preview" : "admin";
-    if (s.active !== tab) this.switchTo(s, tab);
+    const tab = Object.keys(s.pages).find((t) => s.pages[t] === page);
+    if (tab && s.active !== tab) this.switchTo(s, tab);
   }
 
   private async setDevice(s: Session, device: Device) {
     s.device = device;
-    const p = s.pages.preview;
-    if (p && !p.isClosed()) await p.setViewportSize(device === "desktop" ? ADMIN_SIZE : DEVICES[device]);
+    for (const t of this.tabs(s)) if (t !== "admin") await s.pages[t]!.setViewportSize(device === "desktop" ? s.view : DEVICES[device]).catch(() => {});
   }
 
   /** Navigate, and turn the browser's own failures into something the assistant can act on. */
@@ -620,6 +691,23 @@ class WpAdminManager {
   }
 
   /** Waits while the person has control. true = they had it and returned it, so the page may have changed. */
+  /**
+   * The sign-in form is showing and the person watches: wait (up to 10 minutes) until they have signed in - the tab
+   * leaves wp-login.php - or have taken control and given it back. The assistant never types into the form.
+   */
+  static SIGN_IN_WAIT_MS = Number(process.env.LC_WPADMIN_SIGNIN_WAIT_MS ?? 10 * 60_000);
+  private async waitForSignIn(s: Session, page: Page): Promise<boolean> {
+    const end = Date.now() + WpAdminManager.SIGN_IN_WAIT_MS;
+    let tookOver = false;
+    while (Date.now() < end && !s.closed && !page.isClosed()) {
+      if (s.control === "person") tookOver = true;
+      if (!isLoginScreen(page.url()) && s.control !== "person") return true;
+      if (tookOver && s.control !== "person") return !isLoginScreen(page.url());
+      await sleep(700);
+    }
+    return false;
+  }
+
   private async waitForControl(s: Session): Promise<boolean> {
     if (s.control !== "person" || !s.released) return false;
     const r = await Promise.race([s.released.then(() => "back"), sleep(10 * 60_000).then(() => "timeout")]);
@@ -952,7 +1040,7 @@ class WpAdminManager {
   /** A picture of the screen for the model (and the chat). */
   private async look(s: Session): Promise<{ screenshotId?: string; imageForModel?: string; imageCaption?: string }> {
     const id = await this.shot(s.jobId);
-    return id ? { screenshotId: id, imageForModel: id, imageCaption: `The assistant's browser (${s.active === "preview" ? `preview, ${s.device}` : "wp-admin"})` } : {};
+    return id ? { screenshotId: id, imageForModel: id, imageCaption: `The assistant's browser (${s.active === "admin" ? "wp-admin" : `tab ${s.active}, ${s.device}`})` } : {};
   }
 
   /**

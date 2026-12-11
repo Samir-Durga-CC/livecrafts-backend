@@ -31,7 +31,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 /** The chat's own browser (wp-admin and a preview tab), as the browser pane sees it. */
-export type BrowserTab = "admin" | "preview";
+/** A tab of the assistant's browser: "admin", "preview" or "t<n>". */
+export type BrowserTab = string;
+export interface BrowserTabInfo { id: BrowserTab; title: string; url: string }
 export interface BrowserStatus { open: boolean; tab?: BrowserTab; tabs?: BrowserTab[]; url?: string; title?: string; control?: "assistant" | "person"; width?: number; height?: number }
 /** control = this person may take over; available = the server has a browser at all. */
 export interface SnapElement { x: number; y: number; w: number; h: number; tag: string; label: string; selector: string; text?: string; elementor?: { id: string; type: string; widget?: string } }

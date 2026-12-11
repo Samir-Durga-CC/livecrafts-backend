@@ -805,6 +805,89 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     } : {}),
   };
 
+  // ---- the Health tab's own data and steps: the dashboard and the assistant read and change the same things (the plugin
+  // list, the speed runs of the home page), so whatever these tools do shows on the dashboard as soon as they finish.
+  const home = extras.siteUrl || bridge.homeUrl;
+  const scoreOf = (run: any, d: SpeedDevice) => run?.reports?.find((r: any) => r.device === d)?.scores?.performance ?? null;
+  const speedNow = () => {
+    if (!sp || !extras.siteId) return null;
+    const done = sp.history(extras.siteId, home, 20).filter((r) => r.status === "done");
+    return { latest: done[0] ?? null, before: done[1] ?? null, runs: done.length,
+      history: done.slice(0, 8).map((r) => ({ reportId: r.id, at: r.finishedAt ?? r.startedAt, phone: scoreOf(r, "mobile"), desktop: scoreOf(r, "desktop") })) };
+  };
+  const pluginsNow = async (refresh: boolean) => {
+    const r = await bridge.plugins(refresh);
+    const outdated = r.plugins.filter((p) => p.update && !p.self);
+    return { canModify: r.canModify, blocked: r.blocked || undefined, total: r.plugins.length, wp: r.wp, php: r.php,
+      outdated: outdated.map((p) => ({ plugin: p.plugin, name: p.name, from: p.version, to: p.update!.version, compatible: p.update!.compatible, active: p.active, dbHeavy: p.dbHeavy || undefined })) };
+  };
+  const findings = (plugins: Awaited<ReturnType<typeof pluginsNow>> | null, latest: any) => {
+    const out: Array<{ impact: "high" | "medium" | "low"; what: string; fix: string }> = [];
+    for (const r of (latest?.reports ?? []).sort((a: any) => (a.device === "mobile" ? -1 : 1))) {
+      for (const f of (r.fixes ?? []).filter((x: any) => x.savingsMs > 0 || x.category === "performance").slice(0, 4)) {
+        out.push({ impact: f.savingsMs >= 1000 || f.savingsCls >= 0.1 ? "high" : f.savingsMs >= 300 ? "medium" : "low", what: `${f.title} (${r.device})`, fix: f.assistantCanFix ? "you can fix it as a draft" : "needs a plugin or hosting setting" });
+      }
+    }
+    if (plugins?.outdated.length) out.push({ impact: plugins.outdated.length >= 4 ? "high" : "medium", what: `${plugins.outdated.length} plugin(s) behind on updates`, fix: "update_plugins" });
+    const rank = { high: 0, medium: 1, low: 2 } as const;
+    return out.sort((a, b) => rank[a.impact] - rank[b.impact]).slice(0, 8);
+  };
+  const healthTools = {
+    site_health: tool({
+      description: "The Health tab's data, exactly as the person sees it: phone and desktop speed now and at the check before, the speed history, plugins waiting for an update, and the findings ranked by impact. " +
+        "Use it (not hosting tools) for any question about the site's health, speed or plugins. Free and instant: it runs nothing new.",
+      inputSchema: z.object({ refresh: z.boolean().default(false).describe("Ask WordPress.org again for plugin updates") }),
+      execute: async ({ refresh }) => safe(async () => {
+        const [plugins, speed] = [await pluginsNow(!!refresh).catch((e) => ({ error: (e as Error).message }) as any), speedNow()];
+        return { ok: true, plugins, speed: speed && { runs: speed.runs, now: speed.latest && { reportId: speed.latest.id, phone: scoreOf(speed.latest, "mobile"), desktop: scoreOf(speed.latest, "desktop") },
+          before: speed.before && { reportId: speed.before.id, phone: scoreOf(speed.before, "mobile"), desktop: scoreOf(speed.before, "desktop") }, history: speed.history },
+          findings: findings(plugins?.error ? null : plugins, speed?.latest), note: "The person sees the same numbers on the Health tab." };
+      }),
+    }),
+    ...(sp && extras.siteId ? {
+      health_cycle: tool({
+        description: "The Health tab's end-to-end cycle, in two calls. step 'check': test the home page's speed (phone + desktop) and read the plugins - the BEFORE, saved to the dashboard's history - and get the findings ranked by impact. " +
+          "Then fix (update_plugins for outdated plugins; drafts for speed fixes the person approves). Then step 'recheck' with the beforeReportId: test again and get the before / after comparison. " +
+          "Every step shows on the Health tab as it finishes. Use this for 'check my site', 'health check', 'fix and compare' - never hosting tools.",
+        inputSchema: z.object({ step: z.enum(["check", "recheck"]), beforeReportId: z.string().optional().describe("For recheck: the reportId the check step returned") }),
+        execute: async ({ step, beforeReportId }) => safe(async () => {
+          const run = await sp.wait(sp.start(extras.siteId!, home, ["mobile", "desktop"]).id);
+          if (!run || run.status !== "done") return { ok: false, error: run?.error ?? "The speed test did not finish." };
+          const plugins = await pluginsNow(step === "check").catch(() => null);
+          const scores = { phone: scoreOf(run, "mobile"), desktop: scoreOf(run, "desktop") };
+          if (step === "check") {
+            return { ok: true, step, reportId: run.id, scores, plugins, findings: findings(plugins, run),
+              next: "Tell the person the scores and the top findings in a few lines, fix what is safe (ask before anything live), then call health_cycle step 'recheck' with beforeReportId." };
+          }
+          const before = beforeReportId ? await sp.wait(beforeReportId) : speedNow()?.before ?? undefined;
+          if (!before || before.status !== "done") return { ok: true, step, reportId: run.id, scores, plugins, note: "No earlier check to compare with." };
+          return { ok: true, step, reportId: run.id, beforeReportId: before.id, before: { phone: scoreOf(before, "mobile"), desktop: scoreOf(before, "desktop") }, after: scores, plugins,
+            comparison: compareRuns(before, run), next: "Show the before / after (show_in_workspace, Health tab) and say in plain words what changed." };
+        }),
+      }),
+    } : {}),
+    ...(fullAccess ? {
+      update_plugins: tool({
+        description: "LIVE AT ONCE: update several plugins, one at a time - the same safe update the Health tab's Update button runs (backup first, homepage + wp-admin check after, automatic rollback). " +
+          "Stops at the first that rolls back. Leave plugins empty to update every outdated one marked compatible. Needs approval.",
+        inputSchema: z.object({ plugins: z.array(z.string().min(3).max(200)).max(30).default([]) }),
+        execute: async ({ plugins }) => safe(async () => {
+          let list = plugins ?? [];
+          if (!list.length) list = (await pluginsNow(true)).outdated.filter((p) => p.compatible).map((p) => p.plugin);
+          const jobs = pluginJobs();
+          const results: any[] = [];
+          for (const plugin of list) {
+            const j = await jobs.wait(jobs.start(extras.siteId ?? "chat", bridge, plugin).id);
+            const r: any = j?.result;
+            results.push({ plugin, ok: !!r?.ok && !j?.error, from: r?.from, to: r?.to, rolledBack: r?.rolledBack || undefined, error: j?.error ?? (r?.ok ? undefined : r?.message) });
+            if (r?.rolledBack || j?.error) break;
+          }
+          return { ok: results.every((x) => x.ok), updated: results.filter((x) => x.ok && !x.rolledBack).length, results, note: "The Health tab's plugin list shows this already." };
+        }),
+      }),
+    } : {}),
+  };
+
   const sf = extras.siteFiles;
   const fileTools = sf ? {
     list_files: tool({
@@ -1326,7 +1409,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   } : {};
 
   const screenTools = workspaceTools({ siteUrl: extras.siteUrl || bridge.homeUrl, speed: extras.speed });
-  return inOrder({ ...(extras.extraTools ?? {}), ...screenTools, ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
+  return inOrder({ ...(extras.extraTools ?? {}), ...screenTools, ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...healthTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
 }
 
 /**
@@ -1365,7 +1448,7 @@ export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOO
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
 ] as const;
 
 /** Tools that change the site (they create history entries). */

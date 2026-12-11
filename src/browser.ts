@@ -7,7 +7,7 @@ import { assertPublic } from "./net.js";
 import { newId } from "./store.js";
 import { connector } from "./connector.js";
 import { measureComponent, type ComponentReport } from "./library/check.js";
-import { ensureSteelSession, getSteelSession, releaseSteelSession } from "./steel.js";
+import { ensureSteelSession, getSteelSession, releaseSteelSession, steelConfig } from "./steel.js";
 
 /**
  * A real browser for the agent (headless Edge/Chrome already on the machine via playwright-core - no download).
@@ -42,8 +42,20 @@ class NoLocalBrowserError extends Error {
   }
 }
 
+/** The shared Steel session that stands in for a local browser on a host without one (Hostinger). */
+const STEEL_SHARED = "shared-browser";
+async function viaSteel(): Promise<Browser | null> {
+  if (!steelConfig().configured) return null;
+  const st = await ensureSteelSession(STEEL_SHARED, { width: 1280, height: 800, timeoutMs: 6 * 60 * 60_000 });
+  if (!st) return null;
+  try { return await chromium.connectOverCDP(st.wsUrl, { timeout: 20_000 }); }
+  catch (e) { await releaseSteelSession(STEEL_SHARED); throw e; }
+}
+
 async function launch(): Promise<Browser> {
   if (process.env.LC_DISABLE_LOCAL_BROWSER === "1") {
+    const b = await viaSteel().catch((e) => { throw new NoLocalBrowserError(`Steel: ${(e as Error).message.split("\n")[0]}`); });
+    if (b) return b;
     throw new NoLocalBrowserError("disabled by LC_DISABLE_LOCAL_BROWSER");
   }
   if (process.env.LC_BROWSER_WS_ENDPOINT) {
@@ -57,6 +69,8 @@ async function launch(): Promise<Browser> {
   tries.push(() => chromium.launch({ channel: "msedge", headless: true, timeout }), () => chromium.launch({ channel: "chrome", headless: true, timeout }), () => chromium.launch({ headless: true, timeout }));
   let last: unknown;
   for (const t of tries) { try { return await t(); } catch (e) { last = e; } }
+  // No browser on this machine: a configured Steel Browser is the browser (one shared session, a context per chat).
+  try { const b = await viaSteel(); if (b) return b; } catch (e) { last = e; }
   // Printed to stdout on purpose: on Hostinger the runtime log is the only place this is visible from outside.
   console.log(`[browser pid ${process.pid}] no local browser (${String((last as Error)?.message ?? last).split("\n")[0].slice(0, 160)}); connector connected=${connector.connected()} hasBrowser=${connector.hasBrowser()}`);
   throw new NoLocalBrowserError(String((last as Error)?.message ?? last).split("\n")[0]);
@@ -65,7 +79,7 @@ async function launch(): Promise<Browser> {
 export async function getBrowser() {
   if (!browserP) browserP = launch().catch((e) => { browserP = null; throw e; });
   const b = await browserP;
-  if (!b.isConnected()) { browserP = null; return getBrowser(); }
+  if (!b.isConnected()) { browserP = null; await releaseSteelSession(STEEL_SHARED); return getBrowser(); }
   return b;
 }
 
