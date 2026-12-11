@@ -1297,6 +1297,8 @@ export function browserState() {
   if (browserOk === false && !checking && Date.now() - checkedAt > 120_000) void checkBrowser();
   return browserOk;
 }
+/** Set the state without starting a browser (Steel answered, or did not). */
+export function markBrowser(ok: boolean, why = ""): boolean { browserOk = ok; browserErr = ok ? "" : why; checkedAt = Date.now(); return ok; }
 /** Why the last check found no browser (keys removed), for the settings page. */
 export function browserError() { return browserOk === false ? browserErr : ""; }
 export function checkBrowser(): Promise<boolean> {

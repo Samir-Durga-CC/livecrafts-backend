@@ -44,12 +44,16 @@ class NoLocalBrowserError extends Error {
 
 /** The shared Steel session that stands in for a local browser on a host without one (Hostinger). */
 const STEEL_SHARED = "shared-browser";
+/** The Steel the shared session was made on, so it is released there even after the settings changed. */
+let steelFrom: ReturnType<typeof steelConfig> | null = null;
 async function viaSteel(): Promise<Browser | null> {
-  if (!steelConfig().configured) return null;
+  const cfg = steelConfig();
+  if (!cfg.configured) return null;
   const st = await ensureSteelSession(STEEL_SHARED, { width: 1280, height: 800, timeoutMs: 6 * 60 * 60_000 });
   if (!st) return null;
+  steelFrom = cfg;
   try { return await chromium.connectOverCDP(st.wsUrl, { timeout: 20_000 }); }
-  catch (e) { await releaseSteelSession(STEEL_SHARED); throw e; }
+  catch (e) { await releaseSteelSession(STEEL_SHARED, cfg); steelFrom = null; throw e; }
 }
 
 async function launch(): Promise<Browser> {
@@ -77,6 +81,9 @@ async function launch(): Promise<Browser> {
 }
 
 export async function getBrowser() {
+  // The Steel settings changed (saved in this process or another one): leave the old Steel, start from the new.
+  const cfg = steelConfig();
+  if (steelFrom && (cfg.apiUrl !== steelFrom.apiUrl || cfg.apiKey !== steelFrom.apiKey)) await closeBrowser();
   if (!browserP) browserP = launch().catch((e) => { browserP = null; throw e; });
   const b = await browserP;
   if (!b.isConnected()) { browserP = null; await releaseSteelSession(STEEL_SHARED); return getBrowser(); }
@@ -87,15 +94,15 @@ export async function getBrowser() {
  * The Steel settings changed: close the browser that came from the old Steel and release its session there (a cloud
  * session left open is billed until it times out). The next use starts one from the new settings.
  */
-export async function switchSteel(old: { apiUrl: string; apiKey: string; configured: boolean }) {
-  if (!getSteelSession(STEEL_SHARED)) return;
-  await closeBrowser();
-  await releaseSteelSession(STEEL_SHARED, old);
+export async function switchSteel() {
+  if (steelFrom) await closeBrowser();
 }
 
 export async function closeBrowser() {
   contexts.clear(); // closing the browser closes its contexts; the map must not outlive it
   if (browserP) { const b = await browserP.catch(() => null); browserP = null; await b?.close().catch(() => {}); }
+  // A Steel session is billed until it is released or times out: release it where it was made.
+  if (steelFrom) { const from = steelFrom; steelFrom = null; await releaseSteelSession(STEEL_SHARED, from); }
 }
 
 export const DEVICES = { desktop: { width: 1366, height: 850 }, tablet: { width: 820, height: 1180 }, mobile: { width: 390, height: 844 } } as const;

@@ -54,7 +54,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
 import { steelConfig, steelHealth } from "./steel.js";
-import { browserError, browserState, checkBrowser, scrub, wpAdmin } from "./wpadmin.js";
+import { browserError, browserState, checkBrowser, markBrowser, scrub, wpAdmin } from "./wpadmin.js";
 import { snapshotPage } from "./browser.js";
 import { fitFromDesign } from "./library/templates.js";
 import { speak, siteWordsFromMap, transcribe, voiceInfo } from "./voice.js";
@@ -731,7 +731,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           ...(b.solveCaptcha !== undefined ? { solveCaptcha: Boolean(b.solveCaptcha) } : {}),
         });
         const after = steelConfig();
-        if (before.apiUrl !== after.apiUrl || before.apiKey !== after.apiKey) { await wpAdmin.closeAll(); await switchSteel(before); }
+        if (before.apiUrl !== after.apiUrl || before.apiKey !== after.apiKey) { await wpAdmin.closeAll(); await switchSteel(); }
         const steel = await steelHealth();
         // New settings: look for a browser again now, and say whether one starts.
         const browser = steel.connected ? await checkBrowser() : browserState();
@@ -1318,7 +1318,9 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
   process.on("SIGINT", shutdown);
   // Can this machine run a browser at all? (The Hostinger-hosted backend cannot: the assistant then gets no wp-admin
   // browser tools.) Checked once, a moment after start, so starting is not slowed down.
-  setTimeout(() => { void checkBrowser().then((ok) => log(ok ? "info" : "warn", ok ? "browser ready" : "no browser on this server: wp-admin browser, screenshots and visual checks are off", {})); }, 3000).unref();
+  // With Steel configured, only its connection is checked: a Steel browser costs while it is open, so it starts when
+  // something needs it.
+  setTimeout(() => { void (steelConfig().configured ? steelHealth().then((h) => markBrowser(h.connected, h.error ?? "")) : checkBrowser()).then((ok) => log(ok ? "info" : "warn", ok ? "browser ready" : "no browser on this server: wp-admin browser, screenshots and visual checks are off", {})); }, 3000).unref();
   // A crash is written to data/backend-errors.log (the window may be closed before anyone reads it). A failed promise
   // nobody waited for (e.g. a browser that could not be cleaned up) is logged but does not stop the backend.
   const crashLog = (kind: string, e: unknown) => {
