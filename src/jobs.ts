@@ -839,6 +839,7 @@ function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | 
   if (tool === "edit_file" || tool === "restore_file" || tool === "create_file") return { path: v.path, backupId: v.backupId, verifiedLive: v.verifiedLive, created: v.created };
   if (tool === "create_page" || tool === "create_post" || tool === "edit_post_content" || tool === "set_post_status") return { id: v.id, link: v.link, status: v.status };
   if (tool === "upload_media_from_chat" || tool === "upload_media_from_url" || tool === "generate_image") return { mediaId: v.id, url: v.url };
+  if (tool === "optimize_image") return { mediaId: v.id, url: v.url, summary: v.summary ?? v.note, changed: v.changed };
   if (tool === "view_image" && v.fileId) return { fileId: v.fileId };
   if (tool === "create_menu" || tool === "add_menu_item") return { menuId: v.menuId, itemId: v.itemId };
   if (tool === "wp_admin_open" || tool === "wp_admin_act" || tool === "wp_admin_save") {

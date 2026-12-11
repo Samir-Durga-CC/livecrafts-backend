@@ -669,7 +669,7 @@ export default function App() {
  * with (frames as it works); "wp-admin" is its signed-in admin browser, which the person can take over.
  */
 /** Agent tools whose results change what the Health tab shows. */
-const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "list_plugins"]);
+const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "mark_finding", "list_plugins"]);
 
 function AgentBrowser({ jobId, site, ctxPage, reloadKey, navigate, frames, working, waiting, onDriver }: {
   jobId: string; site?: Site; ctxPage?: string; reloadKey: number; navigate?: { url: string; n: number }; frames: BrowserFrame[]; working: boolean; waiting: boolean;

@@ -243,6 +243,10 @@ export class Bridge {
   terms(taxonomy: string, search?: string) {
     return this.request<any[]>("GET", `wp/v2/${taxonomy}`, { query: { per_page: 100, search, orderby: "count", order: "desc", hide_empty: "false", _fields: "id,name,slug,count,parent" } });
   }
+  /** One Media Library item (its original file's URL, size, alt). */
+  mediaItem(id: number) {
+    return this.request<any>("GET", `wp/v2/media/${id}`, { query: { _fields: "id,source_url,alt_text,title,mime_type,media_details" } });
+  }
   /** Images in the Media Library, newest first. */
   mediaList(search?: string, page = 1) {
     return this.request<any[]>("GET", "wp/v2/media", { query: { media_type: "image", per_page: 24, page, search, _fields: "id,source_url,alt_text,title,media_details,date" } });
@@ -257,7 +261,8 @@ export class Bridge {
 
   async uploadMedia(buf: Buffer, filename: string, mime: string, title?: string, alt?: string) {
     // Images are stored as WebP (smaller, faster pages); the original is uploaded when conversion is not possible.
-    const webp = await import("./browser.js").then((m) => m.toWebp(buf, mime)).catch(() => null);
+    const webp = (await import("./imageOptimize.js").then((m) => m.toWebpQuick(buf, mime)).catch(() => null))
+      ?? (await import("./browser.js").then((m) => m.toWebp(buf, mime)).catch(() => null));
     if (webp) { buf = webp; mime = "image/webp"; filename = filename.replace(/.[A-Za-z0-9]+$/, "") + ".webp"; }
     const safe = filename.replace(/[^A-Za-z0-9._-]/g, "_");
     const media = await this.request("POST", "wp/v2/media", { body: buf, headers: { "Content-Type": mime, "Content-Disposition": `attachment; filename="${safe}"` } });

@@ -52,7 +52,7 @@ export function toBlocks(items: TimelineItem[]): Block[] {
 // ---------------------------------------------------------------- the "Changes" side panel: one entry per requested write
 /** Tools that change the site (drafts, except theme files) - each one needs approval. */
 export const WRITE_TOOLS = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "revert_change", "place_component", "upload_media_from_chat", "upload_media_from_url", "edit_file", "create_file", "restore_file",
+  "make_change", "create_page", "create_blog_post", "generate_image", "revert_change", "place_component", "upload_media_from_chat", "optimize_image", "upload_media_from_url", "edit_file", "create_file", "restore_file",
   "wp_admin_save",
 ];
 
@@ -72,6 +72,7 @@ function changeFor(it: Extract<TimelineItem, { kind: "approval" }>): Change {
     case "set_content":
       return { ...base, icon: /image|photo|picture/i.test(String(i.reason ?? "")) ? "image" : /link|url/i.test(String(i.target ?? "") + String(i.reason ?? "")) ? "link" : "text", title: reason("Change content"), target: String(i.target ?? ""), from: it.current == null || it.current === "" ? "(empty)" : String(it.current), to: String(i.value ?? "") };
     case "upload_media_from_chat": return { ...base, icon: "image", title: "Upload image to the Media Library", target: String(i.fileId ?? ""), to: String(i.title ?? "") };
+    case "optimize_image": return { ...base, icon: "image", title: reason(`Make a smaller ${String(i.format ?? "webp").toUpperCase()} copy of an image`), target: i.mediaId ? `Media #${i.mediaId}, up to ${i.maxWidth ?? 1920} px wide` : short(i.url, 80) };
     case "upload_media_from_url": return { ...base, icon: "image", title: reason("Import an image to the Media Library"), target: short(i.url, 80) };
     case "undo_last_change": return { ...base, icon: "undo", title: "Undo the last change", target: `page #${i.postId}` };
     case "edit_file": return { ...base, icon: "code", title: reason("Edit a theme file"), target: String(i.path ?? ""), from: short(i.find), to: short(i.replace) };

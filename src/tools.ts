@@ -17,6 +17,16 @@ import { MOCKUP_PRESETS, renderStudioMockup } from "./mockups.js";
 import { runSubagentTask, runSubagentsBatch } from "./subagents.js";
 import { notRun, type Verifier } from "./verify.js";
 import { downloadImage, webSearch } from "./net.js";
+import { kb, optimizeImage } from "./imageOptimize.js";
+import { healthFindings } from "./shared/healthFindings.js";
+
+/** Can this server run a shell at all? Asked once (a hosted plan may have no usable bash). */
+let shellOk: Promise<boolean> | null = null;
+function localShellWorks(): Promise<boolean> {
+  if (process.env.LC_LOCAL_SHELL === "0") return Promise.resolve(false);
+  shellOk ??= execFileAsync("/bin/bash", ["-lc", "echo ok"], { timeout: 5000 }).then((r) => r.stdout.trim() === "ok").catch(() => false);
+  return shellOk;
+}
 import type { Skills } from "./skills.js";
 import { makeComponentTools } from "./componentTools.js";
 import { generateImage, geminiImage, imageEditAvailable, imagesAvailable, type ImageShape, type InputImage } from "./images.js";
@@ -667,6 +677,46 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         return { ok: true, source: img.finalUrl, fileId: saved.id, ...(await bridge.uploadMedia(img.buf, img.filename, img.mime, title, alt)) };
       }),
     }),
+    optimize_image: tool({
+      description: "Make an image smaller so pages load faster: shrink it to maxWidth (never enlarges) and convert it to WebP " +
+        "(or AVIF / JPEG), then add the result to the Media Library as a NEW item - the original is never changed. Give mediaId " +
+        "(from find_media) or url (an image on this site or the web). Returns the size before and after and the new media id + url; " +
+        "then put the new image where the old one was with the usual edit tools (as a draft). Use this for any 'compress / resize / " +
+        "convert to WebP' request - never a shell command. Hero / full-width images: maxWidth 1920; content images: 1200. Needs approval.",
+      inputSchema: z.object({
+        mediaId: z.number().int().positive().optional(),
+        url: z.string().url().optional(),
+        maxWidth: z.number().int().min(64).max(4000).default(1920),
+        quality: z.number().int().min(30).max(95).default(80),
+        format: z.enum(["webp", "avif", "jpeg"]).default("webp"),
+        alt: z.string().max(200).optional().describe("Alt text for the new image (default: the original's)"),
+        reason: reasonSchema,
+      }),
+      execute: async ({ mediaId, url, maxWidth, quality, format, alt }) => safe(async () => {
+        let src = url, origAlt = "", title = "";
+        if (mediaId) {
+          const m = await bridge.mediaItem(mediaId);
+          src = m.source_url; origAlt = m.alt_text || ""; title = m?.title?.rendered || "";
+        }
+        if (!src) throw new Error("Give mediaId (from find_media) or url.");
+        const img = await downloadImage(src, fetchOpts);
+        const r = await optimizeImage(img.buf, { maxWidth, quality, format });
+        if (!r.smaller) {
+          return { ok: true, changed: false, before: r.before, after: r.after,
+            note: `Not uploaded: the ${format.toUpperCase()} version (${kb(r.after.bytes)}) is not smaller than the original (${kb(r.before.bytes)}). Try a smaller maxWidth or a lower quality.` };
+        }
+        const base = (img.filename || "image").replace(/\.[A-Za-z0-9]+$/, "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 60);
+        const filename = `${base}-${r.after.width}w.${r.ext}`;
+        const up = await bridge.uploadMedia(r.buf, filename, r.mime, title || undefined, alt ?? (origAlt || undefined));
+        const saved = Math.round((1 - r.after.bytes / r.before.bytes) * 100);
+        return {
+          ok: true, changed: true, ...up, original: { mediaId, url: src },
+          before: r.before, after: r.after,
+          summary: `${r.before.width}x${r.before.height} ${r.before.format}, ${kb(r.before.bytes)} -> ${r.after.width}x${r.after.height} ${format}, ${kb(r.after.bytes)} (${saved}% smaller).`,
+          next: "The original is unchanged. Swap the new image into the page (as a draft) where the old one is used.",
+        };
+      }),
+    }),
     view_image: tool({
       description: "LOOK at an image - you see it right after this call. Read-only. Either `url`: a public web address (a design reference, an image on the site), " +
         "or `id`: an image you saw earlier in this chat (file_... / shot_...; older pictures are not re-sent, only named, so ask for one again this way).",
@@ -821,16 +871,10 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     return { canModify: r.canModify, blocked: r.blocked || undefined, total: r.plugins.length, wp: r.wp, php: r.php,
       outdated: outdated.map((p) => ({ plugin: p.plugin, name: p.name, from: p.version, to: p.update!.version, compatible: p.update!.compatible, active: p.active, dbHeavy: p.dbHeavy || undefined })) };
   };
+  // The SAME list as the Health tab (src/shared/healthFindings.ts): same items, same count, same marks.
   const findings = (plugins: Awaited<ReturnType<typeof pluginsNow>> | null, latest: any) => {
-    const out: Array<{ impact: "high" | "medium" | "low"; what: string; fix: string }> = [];
-    for (const r of (latest?.reports ?? []).sort((a: any) => (a.device === "mobile" ? -1 : 1))) {
-      for (const f of (r.fixes ?? []).filter((x: any) => x.savingsMs > 0 || x.category === "performance").slice(0, 4)) {
-        out.push({ impact: f.savingsMs >= 1000 || f.savingsCls >= 0.1 ? "high" : f.savingsMs >= 300 ? "medium" : "low", what: `${f.title} (${r.device})`, fix: f.assistantCanFix ? "you can fix it as a draft" : "needs a plugin or hosting setting" });
-      }
-    }
-    if (plugins?.outdated.length) out.push({ impact: plugins.outdated.length >= 4 ? "high" : "medium", what: `${plugins.outdated.length} plugin(s) behind on updates`, fix: "update_plugins" });
-    const rank = { high: 0, medium: 1, low: 2 } as const;
-    return out.sort((a, b) => rank[a.impact] - rank[b.impact]).slice(0, 8);
+    const list = healthFindings(latest, plugins?.outdated?.map((p) => ({ name: p.name, version: p.from, update: { version: p.to, compatible: p.compatible } })) ?? null);
+    return { count: list.length, items: list.map((f) => ({ key: f.key, impact: f.impact, status: f.status, title: f.title, detail: f.detail })) };
   };
   const healthTools = {
     site_health: tool({
@@ -841,7 +885,25 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         const [plugins, speed] = [await pluginsNow(!!refresh).catch((e) => ({ error: (e as Error).message }) as any), speedNow()];
         return { ok: true, plugins, speed: speed && { runs: speed.runs, now: speed.latest && { reportId: speed.latest.id, phone: scoreOf(speed.latest, "mobile"), desktop: scoreOf(speed.latest, "desktop") },
           before: speed.before && { reportId: speed.before.id, phone: scoreOf(speed.before, "mobile"), desktop: scoreOf(speed.before, "desktop") }, history: speed.history },
-          findings: findings(plugins?.error ? null : plugins, speed?.latest), note: "The person sees the same numbers on the Health tab." };
+          findings: findings(plugins?.error ? null : plugins, speed?.latest),
+          note: "The person sees exactly this list and count on the Health tab. When you fixed one, mark it with mark_finding so it leaves the list." };
+      }),
+    }),
+    mark_finding: tool({
+      description: "Mark a Health finding (key from site_health / health_cycle findings, e.g. 'speed:render-blocking-insight') after you dealt with it: " +
+        "'fixed' (you changed something for it - the next speed test shows whether it is really gone), 'skipped' (the person decided not to fix it), " +
+        "'progress' (you are working on it now) or 'open' (undo). The Health tab updates at once. Do not mark 'fixed' what you did not change.",
+      inputSchema: z.object({ key: z.string().min(3).max(100), status: z.enum(["fixed", "skipped", "progress", "open"]) }),
+      execute: async ({ key, status }) => safe(async () => {
+        const speed = speedNow();
+        if (!sp || !speed?.latest) return { ok: false, error: "There is no speed report to mark findings in." };
+        const f = healthFindings(speed.latest, null).find((x) => x.key === key)
+          ?? (status === "open" ? { markKeys: key === "a11y" ? ["mobile:a11y"] : ["mobile", "desktop"].map((d) => `${d}:${key.replace(/^speed:/, "")}`) } : undefined);
+        if (!f?.markKeys?.length) return { ok: false, error: `No open finding "${key}". Plugin updates leave the list by themselves once updated.` };
+        let n = 0;
+        for (const k of f.markKeys) if (sp.markFix(speed.latest.id, k, status === "open" ? null : { status })) n++;
+        const left = healthFindings(sp.get(speed.latest.id), null).length;
+        return { ok: n > 0, key, status, speedFindingsLeft: left };
       }),
     }),
     ...(sp && extras.siteId ? {
@@ -1211,6 +1273,11 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         inputSchema: z.object({ command: z.string().min(1).max(4000), timeoutSec: z.number().int().min(1).max(120).default(60), reason: reasonSchema }),
         execute: async ({ command, timeoutSec }) => safe(async () => {
           const siteFolder = (extras.siteId || "default").replace(/[^a-zA-Z0-9._-]/g, "_");
+          if (!(await localShellWorks())) {
+            return { ok: false, exitCode: 127, stdout: "", stderr: "",
+              note: "No shell is available: this server cannot run commands. Do not retry. " +
+                "Use a dedicated tool if one fits (optimize_image for images) and tell the person this server has no shell." };
+          }
           const cwd = path.join(config.dataDir, "scratch", siteFolder);
           fs.mkdirSync(cwd, { recursive: true });
           const clipOut = (s: string) => s.length > 12_000 ? `${s.slice(0, 12_000)}\n...(truncated ${s.length - 12_000} chars)` : s;
@@ -1362,7 +1429,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     });
     const allowed: Record<string, any> = {};
     for (const [k, v] of Object.entries(raw)) {
-      if (!WRITE_TOOLS.has(k) && k !== "ask_person" && k !== "offer_layouts" && k !== "propose_plan" && k !== "upload_media_from_chat" && k !== "upload_media_from_url") {
+      if (!WRITE_TOOLS.has(k) && k !== "ask_person" && k !== "offer_layouts" && k !== "propose_plan" && k !== "upload_media_from_chat" && k !== "upload_media_from_url" && k !== "optimize_image") {
         allowed[k] = v;
       }
     }
@@ -1448,7 +1515,7 @@ export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOO
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
 ] as const;
 
 /** Tools that change the site (they create history entries). */

@@ -6,17 +6,10 @@ import { PHASE_TEXT, updatable, type PluginInfo, type PluginList } from "../plug
 import { RATING_LABEL, reportHtml, savingsLabel, scoreTone, whenLabel, type SpeedFix, type SpeedReport, type SpeedRun, type SpeedRunSummary } from "../speed";
 import { CycleStrip, HistoryTable, Kpi, SpeedChart, pointsOf } from "./HealthViz";
 import type { Site, SiteStatus } from "../types";
+import { healthFindings, type Finding } from "../../../src/shared/healthFindings";
 
-/** One finding the person can act on, ranked by what it costs the site. */
-export interface Suggestion {
-  key: string;
-  title: string;
-  detail: string;
-  impact: "high" | "medium" | "low";
-  /** What "Fix with Livecrafts" sends. */
-  prompt: string;
-  source: "speed" | "plugin" | "stack";
-}
+/** One finding the person can act on - the same list the agent's site_health returns (src/shared/healthFindings.ts). */
+export type Suggestion = Finding;
 
 export interface HealthData {
   status: SiteStatus | null;
@@ -48,48 +41,9 @@ function clip(text: string, max: number): string {
   return stop > max * 0.5 ? cut.slice(0, stop + 1) : cut.slice(0, cut.lastIndexOf(" ")) + "…";
 }
 
-function fixImpact(f: SpeedFix): Suggestion["impact"] {
-  if (f.savingsMs >= 1000 || f.savingsCls >= 0.1) return "high";
-  if (f.savingsMs >= 300 || f.savingsBytes >= 150_000 || f.savingsCls >= 0.03) return "medium";
-  return "low";
-}
-
-/** Every finding, ranked: speed fixes by the time they cost (phone first), then plugin updates, then the stack. */
+/** Every open finding, ranked - one definition shared with the agent, so the badge and the agent agree. */
 export function suggestionsOf(d: HealthData): Suggestion[] {
-  const out: Suggestion[] = [];
-  const reports = [...(d.run?.reports ?? [])].sort((a) => (a.device === "mobile" ? -1 : 1));
-  const seen = new Set<string>();
-  for (const r of reports) {
-    for (const f of r.fixes.filter((x) => x.category === "performance" || x.savingsMs > 0)) {
-      if (seen.has(f.id)) continue;
-      seen.add(f.id);
-      const saving = savingsLabel(f);
-      const plain = f.detail.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
-      out.push({
-        key: `speed:${f.id}`, source: "speed", impact: fixImpact(f), title: f.title,
-        detail: `${clip(plain, 160)}${saving ? ` Saves about ${saving.replace("−", "")} on ${r.device === "mobile" ? "a phone" : "desktop"}.` : ""}`,
-        prompt: f.prompt || `Fix this PageSpeed finding on ${r.url} (${r.device}): ${f.title}. ${f.detail}`,
-      });
-    }
-  }
-  const old = (d.plugins?.plugins ?? []).filter((p) => p.update && !p.self);
-  if (old.length) {
-    const risky = old.filter((p) => p.update && !p.update.compatible);
-    out.push({
-      key: "plugins", source: "plugin", impact: old.length >= 4 ? "high" : "medium",
-      title: `${old.length} plugin${old.length === 1 ? "" : "s"} behind on updates`,
-      detail: `${old.slice(0, 3).map((p) => p.name).join(", ")}${old.length > 3 ? ` and ${old.length - 3} more` : ""}. Each update keeps a backup and rolls back by itself if the site breaks.${risky.length ? ` ${risky.length} not marked compatible with this WordPress.` : ""}`,
-      prompt: `Update the outdated plugins safely, one at a time, with a backup and a check after each: ${old.map((p) => `${p.name} ${p.version} -> ${p.update!.version}`).join("; ")}. Skip any that are not marked compatible and tell me why.`,
-    });
-  }
-  const access = d.run?.reports.find((r) => r.device === "mobile")?.scores.accessibility;
-  if (access !== null && access !== undefined && access < 90) {
-    out.push({ key: "a11y", source: "speed", impact: access < 70 ? "high" : "medium", title: `Accessibility score is ${access}`,
-      detail: "Missing labels, low contrast or alt text keep some visitors out, and search engines notice.",
-      prompt: "Run the accessibility checks from the latest PageSpeed report and fix what you can as drafts: alt text, labels, contrast. List what needs a person." });
-  }
-  const rank = { high: 0, medium: 1, low: 2 };
-  return out.sort((a, b) => rank[a.impact] - rank[b.impact]);
+  return healthFindings(d.run, d.plugins?.plugins);
 }
 
 /** Load everything the Health tab shows. A first visit with no speed report starts one (both devices). */
@@ -154,7 +108,14 @@ export function useHealth(site: Site | undefined, autoTest: boolean) {
 
   // The assistant changed something the dashboard shows (a plugin update, a speed test): read it again, no skeleton.
   const sync = useCallback(() => load(true, true), [load]);
-  return { data: d, loading, reload: () => load(true), sync, testSpeed };
+  /** Mark a finding in its speed report: "progress" (being fixed), "fixed" / "skipped" (out of the count), "open" (back). */
+  const mark = useCallback(async (f: Suggestion, status: "progress" | "fixed" | "skipped" | "open", jobId?: string) => {
+    if (!site || !f.runId || !f.markKeys?.length) return;
+    let run: SpeedRun | null = null;
+    for (const k of f.markKeys) run = await api.markSpeedFix(site.id, f.runId, k, status, jobId).catch(() => run);
+    if (run && current.current === site.id) setD((x) => (x.run?.id === run!.id ? { ...x, run } : x));
+  }, [site]);
+  return { data: d, loading, reload: () => load(true), sync, testSpeed, mark };
 }
 
 /** What "Run full cycle" asks the assistant: the same tools this page uses, in the same order, saved to its history. */
@@ -171,7 +132,8 @@ export function HealthPane({ site, health, onAsk, busy }: {
   onAsk: (prompt: string) => void;
   busy: boolean;
 }) {
-  const { data: d, loading, reload, testSpeed } = health;
+  const { data: d, loading, reload, testSpeed, mark } = health;
+  const fix = (s: Suggestion) => { void mark(s, "progress"); onAsk(s.prompt); };
   const [updating, setUpdating] = useState<string>("");
   const suggestions = useMemo(() => suggestionsOf(d), [d]);
   const mobile = d.run?.reports.find((r) => r.device === "mobile");
@@ -256,7 +218,7 @@ export function HealthPane({ site, health, onAsk, busy }: {
           <span className="grow" />
           {suggestions.length > 0 && (
             <button type="button" className="btn primary sm" disabled={busy}
-              onClick={() => onAsk(`Fix the top ${Math.min(3, suggestions.length)} findings from the Health tab, one at a time as drafts, and check each:\n${suggestions.slice(0, 3).map((s, i) => `${i + 1}. ${s.title}: ${s.prompt}`).join("\n")}\nWhen done, run pagespeed_report again and show me the before and after.`)}>
+              onClick={() => (suggestions.slice(0, 3).forEach((s) => void mark(s, "progress")), onAsk(`Fix the top ${Math.min(3, suggestions.length)} findings from the Health tab, one at a time as drafts, and check each:\n${suggestions.slice(0, 3).map((s, i) => `${i + 1}. ${s.title}: ${s.prompt}`).join("\n")}\nWhen done, mark each one you fixed (mark_finding), then run health_cycle step 'recheck' and show me the before and after.`))}>
               <Icon.Sparkle size={14} />Fix top {Math.min(3, suggestions.length)}
             </button>
           )}
@@ -272,8 +234,18 @@ export function HealthPane({ site, health, onAsk, busy }: {
                 <b>{s.title}</b>
                 <p>{s.detail}</p>
               </div>
-              <Badge tone={IMPACT_TONE[s.impact]}>{s.impact !== "low" && <Icon.Alert size={12} />}{IMPACT_LABEL[s.impact]}</Badge>
-              <button type="button" className="btn sm" disabled={busy} onClick={() => onAsk(s.prompt)}>Fix with Livecrafts</button>
+              {s.status === "progress"
+                ? <Badge tone="info"><span className="spin" />Being fixed</Badge>
+                : <Badge tone={IMPACT_TONE[s.impact]}>{s.impact !== "low" && <Icon.Alert size={12} />}{IMPACT_LABEL[s.impact]}</Badge>}
+              {s.status === "progress"
+                ? <button type="button" className="btn sm" onClick={() => void mark(s, "fixed")} title="Take it off the list; the next speed test shows whether it is really gone">Done</button>
+                : <button type="button" className="btn sm" disabled={busy} onClick={() => fix(s)}>Fix with Livecrafts</button>}
+              {s.markKeys?.length ? (
+                <button type="button" className="btn ghost sm" onClick={() => void mark(s, s.status === "progress" ? "open" : "skipped")}
+                  title={s.status === "progress" ? "Put it back on the list" : "Not worth fixing on this site: hide it until it changes"}>
+                  {s.status === "progress" ? "Undo" : "Skip"}
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>

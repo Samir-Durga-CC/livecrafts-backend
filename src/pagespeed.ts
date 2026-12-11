@@ -351,6 +351,15 @@ export class SpeedRuns {
       try {
         run.reports = local ? await sequential(devices, one) : await Promise.all(devices.map(one));
         run.status = "done";
+        // What the person chose to skip stays skipped in the next test of the same page (while PageSpeed still reports it);
+        // "fixed" does not carry over: the new test is what says whether it is really gone.
+        const prev = this.history(siteId, url, 5).find((r) => r.id !== run.id && r.status === "done" && r.fixState);
+        const keep: Record<string, FixMark> = {};
+        for (const [k, m] of Object.entries(prev?.fixState ?? {})) {
+          const [dev, fixId] = k.split(":");
+          if (m.status === "skipped" && run.reports.some((r) => r.device === dev && (fixId === "a11y" || r.fixes.some((f) => f.id === fixId)))) keep[k] = m;
+        }
+        if (Object.keys(keep).length) run.fixState = keep;
       } catch (e) {
         run.status = "failed"; run.error = (e as Error).message;
       }
@@ -373,7 +382,8 @@ export class SpeedRuns {
     const run = this.store.get(id);
     if (!run || run.status !== "done") return undefined;
     const [device, fixId] = key.split(":");
-    if (!run.reports.some((r) => r.device === device && r.fixes.some((f) => f.id === fixId))) return undefined;
+    // "a11y" stands for the accessibility score as a whole (the Health tab shows it as one finding).
+    if (!run.reports.some((r) => r.device === device && (fixId === "a11y" || r.fixes.some((f) => f.id === fixId)))) return undefined;
     const state = { ...(run.fixState ?? {}) };
     if (mark) state[key] = { status: mark.status, ...(mark.jobId ? { jobId: mark.jobId } : {}), ...(mark.requestId ? { requestId: mark.requestId } : {}), at: new Date().toISOString() };
     else delete state[key];
