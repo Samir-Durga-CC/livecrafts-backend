@@ -20,6 +20,10 @@ import { log, recordUsage, tokensOf } from "./usage.js";
 import type { ApprovalMode, Job, JobEvent, JobStatus, PendingApproval, Site } from "./types.js";
 import { APPROVAL_MODES } from "./types.js";
 import { WRITE_TOOLS, compactMap } from "./tools.js";
+import { compactMessages, measure } from "./chatContext.js";
+
+/** The system prompt + site context is built inside the agent; for the gauge, its usual size is close enough. */
+const SYSTEM_CHARS_ESTIMATE = 48_000;
 import { decideToolCall } from "./toolGate.js";
 import { runOpenCode, type StartOpenCodeHost } from "./opencode/engine.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
@@ -403,6 +407,28 @@ export class JobRunner {
     job.approvalMode = mode;
     this.emit(job, "status", { status: job.status, approvalMode: mode });
     return job;
+  }
+
+  /** How full this chat's context is (the context card). */
+  context(jobId: string) {
+    const job = this.mustGet(jobId);
+    const model = job.model || config.model;
+    return measure(job.messages, SYSTEM_CHARS_ESTIMATE, model, job.compactedAt);
+  }
+
+  /** Compact the history (not while it is working): older turns keep their words, lose their tool traffic. */
+  compact(jobId: string) {
+    const job = this.mustGet(jobId);
+    if (this.active.has(jobId) || job.status === "running" || job.status === "queued") throw new Error("This chat is still working. Compact it when it has finished.");
+    const before = this.context(jobId);
+    const r = compactMessages(job.messages);
+    if (r.messages === job.messages) return { ...before, compacted: false, note: "Nothing to compact yet: only the last two requests are in this chat." };
+    job.messages = r.messages;
+    job.compactedAt = new Date().toISOString();
+    this.jobs.put(job);
+    const after = this.context(jobId);
+    this.emit(job, "bg_log", { level: "info", message: `Context compacted: about ${before.tokens.toLocaleString("en")} → ${after.tokens.toLocaleString("en")} tokens.` });
+    return { ...after, compacted: true, before: before.tokens };
   }
 
   /** Delete a chat (not while it is working). Changes already made on the site stay. */

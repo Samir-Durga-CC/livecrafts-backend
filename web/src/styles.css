@@ -52,7 +52,7 @@
 .hist.on .hist-main { color: var(--text); font-weight: 500; }
 .hist-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; }
 .pin-btn { opacity: 0; background: none; border: 0; color: var(--faint); padding: 6px 7px; border-radius: 7px; display: grid; }
-.hist:hover .pin-btn, .pin-btn.on { opacity: 1; } .pin-btn.on { color: var(--accent); } .pin-btn:hover { color: var(--text); }
+.hist:hover .pin-btn, .hist:focus-within .pin-btn, .pin-btn.on { opacity: 1; } .del-btn:hover:not(:disabled) { color: var(--danger, #d9534f); } .del-btn:disabled { cursor: not-allowed; } .pin-btn.on { color: var(--accent); } .pin-btn:hover { color: var(--text); }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); flex: none; }
 .dot.completed { background: var(--ok); } .dot.running, .dot.queued { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 .dot.waiting_approval { background: var(--warn); } .dot.failed, .dot.interrupted { background: var(--bad); }

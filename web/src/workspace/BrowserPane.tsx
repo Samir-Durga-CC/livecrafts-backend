@@ -1,3 +1,4 @@
+import { notify } from "../notify";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CompositionEvent, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { ApiError, api, type BrowserStatus, type BrowserTab, type BrowserTabInfo } from "../api";
 import { Icon } from "../icons";
@@ -153,7 +154,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
         case "control": setBy(m.by === "person" ? "person" : "assistant"); break;
         case "state":
           setRun(m.state);
-          if (m.state === "signed-out") setSignedOut(true);
+          if (m.state === "signed-out") { setSignedOut(true); if (m.note === "waiting") notify({ section: "browser", title: "Sign-in needed", body: "Livecrafts is waiting for you to sign in to wp-admin in the Browser tab.", url: `${location.pathname}${location.search.replace(/([?&])tab=[^&]*/, "$1tab=browser")}`, tone: "warn" }); }
           if (m.state === "ready") setSignedOut(false);
           if (m.state === "closed") {
             setOpen(false); setFramed(false); setAct(null); setBy("assistant");

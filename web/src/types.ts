@@ -113,6 +113,8 @@ export interface SubagentRun {
   summary?: string;
   ms?: number;
   toolsUsed?: string[];
+  /** The event seq it started at: the chat shows it under the step that started it. */
+  startSeq?: number;
   logs?: SubagentLog[];
   error?: string;
 }

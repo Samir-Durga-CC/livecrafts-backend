@@ -11,6 +11,8 @@ export interface SidebarProps {
   fullAccess?: boolean; fullAccessSource?: "env" | "saved" | "default"; approvalMode?: string; onToggleFullAccess?: (next: boolean) => void;
   onSelectSite: (id: string) => void; onAddSite: () => void; onManageSites: () => void; onToken: () => void; onIntegrations: () => void;
   onSelectJob: (id: string) => void; onNewChat: () => void; onTogglePin: (id: string) => void; onHide: () => void;
+  /** Delete a chat from the history (asks first). */
+  onDeleteJob?: (id: string) => void;
   /** Who is signed in (null = not known yet / an open local backend). */
   me?: { root: boolean; account: AccountInfo | null } | null;
   onInstructions: () => void; onPassword: () => void; onSignOut: () => void; onJira: () => void;
@@ -34,16 +36,22 @@ const SCROLL_KEY = "lc_sb_scroll";
 const readScroll = () => Number(sessionStorage.getItem(SCROLL_KEY) || 0);
 
 /** One session in the tree. */
-function Session({ j, jobId, titles, pinned, onSelectJob, onTogglePin }: SidebarProps & { j: JobSummary }) {
+function Session({ j, jobId, titles, pinned, onSelectJob, onTogglePin, onDeleteJob }: SidebarProps & { j: JobSummary }) {
   return (
     <div className={`hist ${j.id === jobId ? "on" : ""}`}>
       <Tip content={titleOf(j, titles)} side="right" delay={600}>
         <button type="button" className="hist-main" onClick={() => onSelectJob(j.id)} aria-current={j.id === jobId ? "true" : undefined}>
           <span className={`dot ${j.status}`} />
           <span className="hist-text">{titleOf(j, titles)}</span>
+          {j.id !== jobId && (j.status === "running" || j.status === "queued") && <span className="bg-chip">Background</span>}
+          {j.status === "waiting_approval" && <span className="bg-chip ask">Needs you</span>}
         </button>
       </Tip>
       <button type="button" className={`pin-btn ${pinned.includes(j.id) ? "on" : ""}`} aria-label={pinned.includes(j.id) ? "Unpin" : "Pin"} aria-pressed={pinned.includes(j.id)} onClick={() => onTogglePin(j.id)}><Icon.Pin size={14} /></button>
+      {onDeleteJob && (
+        <button type="button" className="pin-btn del-btn" aria-label={`Delete ${titleOf(j, titles)}`} disabled={j.status === "running" || j.status === "queued"}
+          title={j.status === "running" || j.status === "queued" ? "Stop it first" : "Delete chat"} onClick={() => onDeleteJob(j.id)}><Icon.Trash size={14} /></button>
+      )}
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { fileUrl } from "../api";
 import { Icon } from "../icons";
 import { AskForm, type AskQuestion } from "./AskForm";
 import { LayoutPicker } from "./LayoutPicker";
-import type { TimelineItem } from "../types";
+import type { SubagentRun, TimelineItem } from "../types";
 import { toBlocks, type ToolItem } from "../util";
 import { Markdown } from "./Markdown";
 
@@ -127,8 +127,40 @@ function BlogCard({ item, onOpen, onDeploy }: { item: ToolItem; onOpen?: (url: s
 }
 
 /** One quiet line that summarises what the assistant did ("Read the page · Updated content"), expandable for details. */
-function Activity({ items, onOpen, onDeploy, onBrowser }: { items: ToolItem[]; onOpen?: (url: string) => void; onDeploy?: () => void; onBrowser?: () => void }) {
+/** Helpers working side by side: one card, a row each, live. */
+function HelpersCard({ runs }: { runs: SubagentRun[] }) {
+  const running = runs.filter((r) => r.status === "running").length;
+  const parallel = runs.length > 1;
+  return (
+    <div className={`helpers ${running ? "live" : ""}`} role="group" aria-label={parallel ? "Helpers working in parallel" : "Helper"}>
+      <div className="helpers-head">
+        <span className="helpers-tag">{parallel ? "Parallel" : "Helper"}</span>
+        <b>{parallel ? `${runs.length} helpers` : runs[0].role}</b>
+        <span className="helpers-sub">{running ? `${running} working` : "all finished"}</span>
+      </div>
+      <ul>
+        {runs.map((r) => {
+          const last = r.logs?.[r.logs.length - 1];
+          return (
+            <li key={r.subagentId} className={`helper ${r.status}`}>
+              <span className="helper-ico">{r.status === "running" ? <span className="spin" /> : r.status === "failed" ? <Icon.Close size={12} /> : <Icon.Check size={12} />}</span>
+              <span className="helper-role">{r.role}</span>
+              <span className="helper-now">{r.status === "running" ? (last?.message || r.prompt || "Starting…") : r.status === "failed" ? (r.error || "Stopped") : (r.summary || "Done")}</span>
+              {r.ms ? <span className="helper-ms num">{Math.max(1, Math.round(r.ms / 1000))}s</span> : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: ToolItem[]; onOpen?: (url: string) => void; onDeploy?: () => void; onBrowser?: () => void; subagents?: SubagentRun[] }) {
   const [open, setOpen] = useState(false);
+  // Helpers started by a step of this group (they start after the step does, before the next group's first step).
+  const helperSteps = items.filter((i) => i.tool === "spawn_subagent" || i.tool === "parallel_subagents" || i.tool.endsWith("_task") || i.tool === "task");
+  const firstSeq = items[0]?.seq ?? 0, lastSeq = items[items.length - 1]?.seq ?? 0;
+  const helpers = helperSteps.length ? (subagents ?? []).filter((r) => (r.startSeq ?? 0) >= firstSeq && (r.startSeq ?? 0) <= lastSeq + 500) : [];
   const running = items.find((i) => i.state === "running");
   const failed = items.filter((i) => i.state === "failed").length;
   const labels = [...new Set(items.filter((i) => i.state !== "running").map((i) => DONE[cleanToolName(i.tool)] ?? cleanToolName(i.tool)))];
@@ -142,6 +174,7 @@ function Activity({ items, onOpen, onDeploy, onBrowser }: { items: ToolItem[]; o
   const saves = items.filter((i) => i.tool === "wp_admin_save" && i.state === "ok");
   const inBrowser = items.some((i) => i.tool.startsWith("wp_admin_") && i.state === "running");
   return (
+    <>{helpers.length > 0 && <HelpersCard runs={helpers} />}
     <div className={`activity ${running ? "live" : ""} ${failed ? "has-fail" : ""}`}>
       <button className="act-line" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="act-ico">{running ? <span className="spin" /> : failed ? <Icon.Close size={13} /> : <Icon.Check size={13} />}</span>
@@ -202,7 +235,7 @@ function Activity({ items, onOpen, onDeploy, onBrowser }: { items: ToolItem[]; o
         </div>
       ))}
       {shots.map((s) => <Shot key={s.seq} id={String(s.ui!.screenshotId)} caption={shotCaption(s.ui!, s.tool)} />)}
-    </div>
+    </div></>
   );
 }
 
@@ -380,7 +413,9 @@ function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<TimelineI
   );
 }
 
-export function Transcript({ items, model, busy, working, welcome, spoken, onAnswer, onCopy, onEdit, onRetry, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout }: {
+export function Transcript({ items, model, busy, working, welcome, spoken, onAnswer, onCopy, onEdit, onRetry, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents }: {
+  /** Helpers this chat started (spawn_subagent / parallel_subagents): shown as a card under the step that started them. */
+  subagents?: SubagentRun[];
   items: TimelineItem[]; model: string; busy: boolean; working: boolean; welcome: React.ReactNode; onOpen?: (url: string) => void;
   /** Show the assistant's own browser (the chat page's side panel; the widget has none). */
   onBrowser?: () => void;
@@ -533,7 +568,7 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
                 </div>
               );
             }
-            case "steps": return <Activity key={b.key} items={b.items} onOpen={onOpen} onDeploy={onDeploy} onBrowser={onBrowser} />;
+            case "steps": return <Activity key={b.key} items={b.items} onOpen={onOpen} onDeploy={onDeploy} onBrowser={onBrowser} subagents={subagents} />;
             case "approval": return <Approval key={b.key} item={b.item} busy={busy} onBrowser={onBrowser} onAnswer={(a, r) => onAnswer(b.item.approvalId, a, r)} />;
             case "error": return <div key={b.key} className="banner error">{b.item.text}</div>;
           }

@@ -146,6 +146,8 @@ export const api = {
   siteStatus: (id: string) => request<SiteStatus>("GET", `/sites/${id}/status`),
   assistant: (id: string, fresh = false) => request<AssistantInfo>("GET", `/sites/${id}/assistant${fresh ? "?fresh=1" : ""}`),
   deleteJob: (id: string) => request("DELETE", `/jobs/${id}`),
+  jobContext: (id: string) => request<import("./components/ContextMeter").ChatContext>("GET", `/jobs/${id}/context`),
+  compactJob: (id: string) => request<import("./components/ContextMeter").ChatContext & { compacted: boolean; before?: number; note?: string }>("POST", `/jobs/${id}/compact`),
   setApprovalMode: (jobId: string, mode: ApprovalMode) => request<JobSummary>("PUT", `/jobs/${jobId}/approval-mode`, { mode }),
   revertRequest: (jobId: string, requestId: number) => request<{ ok: boolean; reverted: number }>("POST", `/jobs/${jobId}/requests/${requestId}/revert`),
   changeDiff: (jobId: string, changeId: string) => request<DiffData>("GET", `/jobs/${jobId}/changes/${changeId}/diff`),

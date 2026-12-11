@@ -19,8 +19,12 @@ import { RequestChanges } from "./components/RequestChanges";
 import { ModelPicker, shortLabel } from "./components/ModelPicker";
 import { LiveBrowserPane } from "./components/LiveBrowserPane";
 import { Icon } from "./icons";
-import { Badge, Modal, Segmented, Sheet, Tip, UiRoot, cx, setTheme as saveTheme, toast, useMediaQuery, useTheme } from "./components/ui";
+import { Badge, Modal, confirmAction, Segmented, Sheet, Tip, UiRoot, cx, setTheme as saveTheme, toast, useMediaQuery, useTheme } from "./components/ui";
 import type { SpeedRunSummary } from "./speed";
+import { NotificationBell } from "./components/NotificationBell";
+import { ContextMeter } from "./components/ContextMeter";
+import { markRead, notify, registerServiceWorker, unreadBy, useNotes, type Section } from "./notify";
+import { installApp, isInstalled, toggleFullscreen, useCanInstall } from "./install";
 import type { AccountInfo, Project, ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, Site, SubagentRun, TerminalEntry } from "./types";
 import { WRITE_TOOLS, groupRequests, prefs, titleOf, writeCount, type RequestGroup } from "./util";
 import { BrowserPane } from "./workspace/BrowserPane";
@@ -106,6 +110,7 @@ export default function App() {
   /** Put a tab on screen: in Chat only it opens the split; on a phone it switches to the pane. */
   const showTab = useCallback((t: PaneTab) => {
     setTab(t); setView("work"); setMobilePane(true);
+    if (t === "health" || t === "changes" || t === "browser") markRead(t);
     setLayoutState((cur) => { const next = cur === "chat" ? "split" : cur; prefsWs.setLayout(next); return next; });
   }, [setTab]);
   useEffect(() => { try { localStorage.setItem("lc_device", device); } catch { /* ignore */ } }, [device]);
@@ -196,6 +201,12 @@ export default function App() {
   const ledger = useMemo(() => ledgerFrom(baseLedger, events), [baseLedger, events]);
   const groups = useMemo(() => groupRequests(timeline, ledger, status === "queued" || status === "running"), [timeline, ledger, status]);
   const changeCount = groups.filter((g) => g.changes.length).length;
+  const seenChanges = useRef<number | null>(null);
+  useEffect(() => {
+    const was = seenChanges.current; seenChanges.current = changeCount;
+    if (was !== null && changeCount > was && !(tab === "changes" && !document.hidden && document.hasFocus()) && site)
+      notify({ section: "changes", title: changeCount === 1 ? "A change is ready to review" : `${changeCount} changes are ready to review`, body: site.name, url: linkTo(site.id, jobId || undefined, "changes") });
+  }, [changeCount]); // eslint-disable-line react-hooks/exhaustive-deps
   const reloadKey = useMemo(() => writeCount(timeline) + events.filter((e) => e.type === "change_update").length, [timeline, events]);
   const browserFrames = useMemo<BrowserFrame[]>(() => events.filter((e) => e.type === "browser_frame" && typeof e.data.screenshotId === "string").map((e) => ({
     seq: e.seq, ts: e.ts, screenshotId: e.data.screenshotId, url: String(e.data.url ?? ""), title: e.data.title ? String(e.data.title) : undefined,
@@ -208,11 +219,11 @@ export default function App() {
     for (const e of events) {
       const id = e.data.subagentId ? String(e.data.subagentId) : "";
       if (!id) continue;
-      if (e.type === "subagent_start") map.set(id, { subagentId: id, role: String(e.data.role ?? "Helper"), kind: String(e.data.kind ?? "research"), prompt: e.data.prompt ? String(e.data.prompt) : undefined, status: "running", logs: [] });
+      if (e.type === "subagent_start") map.set(id, { subagentId: id, startSeq: e.seq, role: String(e.data.role ?? "Helper"), kind: String(e.data.kind ?? "research"), prompt: e.data.prompt ? String(e.data.prompt) : undefined, status: "running", logs: [] });
       else if (e.type === "subagent_log") { const cur = map.get(id); if (cur) cur.logs = [...(cur.logs ?? []), { ts: e.ts, level: String(e.data.level ?? "info"), tool: e.data.tool ? String(e.data.tool) : undefined, message: String(e.data.message ?? ""), ms: typeof e.data.ms === "number" ? e.data.ms : undefined }]; }
       else if (e.type === "subagent_end") {
         const prev = map.get(id);
-        map.set(id, { subagentId: id, role: String(e.data.role ?? prev?.role ?? "Helper"), kind: String(e.data.kind ?? prev?.kind ?? "research"), prompt: prev?.prompt,
+        map.set(id, { subagentId: id, startSeq: prev?.startSeq ?? e.seq, role: String(e.data.role ?? prev?.role ?? "Helper"), kind: String(e.data.kind ?? prev?.kind ?? "research"), prompt: prev?.prompt,
           status: e.data.status === "failed" ? "failed" : "completed", summary: e.data.summary ? String(e.data.summary) : undefined, ms: typeof e.data.ms === "number" ? e.data.ms : undefined,
           toolsUsed: Array.isArray(e.data.toolsUsed) ? e.data.toolsUsed : undefined, logs: prev?.logs ?? [], error: e.data.error ? String(e.data.error) : undefined });
       }
@@ -240,6 +251,53 @@ export default function App() {
   const title = job ? titleOf(job, titles) : "New chat";
 
   const healthData = useHealth(site, autoHealth && firstLook.current);
+  const notes = useNotes();
+  const canInstall = useCanInstall();
+
+  // ---- notifications: what changed while the person looked elsewhere (notify.ts). Each section counts its own.
+  const linkTo = (siteId_: string, job?: string, tab_?: string) => `${location.pathname}?site=${siteId_}${job ? `&job=${job}` : ""}${tab_ ? `&tab=${tab_}&layout=split` : ""}`;
+  const seenStatus = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    const prev = seenStatus.current;
+    const next = new Map(jobs.map((j) => [j.id, j.status] as const));
+    seenStatus.current = next;
+    if (!prev) return; // first load: what is already there is not news
+    for (const j of jobs) {
+      const was = prev.get(j.id);
+      if (!was || was === j.status) continue;
+      const name = titles[j.id] || j.prompt.split("\n")[0].slice(0, 60) || "A chat";
+      const looking = j.id === jobId && !document.hidden && document.hasFocus();
+      if (looking) continue; // the person is watching this chat
+      if (j.status === "completed") notify({ section: "chat", title: "Chat finished", body: name, url: linkTo(j.siteId, j.id), tone: "ok" });
+      else if (j.status === "failed") notify({ section: "chat", title: "Chat stopped with a problem", body: name, url: linkTo(j.siteId, j.id), tone: "error" });
+      else if (j.status === "waiting_approval") notify({ section: "chat", title: "Livecrafts needs your OK", body: name, url: linkTo(j.siteId, j.id), tone: "warn" });
+    }
+  }, [jobs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wasTesting = useRef(false);
+  useEffect(() => {
+    const t = healthData.data.testing;
+    if (wasTesting.current && !t && healthData.data.run && site) {
+      const sc = (d: string) => healthData.data.run?.reports.find((r) => r.device === d)?.scores.performance ?? "–";
+      notify({ section: "health", title: "Speed test finished", body: `${site.name}: phone ${sc("mobile")}, desktop ${sc("desktop")}`, url: linkTo(site.id, jobId || undefined, "health"), tone: "ok" });
+    }
+    wasTesting.current = t;
+  }, [healthData.data.testing]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    registerServiceWorker((url) => {
+      const q = new URL(url, location.origin).searchParams;
+      if (q.get("site")) setSiteId(q.get("site")!);
+      if (q.get("job")) setJobId(q.get("job")!);
+      const t = q.get("tab"); if (isPaneTab(t)) showTab(t);
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const openNote = (url?: string, section?: Section) => {
+    if (section) markRead(section);
+    if (!url) return;
+    const q = new URL(url, location.origin).searchParams;
+    if (q.get("site") && q.get("site") !== siteId) setSiteId(q.get("site")!);
+    if (q.get("job")) { setJobId(q.get("job")!); setView("work"); }
+    const t = q.get("tab"); if (isPaneTab(t)) showTab(t);
+  };
   const suggestions = useMemo(() => suggestionsOf(healthData.data), [healthData.data]);
   // The dashboard follows the assistant: when one of the tools it shares with the Health tab finishes (a plugin update,
   // a speed test, a health check), read the site again - plugin list, speed history and all.
@@ -306,10 +364,24 @@ export default function App() {
     if (p.approvalMode && !keepJob) setMode(p.approvalMode);
     if (!keepJob) setJobId("");
   };
-  const openJob = (id: string) => {
+  const openJob = (id: string) => { markRead("chat");
     const j = jobs.find((x) => x.id === id);
     if (j && j.projectId !== projectId) openProject(j.projectId, true);
     setJobId(id); setView("work"); if (narrow) { setDrawer(false); setMobilePane(false); }
+  };
+  /** Delete a chat from the history. What it changed on the site stays (drafts and published changes are separate). */
+  const deleteChat = async (id: string) => {
+    const j = jobs.find((x) => x.id === id);
+    if (j && (j.status === "running" || j.status === "queued")) { toast("Stop this chat first, then delete it."); return; }
+    const ok = await confirmAction({ title: "Delete this chat?", description: "The conversation is removed from your history. Changes it made to the site stay, and so do its drafts in Review changes.", confirmLabel: "Delete chat", destructive: true });
+    if (!ok) return;
+    try {
+      await api.deleteJob(id);
+      if (pinned.includes(id)) setPinned(prefs.togglePin(id));
+      if (id === jobId) setJobId("");
+      setJobs((list) => list.filter((x) => x.id !== id));
+      toast("Chat deleted.");
+    } catch (e) { toast((e as Error).message); }
   };
   const newChat = () => { setJobId(""); setView("work"); if (project?.approvalMode) setMode(project.approvalMode); if (narrow) { setDrawer(false); setMobilePane(false); } };
   const selectSite = (id: string) => { const p = projects.find((x) => x.siteId === id && x.isDefault); if (p) openProject(p.id); else { setSiteId(id); setJobId(""); } setView("work"); };
@@ -406,6 +478,7 @@ export default function App() {
       tools={<>
         <Tip content="Comment on elements of the page (C)"><button type="button" className={cx("mode", commenting && "on")} aria-pressed={commenting} aria-label="Comment on elements" disabled={!site} onClick={() => { showTab("preview"); setCommenting((v) => !v); }}><Icon.Cursor size={17} /></button></Tip>
         <Tip content="New blog post"><button type="button" className="mode" aria-label="New blog post" onClick={() => setBlogOpen(true)} disabled={!siteId || working || waiting}><Icon.Page size={17} /></button></Tip>
+        <ContextMeter jobId={jobId} working={working} tick={job?.lastEventSeq ?? 0} />
       </>}
       extra={<><ApprovalMenu mode={mode} onChange={(m) => void changeMode(m)} />{!compact && <ModelPicker value={pick} onChange={choose} fallback={project?.model ?? health?.model} />}</>} />
   );
@@ -486,7 +559,7 @@ export default function App() {
   const sideOn = layout !== "focus" && !narrow;
   const toggleSide = () => { if (layout === "focus") { setLayout("browser"); setSbOpen(true); prefsWs.setRail(true); return; } setSbOpen((o) => { prefsWs.setRail(!o); return !o; }); };
   const navEntries = [
-    { key: "chats", label: "Chat", icon: <Icon.Chat size={17} />, on: view === "work" && showChat && !(showPane && (tab === "health" || tab === "preview")), onClick: () => { setView("work"); if (layout !== "chat" && layout !== "split") setLayout("split"); if (narrow) setDrawer(false); } },
+    { key: "chats", label: "Chat", icon: <Icon.Chat size={17} />, on: view === "work" && showChat && !(showPane && (tab === "health" || tab === "preview")), badge: unreadBy(notes, "chat") || undefined, onClick: () => { markRead("chat"); setView("work"); if (layout !== "chat" && layout !== "split") setLayout("split"); if (narrow) setDrawer(false); } },
     { key: "health", label: "Health", icon: <Icon.Gauge size={17} />, on: view === "work" && showPane && tab === "health", badge: suggestions.length, onClick: () => { setDrawer(false); showTab("health"); } },
     { key: "preview", label: "Site", icon: <Icon.Eye size={17} />, on: view === "work" && showPane && tab === "preview", onClick: () => { setDrawer(false); showTab("preview"); } },
     { key: "tasks", label: "Tasks", icon: <Icon.Board size={17} />, href: "/tasks" },
@@ -496,7 +569,7 @@ export default function App() {
       fullAccess={health?.fullAccess} fullAccessSource={health?.fullAccessSource} approvalMode={mode} onToggleFullAccess={(next) => void toggleFullAccess(next)}
       onSelectSite={selectSite} onAddSite={() => setDialog("site")} onManageSites={() => setDialog("sites")} onToken={() => setDialog("token")}
       onIntegrations={() => { setSettingsAt("models"); setView("settings"); setDrawer(false); }}
-      onSelectJob={openJob} onNewChat={newChat} onTogglePin={(id) => setPinned(prefs.togglePin(id))} onHide={() => setDrawer(false)}
+      onSelectJob={openJob} onNewChat={newChat} onTogglePin={(id) => setPinned(prefs.togglePin(id))} onHide={() => setDrawer(false)} onDeleteJob={(id) => void deleteChat(id)}
       nav={navEntries} settingsOn={view === "settings"} onSettings={() => { setDrawer(false); setView((v) => (v === "settings" ? "work" : "settings")); }}
       collapsed={!narrow && !sbOpen} brand={narrow}
       projects={projects} projectId={projectId} onSelectProject={(id) => openProject(id, id === projectId)} onNewSession={(id) => { openProject(id); if (narrow) setDrawer(false); }}
@@ -558,6 +631,7 @@ export default function App() {
             </>}
           </MenuContent>
         </Menu>}
+        <NotificationBell onOpen={openNote} />
         <Tip content={theme === "dark" ? "Light theme" : "Dark theme"}>
           <button type="button" className="icon-btn ws-hide-sm" aria-label={theme === "dark" ? "Light theme" : "Dark theme"} onClick={() => saveTheme(document.documentElement.dataset.theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark")}>
             {theme === "dark" ? <Icon.Sun size={17} /> : <Icon.Moon size={17} />}
@@ -569,8 +643,11 @@ export default function App() {
             <MenuItem onSelect={newChat}><Icon.Plus size={15} />New chat</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => setPinned(prefs.togglePin(jobId))}><Icon.Pin size={15} />{pinned.includes(jobId) ? "Unpin chat" : "Pin chat"}</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => setRenaming(true)}><Icon.Edit size={15} />Rename</MenuItem>
+            <MenuItem disabled={!jobId} onSelect={() => void deleteChat(jobId)}><Icon.Trash size={15} />Delete chat</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => copy(`${location.origin}${location.pathname}?site=${siteId}&job=${jobId}`)}><Icon.Share size={15} />Copy link to this chat</MenuItem>
             <MenuSeparator />
+            {canInstall && <MenuItem onSelect={() => void installApp()}><Icon.Window size={15} />Install as an app</MenuItem>}
+            {!isInstalled() && <MenuItem onSelect={toggleFullscreen}><Icon.Monitor size={15} />Full screen</MenuItem>}
             <MenuItem onSelect={() => { setSettingsAt("general"); setView("settings"); }}><Icon.Settings size={15} />Settings</MenuItem>
           </MenuContent>
         </Menu>
@@ -604,7 +681,8 @@ export default function App() {
                   onAsk={(t) => void send(t, []).catch(() => {})} onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={copy} onOpen={openInPreview}
                   onBrowser={() => showTab("browser")} onEdit={(t) => setDraft({ text: t, n: Date.now() })}
                   onRetry={(t) => { if (t && (status === "completed" || status === "failed")) void send(t, []).catch(() => {}); }}
-                  siteId={siteId} onNeverAskLayout={neverAskLayout} />
+                  siteId={siteId} onNeverAskLayout={neverAskLayout} subagents={subagents} />
+                <BackgroundStrip jobs={backgroundJobs.filter((j) => j.id !== jobId)} speedRuns={speedRuns} titles={titles} onOpen={openJob} />
                 {composer(false)}
               </section>
             )}
@@ -712,5 +790,23 @@ function RenameDialog({ current, onClose, onSave }: { current: string; onClose: 
         </label>
       </form>
     </Modal>
+  );
+}
+
+/** What runs while the person is in this chat: other chats and speed tests. One line, each item opens its chat. */
+function BackgroundStrip({ jobs, speedRuns, titles, onOpen }: { jobs: JobSummary[]; speedRuns: SpeedRunSummary[]; titles: Record<string, string>; onOpen: (id: string) => void }) {
+  if (!jobs.length && !speedRuns.length) return null;
+  const name = (j: JobSummary) => titles[j.id] || (j.prompt.length > 40 ? j.prompt.slice(0, 39) + "…" : j.prompt);
+  return (
+    <div className="bg-strip" role="status" aria-label="Running in the background">
+      <span className="bg-chip">Background</span>
+      {jobs.slice(0, 3).map((j) => (
+        <button key={j.id} type="button" className="bg-item" onClick={() => onOpen(j.id)} title="Open this chat">
+          {j.status === "waiting_approval" ? <Icon.Alert size={12} /> : <span className="spin" />}{name(j)}{j.status === "waiting_approval" ? " · needs you" : ""}
+        </button>
+      ))}
+      {jobs.length > 3 && <span className="bg-more">+{jobs.length - 3} more</span>}
+      {speedRuns.length > 0 && <span className="bg-item static"><span className="spin" />Speed test{speedRuns.length > 1 ? `s (${speedRuns.length})` : ""}</span>}
+    </div>
   );
 }

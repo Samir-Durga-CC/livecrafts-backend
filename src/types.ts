@@ -104,6 +104,8 @@ export interface Job {
   wpAdmin?: boolean;
   /** Tokens used by this chat so far. */
   usage?: { input: number; output: number; calls: number };
+  /** When the history was last compacted (chatContext.ts). */
+  compactedAt?: string;
   /**
    * What the current run finished so far (saved after every step and every tool), so a server restart in the middle of
    * a run loses nothing: recover() moves it into `messages`, and tools that already ran are not run again.

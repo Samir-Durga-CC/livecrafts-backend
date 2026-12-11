@@ -229,7 +229,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
 
   // The chat UI is a static React build in web/dist, served from the same origin (so no CORS, and the plugin can iframe it).
   const webRoot = path.resolve(process.cwd(), "web", "dist");
-  const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2", ".map": "application/json" };
+  const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2", ".map": "application/json" };
   function serveStatic(pathname: string, res: http.ServerResponse): boolean {
     if (!fs.existsSync(webRoot)) return false;
     let rel = decodeURIComponent(pathname === "/" ? "/index.html" : pathname);
@@ -1059,6 +1059,10 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       m = url.pathname.match(/^\/jobs\/([\w-]+)$/);
       if (m && req.method === "DELETE") { try { runner.delete(m[1]); return send(res, 200, { ok: true }); } catch (e) { return send(res, 409, { error: (e as Error).message }); } }
       if (m && req.method === "GET") { await runner.syncChanges(m[1]); const j = runner.get(m[1]); return j ? send(res, 200, { ...publicJob(j), events: j.events }) : send(res, 404, { error: "Unknown job" }); }
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/context$/);
+      if (m && req.method === "GET") { try { return send(res, 200, runner.context(m[1])); } catch (e) { return send(res, 404, { error: (e as Error).message }); } }
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/compact$/);
+      if (m && req.method === "POST") { try { return send(res, 200, runner.compact(m[1])); } catch (e) { return send(res, 409, { error: (e as Error).message }); } }
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/approvals$/);
       if (m && req.method === "POST") {
         const b = await readJson(req);
