@@ -77,6 +77,16 @@ At `cdb77c6`: typecheck clean; all suites pass, none skipped (smoke 61, features
 verify-browser 9 in a real browser, …). `test/verify-browser.ts` and part of `test/browser-policy.ts` skip themselves
 when no Chrome/Edge is installed — say so if that happens.
 
+## Staging state (2026-12-11)
+
+- **Live on staging:** branch `feat/workspace-polish`, pushed to `origin/staging`, deployed `a73bc81`
+  (livecrafts-staging.project-in-progress.com). The branch table above is older than this.
+- **Read `docs/architecture.md` §4 before any infrastructure work:** what Hostinger cannot do, how Steel is wired
+  (cloud or self-hosted through `steel-gate` + ngrok), the planned OpenCode sandbox in Docker, images, and the
+  shared health findings.
+- Running on Samir's machine (only while it is on): Docker `livecraft-steel`, `scripts/steel-gate.mjs`, `ngrok http 3100`,
+  and the "Your computer" connector (Claude CLI) — staging has no model API key of its own.
+
 ## Open items / next steps
 
 1. **Run the OpenCode adapter for real**: install the `opencode` binary, set a model key, run a chat with
@@ -87,6 +97,10 @@ when no Chrome/Edge is installed — say so if that happens.
 3. Push `fix/phase1-safety` and `feat/opencode-adapter` and open PRs (only when Samir asks).
 4. Phase 2: restructure `src/` into folders; then merge `feat/ui-redesign`.
 5. Phase 5: Agent Browser on Steel.
+6. **OpenCode sandbox in Docker** (decided 2026-12-11, not built): see `docs/architecture.md` §4.C. Needs a model API
+   key for OpenCode inside the container. Do not reintroduce a custom exec path.
+7. **Non-technical clients:** the agent must not hand technical decisions to the person (see the chat of
+   2026-12-11). Pending design: what the agent does by itself with a safety net, what it routes to a developer queue.
 
 ## Gotchas
 

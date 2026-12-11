@@ -48,3 +48,78 @@
 - **Reference URLs:** `fetch_url` (SSRF-guarded HTML-to-text) + `screenshot_url` (Playwright desktop/mobile capture injected via `vision.ts`).
 - **Documents:** `src/documents.ts` + `read_document` tool for searching/paging uploaded PDF/DOCX/TXT specs.
 - **Figma:** `src/figma.ts` + `read_figma` tool reading frame JSON, tokens, and rendered PNGs via Figma REST API (`FIGMA_TOKEN`).
+
+## 4. Where Things Run (updated 2026-12-11)
+
+```text
+  Browser (person)                     Hostinger: livecrafts-staging.project-in-progress.com
+  ───────────────                      ───────────────────────────────────────────────────────
+  web app  ──── HTTPS / WS ─────────▶  livecrafts-backend (Node 22, Express, 2 processes)
+                                          │  no shell tools, no Chrome, no OpenCode binary
+                                          │  data/ (secrets, jobs, speed reports) stays on the server
+                                          │
+            ┌─────────────────────────────┼──────────────────────────────┐
+            ▼                             ▼                              ▼
+  WordPress site (plugin)        Steel browser (CDP over WSS)     Connectors (OUTBOUND WS from the machine
+  REST livecrafts/v1/*           Steel Cloud OR self-hosted        to the backend: no port, no tunnel)
+                                 Steel behind steel-gate + ngrok   /connector: "Your computer" (Claude CLI)
+                                                                   /sandbox:   planned OpenCode sandbox
+```
+
+### A. Hostinger (staging backend)
+- Shared Node hosting: there is **no usable shell**, no image tools (cwebp, ImageMagick), no Chrome, no `opencode`.
+  Never design a feature that needs any of these to run on the backend host. `run_command` checks once
+  (`localShellWorks`) and answers in one line when there is no shell.
+- Deploy: `git archive` zip → `hosting_deploy` (nodejs, Node 22, build script `build`, entry `server.js`). The upload
+  sometimes fails with a TUS 404: just retry. Never deploy `.env` or `data/`. Two server processes run, each with
+  its own browser and Steel session.
+- Model keys: staging has **no OPENAI/Anthropic key**. Chats work only while Samir's computer is connected through
+  the "Your computer" connector (Claude CLI, his subscription). Customer-facing jobs need an API key.
+
+### B. Browser: Steel (`src/browser.ts`, `src/steel.ts`, `scripts/steel-gate.mjs`)
+- One shared Steel session (`shared-browser`) per backend process, created **on demand** (not at startup) and
+  **released** on close, shutdown and settings change (a Steel Cloud session is billed until released).
+- Saving new Steel URL/key in Settings → Browser, hosting, speed switches every process over (`getBrowser`
+  notices the change).
+- Steel Cloud: `api.steel.dev`, header `Steel-Api-Key`, no `/v1/health` (we fall back to `GET /v1/sessions`).
+  Proxy and CAPTCHA solving need a paid deposit (403 `deposit_required`): we retry without them.
+- Self-hosted Steel (free): Docker container `livecraft-steel` (`ghcr.io/steel-dev/steel-browser-api`, port 3000) on
+  Samir's machine. It has **no auth**, so it is reached only through `scripts/steel-gate.mjs` (port 3100, key in
+  `~/.config/livecrafts/steel-gate.key`, rewrites `ws://127.0.0.1:3000` to the public host) and `ngrok http 3100`.
+  The free ngrok URL changes on every restart → paste the new one in staging Settings. Laptop must stay on.
+
+### C. Sandbox for shell work — PLAN, NOT BUILT (decision: Samir, 2026-12-11)
+- **Use the OpenCode harness, not custom exec code.** A custom `exec` over the connector was started and deliberately
+  removed. The sandbox = OpenCode itself running inside a Docker container, with OpenCode's own `bash`, `read`,
+  `edit`, `write` tools switched ON there only (they stay denied in `src/opencode/config.ts` everywhere else).
+- Why a container: those tools act on the machine OpenCode runs on. On the backend host they would touch the
+  backend's code and secrets; in a container they touch only `/work/<site>`.
+- Shape: SDK 1.19.6 starts one `opencode serve` per chat with the chat's config (`OPENCODE_CONFIG_CONTENT`, MCP URL +
+  job headers). So the container must start `opencode serve` per job on request, and the backend reaches it over
+  the connector's outbound WebSocket (HTTP + SSE proxied over the WS) — no inbound port, no ngrok.
+- Container rules: non-root user, no Docker socket, no home-folder mounts, only a `/work` volume, read-only root,
+  CPU/memory/pid limits, `--cap-drop ALL`, `no-new-privileges`. Tools in the image: bash, node, python3+pip,
+  imagemagick, webp, avifenc, ffmpeg, php-cli, wp-cli, curl, git, jq.
+- Approvals stay in the backend: OpenCode's `permission.asked` for bash/edit is answered by the backend policy
+  (JobRunner gate), never auto-allowed.
+- Needs a model **API key** (Anthropic or OpenAI) for OpenCode inside the container; a Claude Pro login does not work
+  there.
+- Where it runs: now, Docker on Samir's machine; later, the same image on Railway / a VPS. For SaaS scale: short-lived
+  sandboxes from a pool or a managed service (E2B, Daytona, Modal, Fly Machines) behind the same switch — never one
+  server per site.
+- Prefer dedicated tools over the shell: most common jobs (images, plugins, speed) have their own tool and must not
+  need the sandbox at all.
+
+### D. Images (`src/imageOptimize.ts`)
+- `sharp` (npm, ships libvips; works on Hostinger). `optimize_image` tool: resize + WebP/AVIF/JPEG, uploaded as a NEW
+  media item (original untouched); refuses when the result is not smaller. Every upload converts to WebP with sharp
+  first, the browser canvas (`toWebp`) only as a fallback.
+
+### E. Health findings (`src/shared/healthFindings.ts`)
+- ONE definition imported by the web Health tab (badge, list) **and** the agent (`site_health`, `health_cycle`), so
+  both always show the same items and count. Never add findings logic on only one side.
+- Rules: performance fixes from the latest speed report, phone/desktop duplicates merged, under 150 ms / 0.02 CLS /
+  50 KB dropped as run-to-run noise; plugins behind on updates; accessibility score < 90.
+- Marks live in the speed report's `fixState` (`"<device>:<fix id>"`, `mobile:a11y`): `progress` (Fix with
+  Livecrafts), `fixed` / `skipped` (leave the count; the agent uses `mark_finding`). `skipped` carries over to the
+  next speed test; `fixed` does not (the new test decides whether it is really gone).
