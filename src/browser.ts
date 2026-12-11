@@ -83,6 +83,16 @@ export async function getBrowser() {
   return b;
 }
 
+/**
+ * The Steel settings changed: close the browser that came from the old Steel and release its session there (a cloud
+ * session left open is billed until it times out). The next use starts one from the new settings.
+ */
+export async function switchSteel(old: { apiUrl: string; apiKey: string; configured: boolean }) {
+  if (!getSteelSession(STEEL_SHARED)) return;
+  await closeBrowser();
+  await releaseSteelSession(STEEL_SHARED, old);
+}
+
 export async function closeBrowser() {
   contexts.clear(); // closing the browser closes its contexts; the map must not outlive it
   if (browserP) { const b = await browserP.catch(() => null); browserP = null; await b?.close().catch(() => {}); }

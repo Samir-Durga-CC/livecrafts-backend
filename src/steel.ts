@@ -204,11 +204,12 @@ export async function ensureSteelSession(
 }
 
 /** Release a Steel Browser session cleanly so container resources are reclaimed immediately. */
-export async function releaseSteelSession(sessionKey: string): Promise<void> {
+export async function releaseSteelSession(sessionKey: string, with_?: { apiUrl: string; apiKey: string; configured: boolean }): Promise<void> {
   const s = activeSessions.get(sessionKey);
   if (!s) return;
   activeSessions.delete(sessionKey);
-  const cfg = steelConfig();
+  // After the settings changed, the session belongs to the Steel it was made on: release it there.
+  const cfg = with_ ?? steelConfig();
   if (!cfg.configured) return;
   try {
     const r = await fetch(`${cfg.apiUrl}/v1/sessions/${encodeURIComponent(s.id)}/release`, {

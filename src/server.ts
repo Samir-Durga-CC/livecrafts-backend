@@ -47,7 +47,7 @@ import { canUseSite, verifyWidgetToken, type Caller } from "./auth.js";
 import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
-import { analyzeDesign, closeBrowser, getInteractiveSessionInfo, screenshotPath, subscribeBrowserStream } from "./browser.js";
+import { analyzeDesign, closeBrowser, switchSteel, getInteractiveSessionInfo, screenshotPath, subscribeBrowserStream } from "./browser.js";
 import { BrowserApprovalRequired, runBrowserAction } from "./browserActions.js";
 import { BrowserPolicyError, type BrowserAction } from "./browserPolicy.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -723,12 +723,15 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       }
       if (route === "PUT /integrations/steel") {
         const b = await readJson(req);
+        const before = steelConfig();
         secrets.setSteelSettings({
           ...(b.apiUrl !== undefined ? { apiUrl: String(b.apiUrl).trim().replace(/\/+$/, "") || undefined } : {}),
           ...(b.apiKey !== undefined ? { apiKey: String(b.apiKey).trim() || undefined } : {}),
           ...(b.useProxy !== undefined ? { useProxy: Boolean(b.useProxy) } : {}),
           ...(b.solveCaptcha !== undefined ? { solveCaptcha: Boolean(b.solveCaptcha) } : {}),
         });
+        const after = steelConfig();
+        if (before.apiUrl !== after.apiUrl || before.apiKey !== after.apiKey) { await wpAdmin.closeAll(); await switchSteel(before); }
         const steel = await steelHealth();
         // New settings: look for a browser again now, and say whether one starts.
         const browser = steel.connected ? await checkBrowser() : browserState();
