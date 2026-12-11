@@ -1227,6 +1227,77 @@ export async function interactiveEval(sessionKey: string, script: string) {
   return { ok: true, url: sess.page.url(), result };
 }
 
+/**
+ * A text snapshot of the open page for the MODEL: title, address, headings, the interactive elements with a selector to
+ * use for each, and the visible text. Read-only (it only reads the DOM) and far cheaper than a picture, so it is what
+ * routine browser actions report back; a screenshot is taken only when one is asked for (interactiveScreenshot).
+ */
+export const PAGE_SNAPSHOT_JS = `(() => {
+  const clean = (s) => String(s ?? "").replace(/\\s+/g, " ").trim();
+  const visible = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none"; };
+  const sel = (el) => {
+    const tag = el.tagName.toLowerCase();
+    if (el.id && /^[A-Za-z][\\w-]*$/.test(el.id)) return "#" + el.id;
+    const name = el.getAttribute("name"); if (name) return tag + '[name="' + name.replace(/"/g, '\\\\"') + '"]';
+    const aria = el.getAttribute("aria-label"); if (aria) return tag + '[aria-label="' + aria.replace(/"/g, '\\\\"').slice(0, 60) + '"]';
+    const t = clean(el.innerText || el.value).slice(0, 40); if (t && (tag === "a" || tag === "button")) return tag + ':has-text("' + t.replace(/"/g, "'") + '")';
+    return tag;
+  };
+  const interactive = [...document.querySelectorAll("a[href],button,input:not([type=hidden]),select,textarea,[role=button],[contenteditable=true]")]
+    .filter(visible).slice(0, 80).map((el) => ({
+      role: el.getAttribute("role") || el.tagName.toLowerCase(), type: el.type || undefined, selector: sel(el),
+      text: clean(el.innerText || el.placeholder || el.getAttribute("aria-label") || (el.type === "password" ? "" : el.value)).slice(0, 80) || undefined,
+      disabled: el.disabled || undefined,
+    }));
+  const headings = [...document.querySelectorAll("h1,h2,h3")].filter(visible).slice(0, 30).map((h) => h.tagName.toLowerCase() + ": " + clean(h.innerText).slice(0, 100));
+  return {
+    title: document.title, url: location.href,
+    viewport: { w: window.innerWidth, h: window.innerHeight },
+    scrollY: Math.round(window.scrollY), scrollHeight: Math.round(document.documentElement?.scrollHeight ?? 0),
+    needsLogin: /wp-login\\.php/i.test(location.href) || !!document.querySelector("#user_login"),
+    headings, interactive, textPreview: clean(document.body?.innerText).slice(0, 3000),
+  };
+})()`;
+
+export async function interactiveSnapshot(sessionKey: string) {
+  if (useRemoteSession(sessionKey)) {
+    const res: any = await connector.browserCmd("eval", { sessionKey, script: PAGE_SNAPSHOT_JS });
+    return { ok: true as const, action: "snapshot" as const, ...(res?.result ?? {}) };
+  }
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  const info = await sess.page.evaluate(PAGE_SNAPSHOT_JS);
+  return { ok: true as const, action: "snapshot" as const, ...(info as object), liveViewUrl: sess.steelDebugUrl };
+}
+
+/**
+ * A picture of the open page, only when one is asked for. With a selector: just that element (a crop - fewer pixels
+ * for the model to read than the whole screen). Without: the visible screen.
+ */
+export async function interactiveScreenshot(sessionKey: string, selector?: string) {
+  if (useRemoteSession(sessionKey)) {
+    try {
+      return { ...normalizeRemoteSnap(await connector.browserCmd("screenshot", { sessionKey, selector })), action: "screenshot" as const };
+    } catch (e) {
+      // A connector from before "screenshot" existed: a zero scroll returns the visible screen without moving anything.
+      if (!/Unknown browser action/i.test(String((e as Error).message))) throw e;
+      return { ...normalizeRemoteSnap(await connector.browserCmd("scroll", { sessionKey, deltaY: 0 })), action: "screenshot" as const, cropped: false };
+    }
+  }
+  const sess = interactiveSessions.get(sessionKey);
+  if (!sess || sess.page.isClosed()) throw new Error("No open browser session. Call browser_open first.");
+  if (!selector) return { ...(await interactiveSnap(sess.page)), action: "screenshot" as const, liveViewUrl: sess.steelDebugUrl };
+  const loc = sess.page.locator(selector).first();
+  await loc.scrollIntoViewIfNeeded({ timeout: 5_000 });
+  const dir = path.join(config.dataDir, "screens");
+  fs.mkdirSync(dir, { recursive: true });
+  const id = newId("shot");
+  await loc.screenshot({ path: path.join(dir, id + ".png"), timeout: 15_000 });
+  const box = await loc.boundingBox().catch(() => null);
+  return { ok: true as const, action: "screenshot" as const, screenshotId: id, url: sess.page.url(), title: await sess.page.title().catch(() => ""), selector, cropped: true,
+    box: box ? { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) } : undefined, liveViewUrl: sess.steelDebugUrl };
+}
+
 export async function interactiveScroll(
   sessionKey: string,
   opts: { selector?: string; y?: number; deltaY?: number; to?: "top" | "bottom" | "next" } = {},

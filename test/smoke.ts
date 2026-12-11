@@ -189,6 +189,46 @@ console.log("\n6) every change is checked in a browser; the model hears the resu
   assert.equal(expectationOf({ kind: "css.rule", payload: { selector: ".a", media: "tablet", after: { "font-size": "20px" } } }).device, "tablet"); ok("each kind of change knows what to look for and on which screen size");
 }
 
+// ------------------------------------------------------------------ 6b) verification fails closed
+console.log("\n6b) a check that could not run is never a pass (incomplete / not_run)");
+{
+  const textChange = { kind: "acf.field", target: "field_hero_title", object: { id: 5 }, payload: { after: "New Hero", type: "text" } };
+  const page = (a: any, lines = ["New Hero"]) => ({ url: fake.url, device: a.device ?? "desktop", status: 200, fatal: null, overflowX: 0, offscreen: [], brokenImages: [], consoleErrors: [], lines });
+  const mk = (audit: (a: any) => any, previewToken: () => Promise<string> = async () => "tok") => new Verifier({
+    siteUrl: fake.url, previewToken, liveText: async () => "Old Title",
+    audit: (async (_s: string, a: any) => audit(a)) as any, compare: (async () => ({ changed: 0, bands: [] })) as any,
+  });
+
+  const good = await mk((a) => page(a)).after(fake.url + "/", textChange, null);
+  assert.equal(good.status, "passed"); assert.equal(good.passed, true); ok("everything opened and matched → passed");
+
+  const bot = await mk(() => { throw new Error("BOT_CHECK: Cloudflare challenge"); }).after(fake.url + "/", textChange, null);
+  assert.equal(bot.status, "incomplete"); assert.equal(bot.passed, false);
+  assert.ok(bot.checks.some((c) => c.name === "draft" && c.ok === null && c.required)); ok("a bot wall in front of the draft → incomplete, not passed");
+
+  const tok = await mk((a) => page(a), async () => { throw new Error("plugin did not answer"); }).after(fake.url + "/", textChange, null);
+  assert.equal(tok.status, "incomplete"); assert.equal(tok.passed, false); ok("no preview token → incomplete, not passed");
+
+  const mob = await mk((a) => { if (a.device === "mobile") throw new Error("timeout"); return page(a); }).after(fake.url + "/", textChange, null);
+  assert.equal(mob.status, "incomplete"); assert.equal(mob.passed, false);
+  assert.ok(mob.checks.some((c) => c.name === "loads (mobile)" && c.ok === null && c.required === true)); ok("desktop fine but mobile did not open → incomplete with a required 'loads (mobile)' check (it used to be dropped)");
+
+  const miss = await mk((a) => page(a, ["Something else"])).after(fake.url + "/", textChange, null);
+  assert.equal(miss.status, "failed"); assert.equal(miss.passed, false); ok("the new text is missing → failed");
+
+  // the normal entry point with checks switched off: the change is recorded as not checked, never as passed
+  const r = runnerWith(scripted([
+    () => call("make_change", { kind: "acf.field", target: "field_hero_title", value: "Unchecked", reason: "x" }),
+    () => say("Done."),
+  ]), { verifier: null });
+  const job = r.create(site.id, "change it", undefined, [], { approvalMode: "auto", pageUrl: fake.url + "/" });
+  const done = await r.waitUntilSettled(job.id);
+  const rec = done.changes!.at(-1)!.verification!;
+  assert.equal(rec.status, "not_run"); assert.equal(rec.passed, false); ok("checks off: the change record says not_run, passed false");
+  const end: any = done.events.find((e: any) => e.type === "tool_end" && e.data.tool === "make_change");
+  assert.equal(end.data.ui.checks.status, "not_run"); assert.equal(end.data.ui.checks.passed, false); ok("…and the chat UI gets status not_run");
+}
+
 // ------------------------------------------------------------------ 7) revert + diff from the chat's Changes panel
 console.log("\n7) revert and diff of a change, through the site history");
 {
@@ -233,6 +273,48 @@ console.log("\n8) approval modes");
   const dw = await deny.waitUntilSettled(dj.id); const n = wp.changes.length;
   deny.respond(dj.id, dw.pending[0].approvalId, false, "no");
   await deny.waitUntilSettled(dj.id); assert.equal(wp.changes.length, n); ok("a denied change is never written");
+}
+
+// ------------------------------------------------------------------ 8b) browser input / JS goes through approval
+console.log("\n8b) browser_eval, browser_select and browser_press ask first, like a click");
+{
+  for (const [toolName, input] of [
+    ["browser_eval", { script: "document.querySelector('form').submit()", reason: "x" }],
+    ["browser_select", { selector: "#role", value: "administrator", reason: "x" }],
+    ["browser_press", { key: "Enter", reason: "x" }],
+  ] as const) {
+    const r = runnerWith(scripted([() => call(toolName, input), () => say("Understood.")]));
+    const job = r.create(site.id, "do it in the browser", undefined, [], { approvalMode: "every" });
+    const w = await r.waitUntilSettled(job.id);
+    assert.equal(w.status, "waiting_approval", toolName); assert.equal(w.pending[0].toolName, toolName);
+    r.respond(job.id, w.pending[0].approvalId, false, "no");
+    const after = await r.waitUntilSettled(job.id);
+    assert.ok(!after.events.some((e: any) => e.type === "tool_end" && e.data.tool === toolName && e.data.ok !== false), `${toolName} must not run when denied`);
+  }
+  ok("each one pauses for approval in 'every' mode and does not run when denied");
+
+  // the agent's approval gate asks the browser policy per call
+  for (const mode of ["every", "auto"] as const) {
+    let toolMsg = "";
+    const r = runnerWith(mockModel(async (o: any) => {
+      const tool = o.prompt.filter((m: any) => m.role === "tool");
+      if (!tool.length) return call("browser_fill", { selector: "#user_pass", value: "hunter2", submit: true, reason: "sign in" });
+      toolMsg = JSON.stringify(tool.at(-1)); return say("I cannot type passwords; please sign in in the Browser pane.");
+    }));
+    const job = r.create(site.id, "log in", undefined, [], { approvalMode: mode });
+    const done = await r.waitUntilSettled(job.id);
+    assert.equal(done.status, "completed", mode); assert.match(toolMsg, /passwords/, mode);
+  }
+  ok("a password fill is denied by the policy without asking, in 'every' and in 'auto' mode, and the model is told why");
+  const look = runnerWith(scripted([() => call("browser_snapshot", {}), () => say("No browser open.")]));
+  const lj = look.create(site.id, "what is on the page", undefined, [], { approvalMode: "every" });
+  assert.equal((await look.waitUntilSettled(lj.id)).status, "completed"); ok("browser_snapshot (read-only) runs without an approval card");
+
+  // the person's Browser pane routes go through the same policy
+  const pane = await http("POST", `/jobs/${lj.id}/browser/open`, { url: "javascript:alert(1)" });
+  assert.equal(pane.status, 403); assert.match(pane.body.error, /http\(s\)/);
+  assert.equal((await http("POST", `/jobs/${lj.id}/browser/eval`, { script: "1" })).status, 404);
+  ok("Browser pane routes: a javascript: address is refused by the policy, and there is no eval route");
 }
 
 // ------------------------------------------------------------------ 9) usage + logs

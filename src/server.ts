@@ -47,7 +47,9 @@ import { canUseSite, verifyWidgetToken, type Caller } from "./auth.js";
 import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
-import { analyzeDesign, closeBrowser, getInteractiveSessionInfo, interactiveClick, interactiveClickAt, interactiveHover, interactiveOpen, interactivePress, interactiveScroll, interactiveSelect, interactiveTypeActive, interactiveViewport, screenshotPath, subscribeBrowserStream } from "./browser.js";
+import { analyzeDesign, closeBrowser, getInteractiveSessionInfo, screenshotPath, subscribeBrowserStream } from "./browser.js";
+import { BrowserApprovalRequired, runBrowserAction } from "./browserActions.js";
+import { BrowserPolicyError, type BrowserAction } from "./browserPolicy.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
@@ -952,7 +954,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         const ms = sites.get(mcpMatch[1]);
         if (!ms || !canUseSite(caller, ms.id)) return send(res, 404, { error: "Unknown site" });
         const mcpJobId = url.searchParams.get("jobId") || undefined;
-        const role = caller.via === "account" ? caller.account.role : "owner";
+        // A call made for a chat: it must be that site's chat, it acts with the chat's own role, and every tool call
+        // passes the backend's approval gate (browser policy, approvals, approval mode) - whatever engine made it.
+        const mcpJob = mcpJobId ? runner.get(mcpJobId) : undefined;
+        if (mcpJobId && (!mcpJob || mcpJob.siteId !== ms.id)) return send(res, 404, { error: "Unknown chat for this site" });
+        const jobRole = mcpJob?.accountId ? accounts.get(mcpJob.accountId)?.role : undefined;
+        const role = jobRole ?? (caller.via === "account" ? caller.account.role : "owner");
         const isOwner = role === "owner";
         const effFull = config.fullAccess || secrets.fullAccess();
         const body = req.method === "POST" ? await readJson(req) : undefined;
@@ -962,11 +969,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           fullAccess: isOwner && effFull,
           allowCli: isOwner && (config.allowCli || effFull),
           role,
-          browserKey: ms.id,
+          browserKey: mcpJobId ?? ms.id, // a chat's calls drive that chat's browser session (the one its Browser pane shows)
           ref: mcpJobId ? `${mcpJobId}#mcp` : "mcp-http",
           onProgress: mcpJobId ? (ev, d) => runner.emitExternal(mcpJobId, ev as any, d) : undefined,
           onToolStart: mcpJobId ? (t, inp) => runner.recordMcpToolStart(mcpJobId, t, inp) : undefined,
           onToolEnd: mcpJobId ? (t, inp, val, ok, err) => runner.recordMcpToolEnd(mcpJobId, t, inp, val, ok, err) : undefined,
+          gate: mcpJobId ? (t, inp) => runner.gateToolCall(mcpJobId, t, inp ?? {}) : undefined,
         });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         res.on("close", () => { void transport.close().catch(() => {}); void mcp.close().catch(() => {}); });
@@ -992,35 +1000,27 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         const b = await readJson(req);
         const action = m[2];
         const bKey = j.id;
+        // The person's own clicks and keys, through the same policy as the assistant's (actor "person": their input
+        // is allowed, a client account is refused, and there is no script route).
+        const role = caller.via === "account" ? caller.account.role : undefined;
+        const ROUTE_ACTION: Record<string, BrowserAction> = { open: "navigate", click: "click", hover: "hover", type: "type", select: "select", press: "press", scroll: "scroll", viewport: "viewport" };
         let out: any;
-        if (action === "open") {
-          const targetUrl = String(b.url || s.url).trim();
-          out = await interactiveOpen(bKey, targetUrl, s.url, b.device ?? "desktop");
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "open", label: targetUrl, liveViewUrl: out.liveViewUrl });
-        } else if (action === "hover") {
-          out = await interactiveHover(bKey, String(b.selector ?? ""));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "hover", click: out.click, label: out.click?.selector, liveViewUrl: out.liveViewUrl });
-        } else if (action === "click") {
-          out = typeof b.x === "number" && typeof b.y === "number"
-            ? await interactiveClickAt(bKey, b.x, b.y)
-            : await interactiveClick(bKey, String(b.selector ?? ""));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "click", click: out.click, label: out.click?.selector, liveViewUrl: out.liveViewUrl });
-        } else if (action === "type") {
-          out = await interactiveTypeActive(bKey, String(b.text ?? ""), !!b.submit);
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "fill", label: String(b.text ?? "").slice(0, 40), liveViewUrl: out.liveViewUrl });
-        } else if (action === "select") {
-          out = await interactiveSelect(bKey, String(b.selector ?? ""), String(b.value ?? ""));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "click", click: out.click, label: `${b.selector} = ${b.value}`, liveViewUrl: out.liveViewUrl });
-        } else if (action === "press") {
-          out = await interactivePress(bKey, String(b.key ?? "Enter"));
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "fill", label: `Key: ${b.key}`, liveViewUrl: out.liveViewUrl });
-        } else if (action === "scroll") {
-          out = await interactiveScroll(bKey, { selector: b.selector, to: b.to, y: b.y, deltaY: b.deltaY });
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "scroll", scrolled: out.scrolled, label: `Scroll y=${out.scrolled?.y}`, liveViewUrl: out.liveViewUrl });
-        } else {
-          out = await interactiveViewport(bKey, b.device ?? "desktop");
-          runner.emitExternal(j.id, "browser_frame", { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, action: "viewport", device: b.device, label: `Viewport: ${b.device}`, liveViewUrl: out.liveViewUrl });
+        try {
+          out = await runBrowserAction({ actor: { kind: "person", role }, site: { url: s.url }, sessionKey: bKey, tool: `pane:${action}` }, ROUTE_ACTION[action],
+            action === "open" ? { ...b, url: String(b.url || s.url).trim(), view: "live" } : action === "press" ? { key: String(b.key ?? "Enter") } : b);
+        } catch (e) {
+          if (e instanceof BrowserPolicyError || e instanceof BrowserApprovalRequired) return send(res, 403, { error: e.message });
+          throw e;
         }
+        const frame = { screenshotId: out.screenshotId, url: out.url, title: out.title, viewport: out.viewport, liveViewUrl: out.liveViewUrl };
+        if (action === "open") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "open", label: String(b.url || s.url).trim() });
+        else if (action === "hover") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "hover", click: out.click, label: out.click?.selector });
+        else if (action === "click") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "click", click: out.click, label: out.click?.selector });
+        else if (action === "type") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "fill", label: String(b.text ?? "").slice(0, 40) });
+        else if (action === "select") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "click", click: out.click, label: `${b.selector} = ${b.value}` });
+        else if (action === "press") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "fill", label: `Key: ${b.key}` });
+        else if (action === "scroll") runner.emitExternal(j.id, "browser_frame", { ...frame, action: "scroll", scrolled: out.scrolled, label: `Scroll y=${out.scrolled?.y}` });
+        else runner.emitExternal(j.id, "browser_frame", { ...frame, action: "viewport", device: b.device, label: `Viewport: ${b.device}` });
         return send(res, 200, out);
       }
 
@@ -1273,6 +1273,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     if (!inTime) void words.then((w) => d.addSiteWords(w));
   });
 
+  // The chat's own MCP address (Claude CLI native MCP, OpenCode) is known as soon as this server listens - also when
+  // it is embedded (tests) rather than started by main().
+  server.on("listening", () => {
+    const addr = server.address();
+    if (!runner.localServerUrl && addr && typeof addr !== "string") runner.localServerUrl = `http://127.0.0.1:${addr.port}`;
+  });
   return server;
 }
 

@@ -18,6 +18,8 @@ const { buildAgent } = await import("../src/agent.js");
 const { JobRunner } = await import("../src/jobs.js");
 const { createApp } = await import("../src/server.js");
 const { hydrateMessages, imageMarker } = await import("../src/vision.js");
+const { makeTools } = await import("../src/tools.js");
+const { Bridge } = await import("../src/bridge.js");
 const { downloadImage, isPrivateIp } = await import("../src/net.js");
 const { Skills } = await import("../src/skills.js");
 const { call, say, scripted, mockModel } = await import("./mockModel.js");
@@ -67,9 +69,44 @@ console.log("\n5) vision: attached images and screenshots reach the model as rea
     msgs.push({ role: "assistant", content: [{ type: "tool-call", toolCallId: "c" + i, toolName: "view_image", input: {} }] });
     msgs.push({ role: "tool", content: [{ type: "tool-result", toolCallId: "c" + i, toolName: "view_image", output: { type: "json", value: { ok: true, imageForModel: att.id, imageCaption: "shot " + i } } }] });
   }
+  const snapshot = JSON.stringify(msgs);
   const once = hydrateMessages(msgs, files), twice = hydrateMessages(once, files);
   const injected = (arr: any[]) => arr.filter((m) => m.role === "user" && Array.isArray(m.content) && String(m.content[0].text).startsWith("[[lc-visual]]"));
-  assert.equal(injected(once).length, 3); assert.equal(injected(twice).length, 3); ok("only the 3 newest tool images are sent, and re-hydrating never duplicates them");
+  const pictures = (arr: any[]) => arr.flatMap((m) => (m.role === "user" && Array.isArray(m.content) ? m.content : [])).filter((p: any) => p.type === "file");
+  assert.equal(pictures(once).length, 1); assert.match(JSON.stringify(injected(once).at(-1)), /shot 4/);
+  ok("5 screenshot rounds: only the newest one is sent as a picture (it used to be the newest 3, re-sent on every step)");
+  assert.equal(injected(once).length, 5);
+  assert.ok(injected(once).slice(0, 4).every((m: any) => m.content.length === 1 && /not re-sent.*view_image/.test(m.content[0].text)));
+  ok("the 4 older ones become one-line text placeholders that say how to look again");
+  assert.equal(injected(twice).length, 5); assert.equal(pictures(twice).length, 1); ok("re-hydrating never duplicates pictures or placeholders");
+  assert.equal(JSON.stringify(msgs), snapshot); assert.ok(msgs.filter((m) => m.role === "tool").every((m) => m.content[0].output.value.imageForModel === att.id));
+  ok("the saved conversation is untouched: tool results keep their image ids for the chat UI");
+
+  // the model answered after the last screenshot (its own message is newest): nothing is re-sent
+  const afterAnswer = hydrateMessages([...msgs, { role: "assistant", content: [{ type: "text", text: "Looks fine." }] }, { role: "user", content: "now the footer" }], files);
+  assert.equal(pictures(afterAnswer).length, 0); ok("a new request after the screenshots: no old screenshot is sent again");
+
+  // one round with 4 images (parallel calls): the newest 3 of that round
+  const round: any[] = [{ role: "user", content: "compare" }, { role: "assistant", content: [0, 1, 2, 3].map((i) => ({ type: "tool-call", toolCallId: "p" + i, toolName: "screenshot_page", input: {} })) },
+    { role: "tool", content: [0, 1, 2, 3].map((i) => ({ type: "tool-result", toolCallId: "p" + i, toolName: "screenshot_page", output: { type: "json", value: { imageForModel: att.id, imageCaption: "p" + i } } })) }];
+  assert.equal(pictures(hydrateMessages(round, files)).length, 3); ok("parallel screenshots in the latest round: the newest 3 are sent");
+
+  // attached images: those of the person's latest message stay for the whole request; older attachments become text
+  const att2 = files.save(PNG, "second.png", "image/png");
+  const conv: any[] = [
+    { role: "user", content: [{ type: "text", text: "like this" }, { type: "text", text: imageMarker(att.id) }] },
+    { role: "assistant", content: [{ type: "text", text: "ok" }] },
+    { role: "user", content: [{ type: "text", text: "and this" }, { type: "text", text: imageMarker(att2.id) }] },
+    ...msgs.slice(1),
+  ];
+  const h: any[] = hydrateMessages(conv, files);
+  assert.equal(h[0].content.filter((p: any) => p.type === "file").length, 0); assert.match(JSON.stringify(h[0]), /not re-sent.*view_image/);
+  assert.equal((h[2].content as any[]).filter((p: any) => p.type === "file").length, 1);
+  ok("the latest message's attachment is still a picture 5 tool rounds later; an earlier request's attachment is a placeholder");
+
+  // asking again explicitly: view_image { id } is a new tool round, so that picture is sent once more
+  const again: any = await (makeTools(new Bridge(site), files, {}) as any).view_image.execute({ id: att2.id }, {});
+  assert.equal(again.imageForModel, att2.id); ok("view_image with an id from the chat shows an older picture again");
 }
 
 // ------------------------------------------------------------------ 6) image download: real images only, never private networks

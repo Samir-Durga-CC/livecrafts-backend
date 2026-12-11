@@ -9,7 +9,8 @@ import { hostinger } from "./hostinger.js";
 import { secrets } from "./secrets.js";
 import { combineRemotes, pluginFiles, SiteFiles } from "./sitefiles.js";
 import { analyzeDesign, inspectElement, readPage, screenshotPage } from "./browser.js";
-import { makeTools } from "./tools.js";
+import { APPROVAL_REQUIRED, makeTools } from "./tools.js";
+import { BROWSER_TOOL_ACTIONS, INPUT_ACTIONS, browserPolicy } from "./browserPolicy.js";
 import { Verifier } from "./verify.js";
 import { Skills } from "./skills.js";
 import { defaultSpeedRuns } from "./pagespeed.js";
@@ -56,6 +57,11 @@ export interface LivecraftsMcpOptions {
   onProgress?: (event: string, data: Record<string, unknown>) => void;
   onToolStart?: (toolName: string, input: any) => void;
   onToolEnd?: (toolName: string, input: any, result: any, ok: boolean, error?: string) => void;
+  /**
+   * Asked before EVERY tool call; the tool runs only on { ok: true }. For calls made on behalf of a chat this is the
+   * backend's approval gate (JobRunner.gateToolCall): it may wait for the person's yes on an approval card.
+   */
+  gate?: (toolName: string, input: any) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions = {}) {
@@ -110,22 +116,41 @@ export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions
     siteUrl: site.url,
     role: opts.role ?? "owner",
     browserKey: opts.browserKey ?? site.id,
+    // Browser tools ask browserPolicy as actor "mcp": a deny is refused here; needs_approval is left to the MCP
+    // client, which asks its user because those tools are annotated as not read-only (below).
+    actorKind: "mcp",
     onProgress: opts.onProgress,
   });
 
   // Skip interactive chat-only UI forms (ask_person / offer_layouts) when running as an MCP server.
   const skip = new Set(["ask_person", "offer_layouts", "propose_plan"]);
   const registeredNames: string[] = [];
+  const needsApproval = new Set<string>(APPROVAL_REQUIRED);
+  /** Browser tools: from the browser policy (only DOM reads and pictures are read-only). Other tools that ask in the chat: not read-only. */
+  const toolAnnotations = (name: string) => {
+    const action = BROWSER_TOOL_ACTIONS[name];
+    if (action) {
+      const p = browserPolicy({ kind: "mcp", role: opts.role ?? "owner" }, { url: site.url }, name, action, action === "navigate" ? { url: site.url } : {});
+      return { readOnlyHint: p.readOnly, destructiveHint: INPUT_ACTIONS.has(action) };
+    }
+    return needsApproval.has(name) ? { readOnlyHint: false, destructiveHint: true } : undefined;
+  };
 
   for (const [name, t] of Object.entries(tools)) {
     if (skip.has(name) || !t || typeof (t as any).execute !== "function") continue;
     registeredNames.push(name);
     server.registerTool(
       name,
-      { description: String((t as any).description ?? name), inputSchema: (t as any).inputSchema },
+      {
+        description: String((t as any).description ?? name), inputSchema: (t as any).inputSchema,
+        // The MCP client asks its user before tools that are not read-only. Every tool the chat asks approval for is
+        // marked as such here too (browser input and browser_eval included), so no client treats it as a harmless read.
+        ...(toolAnnotations(name) ? { annotations: toolAnnotations(name) } : {}),
+      },
       async (args: any) => {
         opts.onToolStart?.(name, args ?? {});
-        const res = await (t as any).execute(args ?? {}, {});
+        const allowed = opts.gate ? await opts.gate(name, args ?? {}) : { ok: true as const };
+        const res = allowed.ok ? await (t as any).execute(args ?? {}, {}) : { ok: false, error: allowed.error };
         const ok = (res as any)?.ok !== false;
         opts.onToolEnd?.(name, args ?? {}, res, ok, ok ? undefined : String((res as any)?.error ?? ""));
         const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [

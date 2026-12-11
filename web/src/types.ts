@@ -17,7 +17,7 @@ export interface ChangeRecord {
   id: string; pluginId?: number; tool: string; title: string; key: string; at: string; link?: string; status?: string;
   revert: { kind: string } | null; note?: string; revertedAt?: string; revertError?: string;
   requestId?: number; request?: string; diff?: { label: string; language?: string } | null;
-  verification?: { passed: boolean; summary: string };
+  verification?: { status?: "passed" | "failed" | "incomplete" | "not_run"; passed: boolean; summary: string };
 }
 
 /** A change in the site history (from the plugin): any source - the assistant, the widget, WP admin, Elementor. */

@@ -3,6 +3,8 @@
 The agent service behind the Livecrafts WordPress plugin. The browser (the plugin's chat widget, or this app) only
 *watches*; the work runs here.
 
+> Picking up work? Read [`context/progress.md`](context/progress.md) first: current plan, branches, what is done, what is left.
+
 ```
 WordPress page ── widget.js ──(cookie + nonce)──► Livecrafts plugin  ◄──(Application Password + person's token)── this backend
    └─ chat panel (iframe of this app) ──HTTP+SSE, X-Livecrafts-Widget──────────────────────────────────────────────► │

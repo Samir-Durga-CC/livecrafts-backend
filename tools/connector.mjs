@@ -490,6 +490,17 @@ function runJob(id, job, timeoutMs) {
       await sleep(250);
       return { ...(await snapTab(sid)), device: dev };
     }
+    if (action === "screenshot") {
+      // Asked-for picture only (routine actions report a text snapshot). With a selector: just that element.
+      if (!params.selector) return { ...(await snapTab(sid)), action: "screenshot" };
+      const box = await evalTab(sid, `(${FIND_EL_JS})(${JSON.stringify(String(params.selector))})`);
+      if (!box) throw new Error(`Element not found: ${params.selector}`);
+      const scroll = await evalTab(sid, "({ x: window.scrollX, y: window.scrollY })");
+      const clip = { x: Math.max(0, box.x - box.width / 2 + scroll.x), y: Math.max(0, box.y - box.height / 2 + scroll.y), width: Math.max(1, box.width), height: Math.max(1, box.height), scale: 1 };
+      const { data } = await cdpCall("Page.captureScreenshot", { format: "png", clip }, sid);
+      const url = await evalTab(sid, "location.href");
+      return { ok: true, action: "screenshot", url, pngBase64: data, selector: params.selector, cropped: true, box: { x: box.x, y: box.y, width: box.width, height: box.height } };
+    }
     if (action === "eval") {
       const result = await evalTab(sid, String(params.script || ""));
       const url = await evalTab(sid, "location.href");

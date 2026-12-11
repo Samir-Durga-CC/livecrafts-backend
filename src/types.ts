@@ -32,6 +32,11 @@ export interface PendingApproval {
   /** filled when the user answers */
   approved?: boolean;
   reason?: string;
+  /**
+   * A tool call that is running right now and waits for this answer (an external engine such as OpenCode calling our
+   * MCP endpoint). Answering it resumes that call instead of starting a new model step. Lost on a restart.
+   */
+  live?: boolean;
 }
 
 export interface JobEvent {
