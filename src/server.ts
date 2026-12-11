@@ -34,6 +34,7 @@ const sectionLooks = new Map<string, { at: number; value: Awaited<ReturnType<typ
 const sectionLooksBusy = new Map<string, Promise<Awaited<ReturnType<typeof siteLook>>>>();
 import { claudeCliStatus } from "./claudeCli.js";
 import { connector } from "./connector.js";
+import { deploySite, deployState, revokeDeployPass } from "./deploy.js";
 import { accounts, overLimit } from "./accounts.js";
 import { AUTH_PUBLIC_ROUTES, CLIENT_EXTRA_ROUTES, handleAccountRoutes } from "./adminRoutes.js";
 import { handleProjectRoutes } from "./projectRoutes.js";
@@ -43,7 +44,7 @@ import { board } from "./board.js";
 import { documents, extractText } from "./documents.js";
 import { defaultProjectId, projects } from "./projects.js";
 import { diffOf } from "./changes.js";
-import { canUseSite, verifyWidgetToken, type Caller } from "./auth.js";
+import { callerName, canUseSite, verifyWidgetToken, type Caller } from "./auth.js";
 import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
@@ -555,6 +556,28 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           if (e instanceof BridgeError && e.status === 404) return send(res, 200, { ok: true, active: false, components: [], note: "The Livecrafts plugin on this site is older than 0.14, so it has no template library. Upload the new plugin zip." });
           return send(res, 200, { ok: false, active: false, components: [], error: (e as Error).message });
         }
+      }
+      // ---- deploy from the app (deploy.ts): the password goes to the plugin, a deploy pass stays here, never in a prompt
+      m = url.pathname.match(/^\/sites\/([\w-]+)\/(deploy|deploy-pass)$/);
+      if (m) {
+        const s = sites.get(m[1]);
+        if (!s || !canUseSite(caller, s.id)) return send(res, 404, { error: "Unknown site" });
+        if (caller.via === "widget" || (caller.via === "account" && caller.account.role === "client")) return send(res, 403, { error: "Deploy from your site's Livecrafts widget." });
+        try {
+          if (m[2] === "deploy" && req.method === "GET") return send(res, 200, await deployState(s));
+          if (m[2] === "deploy" && req.method === "POST") {
+            const b = await readJson(req);
+            const keep = b.keepPass === "today" || b.keepPass === "week" ? b.keepPass : null;
+            const out = await deploySite(s, { password: typeof b.password === "string" && b.password ? b.password : undefined, keepPass: keep,
+              notes: typeof b.notes === "string" ? b.notes.slice(0, 2000) : "", force: b.force === true, by: callerName(caller) });
+            return send(res, 200, { ok: true, result: out, ...(await deployState(s).catch(() => ({}))) });
+          }
+          if (m[2] === "deploy-pass" && req.method === "DELETE") return send(res, 200, await revokeDeployPass(s));
+        } catch (e) {
+          const err = e as BridgeError;
+          return send(res, err.status && err.status < 600 ? err.status : 502, { error: err.message, code: err.code });
+        }
+        return send(res, 405, { error: "Method not allowed" });
       }
       m = url.pathname.match(/^\/sites\/([\w-]+)\/status$/);
       if (m && req.method === "GET") { // connection check for the Sites screen

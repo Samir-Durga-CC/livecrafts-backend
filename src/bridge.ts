@@ -88,7 +88,7 @@ export class Bridge {
 
       let code: string = data?.code ?? "http_" + res.status;
       let msg: string = data?.message ?? `HTTP ${res.status}`;
-      if (res.status === 401 || res.status === 403) msg += " - the Application Password was rejected or the user cannot edit pages (check username/password, that the site uses HTTPS, and that no security plugin disables Application Passwords).";
+      if ((res.status === 401 || res.status === 403) && !code.startsWith("livecrafts_")) msg += " - the Application Password was rejected or the user cannot edit pages (check username/password, that the site uses HTTPS, and that no security plugin disables Application Passwords).";
       if (res.status === 404 && code === "rest_no_route") {
         const need = /livecrafts\/v1\/(status|changes|post|pages|notes|resolve|preview-token|connect|releases)/.test(route) ? ["0.10", "drafts, history and notes"]
           : /livecrafts\/v1\/assistant/.test(route) ? ["0.8", "the assistant settings"]
@@ -153,6 +153,18 @@ export class Bridge {
   readTarget(target: string) { return this.request("GET", "livecrafts/v1/debug/target", { query: { targetId: target } }); }
   locate(post: number, texts: string[]) { return this.request("POST", "livecrafts/v1/debug/locate", { json: { post, texts } }); }
 
+  // ---- deploy (the person's password, or a deploy pass they gave the assistant: plugin 1.4+)
+  deployCheck() { return this.request<{ ok: boolean; items: { object: string; changes: string[] }[]; conflicts: any[]; errors: any[]; asks_for: string }>("GET", "livecrafts/v1/deploy/check"); }
+  deploy(auth: { password?: string; pass?: string }, notes = "", force = false) {
+    return this.request<any>("POST", "livecrafts/v1/deploy", { json: { ...auth, notes, force }, timeoutMs: 120_000 });
+  }
+  createDeployPass(password: string, until: "today" | "week", by: string) {
+    return this.request<{ ok: boolean; token: string; pass: DeployPass }>("POST", "livecrafts/v1/deploy-pass", { json: { password, until, by } });
+  }
+  deployPasses() { return this.request<{ ok: boolean; passes: DeployPass[] }>("GET", "livecrafts/v1/deploy-passes"); }
+  revokeDeployPass(id: number) { return this.request<{ ok: boolean; passes: DeployPass[] }>("DELETE", `livecrafts/v1/deploy-passes/${id}`); }
+  accessLog() { return this.request<{ ok: boolean; entries: { at: string; kind: string; user: number; detail: string }[] }>("GET", "livecrafts/v1/access-log"); }
+
   // ---- drafts, history, releases (Livecrafts plugin 0.10+). Every change is a draft until a person deploys.
   status() { return this.request<any>("GET", "livecrafts/v1/status"); }
   changes(q: { status?: string; post?: number; css?: boolean; source?: string; limit?: number; before?: number; release?: number } = {}) {
@@ -185,8 +197,8 @@ export class Bridge {
   /** A 10-minute, view-only token: <page>?lc_preview=<token> shows the page with its drafts. */
   previewToken() { return this.request<{ ok: boolean; token: string; param: string }>("POST", "livecrafts/v1/preview-token", { json: {} }); }
   /**
-   * A one-time address that signs the assistant's own browser in to wp-admin (Livecrafts plugin 1.3.0+, and only when
-   * an administrator turned "Let the assistant work in wp-admin" on). It works once, for 60 seconds, and only leads
+   * A one-time address that signs the assistant's own browser in to wp-admin (Livecrafts plugin 1.4.0+; on unless
+   * an administrator turned "Let the assistant work in wp-admin" off). It works once, for 60 seconds, and only leads
    * into /wp-admin/. It is a password: never log it, show it or give it to the model.
    */
   adminLogin(a: { redirect: string; actor: string; job: string }) {
@@ -295,6 +307,7 @@ export class Bridge {
   }
 }
 
+export interface DeployPass { id: number; user: string; userId: number; state: "active" | "ended" | "revoked" | "password_changed"; until: "today" | "week"; created: string; expires: string; uses: number; lastUse: string | null; by: string }
 export interface PluginBackup { id: string; version: string; at: string; size: number }
 export interface PluginInfo {
   plugin: string; slug: string; name: string; version: string; author: string; active: boolean; self: boolean; wporg: boolean; dbHeavy: boolean;

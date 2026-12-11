@@ -12,7 +12,7 @@ import type { Site } from "./types.js";
 /**
  * The assistant's own browser in wp-admin, one per chat.
  *
- * It signs in through the Livecrafts plugin (a one-time address, plugin 1.3.0+), then works the way a person does:
+ * It signs in through the Livecrafts plugin (a one-time address, plugin 1.4.0+), then works the way a person does:
  * it reads the screen as a list of controls, each with a short ref ("e12"), and acts on them with real mouse and
  * keyboard input. Before every action it says where it is about to act, so the browser pane can move a cursor there
  * and label it ("Clicking Publish"), and it waits a moment so the person sees it happen.
@@ -671,7 +671,7 @@ class WpAdminManager {
       await page.goto(`${this.base(s)}/wp-login.php?redirect_to=${encodeURIComponent(target)}`, { waitUntil: "domcontentloaded", timeout: 45_000 }).catch(() => {});
       this.emit(s, { type: "state", state: "signed-out" });
       if (code === "livecrafts_wpadmin_off") return `${scrub((e as Error).message)} Until then, ask the person to press Take control in the browser pane and sign in themselves.`;
-      if (status === 404 || code === "rest_no_route") return "This site's Livecrafts plugin is older than 1.3.0, so the assistant cannot sign in by itself. Ask the person to update the plugin, or to press Take control in the browser pane and sign in.";
+      if (status === 404 || code === "rest_no_route") return "This site's Livecrafts plugin is older than 1.4.0, so the assistant cannot sign in by itself. Ask the person to update the plugin, or to press Take control in the browser pane and sign in.";
       return `Signing in did not work (${scrub((e as Error).message)}). Ask the person to press Take control in the browser pane and sign in.`;
     }
     try {

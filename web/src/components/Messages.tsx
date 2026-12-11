@@ -25,7 +25,7 @@ const DOING: Record<string, string> = {
   upload_screenshot: "Uploading screenshot", create_mockup: "Rendering studio mockup",
   run_command: "Running CLI command", wp_cli: "Running WP-CLI", wp_rest_read: "Reading WP REST", wp_rest_write: "Writing WP REST",
   wp_option_get: "Reading WP option", wp_option_set: "Updating WP option",
-  hostinger_execute: "Running Hostinger action", spawn_subagent: "Running subagent", parallel_subagents: "Running parallel subagents",
+  hostinger_execute: "Running Hostinger action", deploy_site: "Deploying", spawn_subagent: "Running subagent", parallel_subagents: "Running parallel subagents",
   fetch_url: "Scraping reference URL", screenshot_url: "Capturing reference URL", web_search: "Searching the web",
   read_figma: "Reading Figma design", read_document: "Reading project document",
   pagespeed_report: "Running PageSpeed test", pagespeed_compare: "Comparing PageSpeed runs",
@@ -51,7 +51,7 @@ const DONE: Record<string, string> = {
   upload_screenshot: "Uploaded screenshot", create_mockup: "Created studio mockup",
   run_command: "Ran CLI command", wp_cli: "Ran WP-CLI", wp_rest_read: "Read WP REST", wp_rest_write: "Wrote WP REST",
   wp_option_get: "Read WP option", wp_option_set: "Updated WP option",
-  hostinger_execute: "Executed Hostinger action", spawn_subagent: "Subagent finished", parallel_subagents: "Parallel subagents finished",
+  hostinger_execute: "Executed Hostinger action", deploy_site: "Deploy", spawn_subagent: "Subagent finished", parallel_subagents: "Parallel subagents finished",
   fetch_url: "Scraped reference URL", screenshot_url: "Captured reference URL", web_search: "Searched the web",
   read_figma: "Read Figma design", read_document: "Read document",
   pagespeed_report: "PageSpeed report ready", pagespeed_compare: "Compared PageSpeed runs",
@@ -228,6 +228,14 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
         );
       })}
       {posts.map((p) => <BlogCard key={p.seq} item={p} onOpen={onOpen} onDeploy={onDeploy} />)}
+      {items.filter((i) => i.tool === "deploy_site" && i.ui && !i.input?.check).map((d) => (
+        <div key={d.seq} className="file-done msg-deploy">
+          <Icon.Upload size={14} />
+          {d.ui?.deployed ? <><span>Deployed - the changes are live</span><span className="fd-badge ok">Live</span></>
+            : <><span>Ready to go live. Deploying needs your password.</span>
+              {onDeploy && <button type="button" className="btn sm primary" onClick={onDeploy}>Deploy…</button>}</>}
+        </div>
+      ))}
       {images.map((m) => (
         <div key={m.seq} className="file-done">
           <img className="fd-thumb" src={String(m.ui!.url)} alt="" width={56} height={38} />

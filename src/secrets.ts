@@ -67,7 +67,7 @@ interface Secrets {
   defaultModel?: string;
   jira?: Record<string, JiraSecret>;
   providers?: Partial<Record<ProviderId, ProviderSecret>>;
-  sites?: Record<string, { secret?: string }>;
+  sites?: Record<string, { secret?: string; deployPass?: { token: string; id: number; expires: string } }>;
   mcpServers?: McpServerConfig[];
   voice?: VoiceSettings;
   image?: ImageSettings;
@@ -179,6 +179,17 @@ export const secrets = {
 
   /** The secret a connected site signs its widget tokens with (POST /livecrafts/v1/connect). */
   siteSecret(siteId: string): string { return read().sites?.[siteId]?.secret || ""; },
+  /** The deploy pass the person gave the assistant for this site (plugin 1.4+). Never in a prompt, a log or a tool result. */
+  deployPass(siteId: string) {
+    const p = read().sites?.[siteId]?.deployPass;
+    return p && Date.parse(p.expires) > Date.now() ? p : null;
+  },
+  setDeployPass(siteId: string, p: { token: string; id: number; expires: string } | null) {
+    const s = read(); s.sites ??= {};
+    const cur = s.sites[siteId] ?? {};
+    if (p) cur.deployPass = p; else delete cur.deployPass;
+    s.sites[siteId] = cur; write(s);
+  },
   setSiteSecret(siteId: string, secret: string | null) {
     const s = read(); s.sites ??= {};
     if (secret) s.sites[siteId] = { ...s.sites[siteId], secret }; else delete s.sites[siteId];

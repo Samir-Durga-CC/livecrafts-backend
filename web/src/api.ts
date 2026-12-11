@@ -236,6 +236,10 @@ export const api = {
   updatePlugin: (siteId: string, plugin: string) => request<PluginJob>("POST", `/sites/${siteId}/plugins/update`, { plugin }),
   pluginJob: (siteId: string, id: string) => request<PluginJob>("GET", `/sites/${siteId}/plugins/jobs/${id}`),
   rollbackPlugin: (siteId: string, plugin: string, to: { backup?: string; version?: string } = {}) => request<PluginActionResult>("POST", `/sites/${siteId}/plugins/rollback`, { plugin, ...to }),
+  deployState: (siteId: string) => request<DeployState>("GET", `/sites/${siteId}/deploy`),
+  deploy: (siteId: string, body: { password?: string; keepPass?: "today" | "week" | null; notes?: string; force?: boolean }) =>
+    request<DeployState & { ok: boolean; result: any }>("POST", `/sites/${siteId}/deploy`, body),
+  revokeDeployPass: (siteId: string) => request<DeployState>("DELETE", `/sites/${siteId}/deploy-pass`),
   markSpeedFix: (siteId: string, runId: string, key: string, status: FixStatus | "open", jobId?: string, requestId?: number) => request<SpeedRun>("PUT", `/sites/${siteId}/pagespeed/${runId}/fix`, { key, status, jobId, requestId }),
   testHostinger: () => request<HostingerHealth>("POST", "/integrations/hostinger/test"),
   saveHostinger: (token: string) => request<HostingerHealth>("PUT", "/integrations/hostinger", { token }),
@@ -457,4 +461,12 @@ export interface SectionUsage {
   totals: { adds: number; websites: number; sectionsUsed: number; sections: number; since: string | null };
   sections: Array<{ id: string; name: string; category: string; count: number; siteCount: number; last: string | null; sites: Array<{ id: string; name: string; url: string; count: number; last: string }> }>;
   websites: Array<{ id: string; name: string; url: string; count: number; sections: number; last: string }>;
+}
+
+export interface DeployPass { id: number; user: string; state: "active" | "ended" | "revoked" | "password_changed"; until: "today" | "week"; created: string; expires: string; uses: number; lastUse: string | null }
+export interface DeployState {
+  check: { ok: boolean; items: { object: string; changes: string[] }[]; conflicts: unknown[]; errors: unknown[]; asks_for: string };
+  passesSupported: boolean;
+  pass: DeployPass | null;
+  history: DeployPass[];
 }

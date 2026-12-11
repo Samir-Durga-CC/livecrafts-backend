@@ -38,6 +38,7 @@ import { Abilities } from "./abilities.js";
 import type { SiteCache } from "./sessions.js";
 import { readFigma } from "./figma.js";
 import { documents } from "./documents.js";
+import { deploySite, passInfo } from "./deploy.js";
 
 /**
  * The assistant's tools. Every write goes to the site as a DRAFT through the Livecrafts plugin (POST /changes):
@@ -715,6 +716,32 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
           summary: `${r.before.width}x${r.before.height} ${r.before.format}, ${kb(r.before.bytes)} -> ${r.after.width}x${r.after.height} ${format}, ${kb(r.after.bytes)} (${saved}% smaller).`,
           next: "The original is unchanged. Swap the new image into the page (as a draft) where the old one is used.",
         };
+      }),
+    }),
+    deploy_site: tool({
+      description: "Put the site's draft changes live for visitors (deploy). Call with check=true first to see what would go live. " +
+        "If the person gave the assistant a deploy pass (in the Deploy dialog: until tonight or for 7 days), this deploys by itself - " +
+        "the deploy is marked as yours in the site's release history. Without a pass it returns needsPerson: the app shows the person a " +
+        "Deploy button that opens the dialog where THEY type their password. Never ask for a password in chat. Only deploy when the person asked " +
+        "for it (or agreed to it) in this chat. Needs approval.",
+      inputSchema: z.object({
+        check: z.boolean().default(false).describe("true = only list what would go live"),
+        notes: z.string().max(500).default("").describe("One line for the release history: what this deploy contains"),
+        reason: reasonSchema,
+      }),
+      execute: async ({ check, notes }) => safe(async () => {
+        const site = bridge.site;
+        const pass = passInfo(site.id);
+        if (check) {
+          const c = await bridge.deployCheck();
+          return { ok: true, items: c.items, conflicts: c.conflicts?.length ?? 0, errors: c.errors?.length ?? 0, canDeployAlone: !!pass, passUntil: pass?.until ?? null };
+        }
+        if (!pass) {
+          return { ok: false, needsPerson: true, openDeployDialog: true,
+            note: "There is no deploy pass for this site. Tell the person their drafts are ready and to press Deploy (the button under this message): they type their password there, never in chat. They can also tick 'Let the assistant deploy' to give you a pass." };
+        }
+        const out = await deploySite(site, { notes, by: "the Livecrafts assistant" });
+        return { ok: true, deployed: true, release: out?.release ?? out?.id ?? null, passUntil: pass.until, note: "Deployed: the changes are live. Tell the person, and that it is in the release history (they can roll it back there)." };
       }),
     }),
     view_image: tool({
@@ -1429,7 +1456,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     });
     const allowed: Record<string, any> = {};
     for (const [k, v] of Object.entries(raw)) {
-      if (!WRITE_TOOLS.has(k) && k !== "ask_person" && k !== "offer_layouts" && k !== "propose_plan" && k !== "upload_media_from_chat" && k !== "upload_media_from_url" && k !== "optimize_image") {
+      if (!WRITE_TOOLS.has(k) && k !== "ask_person" && k !== "offer_layouts" && k !== "propose_plan" && k !== "upload_media_from_chat" && k !== "upload_media_from_url" && k !== "optimize_image" && k !== "deploy_site") {
         allowed[k] = v;
       }
     }
@@ -1515,7 +1542,7 @@ export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOO
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
 ] as const;
 
 /** Tools that change the site (they create history entries). */

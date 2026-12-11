@@ -23,6 +23,7 @@ import { Badge, Modal, confirmAction, Segmented, Sheet, Tip, UiRoot, cx, setThem
 import type { SpeedRunSummary } from "./speed";
 import { NotificationBell } from "./components/NotificationBell";
 import { ContextMeter } from "./components/ContextMeter";
+import { DeployDialog } from "./components/DeployDialog";
 import { markRead, notify, registerServiceWorker, unreadBy, useNotes, type Section } from "./notify";
 import { installApp, isInstalled, toggleFullscreen, useCanInstall } from "./install";
 import type { AccountInfo, Project, ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, Site, SubagentRun, TerminalEntry } from "./types";
@@ -78,6 +79,7 @@ export default function App() {
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
   const [renaming, setRenaming] = useState(false);
+  const [deploying, setDeploying] = useState(false);
   const [draft, setDraft] = useState<{ text: string; n: number } | undefined>();
   const [titles, setTitles] = useState(prefs.titles());
   const [pinned, setPinned] = useState(prefs.pins());
@@ -207,6 +209,14 @@ export default function App() {
     if (was !== null && changeCount > was && !(tab === "changes" && !document.hidden && document.hasFocus()) && site)
       notify({ section: "changes", title: changeCount === 1 ? "A change is ready to review" : `${changeCount} changes are ready to review`, body: site.name, url: linkTo(site.id, jobId || undefined, "changes") });
   }, [changeCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The assistant deployed with its pass: tell the person, even when they are elsewhere.
+  const deployedSeqs = useMemo(() => timeline.filter((t) => t.kind === "tool" && t.tool === "deploy_site" && t.ui?.deployed).map((t) => t.seq), [timeline]);
+  const seenDeploys = useRef<number | null>(null);
+  useEffect(() => {
+    const was = seenDeploys.current; seenDeploys.current = deployedSeqs.length;
+    if (was !== null && deployedSeqs.length > was && site)
+      notify({ section: "changes", title: "The assistant deployed your changes", body: `${site.name}: they are live. It is in the release history.`, url: linkTo(site.id, jobId || undefined, "changes") });
+  }, [deployedSeqs.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const reloadKey = useMemo(() => writeCount(timeline) + events.filter((e) => e.type === "change_update").length, [timeline, events]);
   const browserFrames = useMemo<BrowserFrame[]>(() => events.filter((e) => e.type === "browser_frame" && typeof e.data.screenshotId === "string").map((e) => ({
     seq: e.seq, ts: e.ts, screenshotId: e.data.screenshotId, url: String(e.data.url ?? ""), title: e.data.title ? String(e.data.title) : undefined,
@@ -651,11 +661,15 @@ export default function App() {
             <MenuItem onSelect={() => { setSettingsAt("general"); setView("settings"); }}><Icon.Settings size={15} />Settings</MenuItem>
           </MenuContent>
         </Menu>
+        {site && <button type="button" className="btn sm ws-deploy" aria-label="Deploy to the live site" onClick={() => setDeploying(true)}>
+          <Icon.Upload size={15} /><span className="ws-hide-sm">Deploy</span>
+        </button>}
         <button type="button" className="btn primary sm ws-review" aria-label={`Review changes${changeCount ? `, ${changeCount}` : ""}`} onClick={() => showTab("changes")}>
           <Icon.List size={15} className="ws-show-sm" /><span className="ws-hide-sm">Review changes</span>{changeCount > 0 && <span className="btn-count num">{changeCount}</span>}
         </button>
       </header>
 
+      {deploying && site && <DeployDialog siteId={site.id} siteName={site.name} onClose={() => setDeploying(false)} />}
       <div className="ws-body">
         {sideOn && <div className={cx("ws-side", !sbOpen && "folded")}>{sidebar}</div>}
         {narrow && (
@@ -681,7 +695,7 @@ export default function App() {
                   onAsk={(t) => void send(t, []).catch(() => {})} onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={copy} onOpen={openInPreview}
                   onBrowser={() => showTab("browser")} onEdit={(t) => setDraft({ text: t, n: Date.now() })}
                   onRetry={(t) => { if (t && (status === "completed" || status === "failed")) void send(t, []).catch(() => {}); }}
-                  siteId={siteId} onNeverAskLayout={neverAskLayout} subagents={subagents} />
+                  siteId={siteId} onNeverAskLayout={neverAskLayout} subagents={subagents} onDeploy={site ? () => setDeploying(true) : undefined} />
                 <BackgroundStrip jobs={backgroundJobs.filter((j) => j.id !== jobId)} speedRuns={speedRuns} titles={titles} onOpen={openJob} />
                 {composer(false)}
               </section>

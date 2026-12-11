@@ -123,3 +123,21 @@
 - Marks live in the speed report's `fixState` (`"<device>:<fix id>"`, `mobile:a11y`): `progress` (Fix with
   Livecrafts), `fixed` / `skipped` (leave the count; the agent uses `mark_finding`). `skipped` carries over to the
   next speed test; `fixed` does not (the new test decides whether it is really gone).
+
+### F. Deploy and wp-admin access (plugin 1.4.0, backend `src/deploy.ts`)
+
+- **Deploy from the app**: header button **Deploy** (and the button under an assistant message) opens
+  `web/src/components/DeployDialog.tsx`. `GET/POST /sites/:id/deploy`, `DELETE /sites/:id/deploy-pass` (staff only).
+  The password goes to the plugin's `/deploy` and is never stored.
+- **Deploy pass**: in the same dialog, "until tonight" or "for 7 days". The plugin makes it (`/deploy-pass`, stores only
+  the SHA-256, tied to the user and to the current password); the backend keeps the token in `secrets.json`
+  (`sites[id].deployPass`). It never reaches a prompt, tool result, event or log. `/deploy` and reset accept `pass`;
+  each use is counted, in the plugin's access log, and in the release notes ("[Deployed by the Livecrafts assistant
+  with deploy pass #N]"). A pass the site refuses is forgotten. Revoke: dialog "Stop now", or WordPress Settings → Livecrafts.
+- **Agent tool `deploy_site`** (approval required): `check` lists drafts; with a pass it deploys; without one it returns
+  `needsPerson` and the chat shows a Deploy button. The app notifies when the assistant deployed.
+- **wp-admin sign-in**: `bridge.adminLogin` → plugin `/admin-login` makes a 60-second single-use link
+  (`wp-login.php?lc_login=…`) that sets the auth cookie for the connected user and only redirects inside wp-admin.
+  Used by `wpadmin.ts` when the assistant's browser hits a login screen; on by default, switch in Settings → Livecrafts,
+  or `LIVECRAFTS_NO_LOGIN_LINKS` in wp-config.php. The link is a password: never logged or shown to the model.
+- Tests: plugin `tests/access-offline.php`, backend `test/deploy.ts`.

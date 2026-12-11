@@ -101,6 +101,8 @@ when no Chrome/Edge is installed — say so if that happens.
    key for OpenCode inside the container. Do not reintroduce a custom exec path.
 7. **Non-technical clients:** the agent must not hand technical decisions to the person (see the chat of
    2026-12-11). Pending design: what the agent does by itself with a safety net, what it routes to a developer queue.
+8. **Deploy + wp-admin access** (built 2026-12-11, plugin 1.4.0): Deploy dialog, deploy passes, `deploy_site`, one-time
+   wp-admin sign-in. See `docs/architecture.md` §4.F. Not yet tried on a real site: needs plugin 1.4.0 installed there.
 
 ## Gotchas
 
