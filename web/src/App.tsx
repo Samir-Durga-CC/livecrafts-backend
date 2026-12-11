@@ -84,8 +84,10 @@ export default function App() {
   const [tab, setTabState] = useState<PaneTab>(() => { const q = params.get("tab"); return isPaneTab(q) ? q : prefsWs.tab(); });
   const [swapped, setSwapped] = useState(prefsWs.swapped());
   const [chatW, setChatW] = useState(prefsWs.chatWidth());
-  const [rail, setRail] = useState(prefsWs.rail());
+  // Desktop sidebar: expanded (labels, projects, history) or collapsed (one icon rail). Phones use the sheet (`drawer`).
+  const [sbOpen, setSbOpen] = useState(prefsWs.rail());
   const [drawer, setDrawer] = useState(false);
+  const [driver, setDriver] = useState<"assistant" | "person" | null>(null);
   const [view, setView] = useState<"work" | "settings">("work");
   const [settingsAt, setSettingsAt] = useState<SettingsSection>("general");
   const [device, setDevice] = useState<Device>(() => (localStorage.getItem("lc_device") as Device) || "desktop");
@@ -456,7 +458,7 @@ export default function App() {
         <div className="ws-pad"><RequestChanges jobId={jobId} groups={groups} busy={working} onRevert={revert} onOpen={openInPreview} /></div>
       </TabsPanel>
       <TabsPanel value="browser" className="ws-panel">
-        <AgentBrowser jobId={jobId} site={site} ctxPage={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} frames={browserFrames} working={working} waiting={waiting} />
+        <AgentBrowser jobId={jobId} site={site} ctxPage={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} frames={browserFrames} working={working} waiting={waiting} onDriver={setDriver} />
       </TabsPanel>
       {compare && <TabsPanel value="compare" className="ws-panel"><ComparePane data={compare} onAsk={ask} busy={working || waiting} /></TabsPanel>}
       <TabsPanel value="activity" className="ws-panel">
@@ -469,28 +471,31 @@ export default function App() {
   const showChat = view === "work" && (narrow ? !mobilePane || layout === "chat" : layout === "chat" || layout === "split");
   const showPane = view === "work" && (narrow ? mobilePane && layout !== "chat" : layout !== "chat");
   const both = showChat && showPane;
-  const railOn = rail && layout !== "focus" && !narrow;
+  const sideOn = layout !== "focus" && !narrow;
+  const toggleSide = () => { if (layout === "focus") { setLayout("browser"); setSbOpen(true); prefsWs.setRail(true); return; } setSbOpen((o) => { prefsWs.setRail(!o); return !o; }); };
+  const navEntries = [
+    { key: "chats", label: "Chat", icon: <Icon.Chat size={17} />, on: view === "work" && showChat && !(showPane && (tab === "health" || tab === "preview")), onClick: () => { setView("work"); if (layout !== "chat" && layout !== "split") setLayout("split"); if (narrow) setDrawer(false); } },
+    { key: "health", label: "Health", icon: <Icon.Gauge size={17} />, on: view === "work" && showPane && tab === "health", badge: suggestions.length, onClick: () => { setDrawer(false); showTab("health"); } },
+    { key: "preview", label: "Site", icon: <Icon.Eye size={17} />, on: view === "work" && showPane && tab === "preview", onClick: () => { setDrawer(false); showTab("preview"); } },
+    { key: "tasks", label: "Tasks", icon: <Icon.Board size={17} />, href: "/tasks" },
+  ];
   const sidebar = (
     <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}
       fullAccess={health?.fullAccess} fullAccessSource={health?.fullAccessSource} approvalMode={mode} onToggleFullAccess={(next) => void toggleFullAccess(next)}
       onSelectSite={selectSite} onAddSite={() => setDialog("site")} onManageSites={() => setDialog("sites")} onToken={() => setDialog("token")}
       onIntegrations={() => { setSettingsAt("models"); setView("settings"); setDrawer(false); }}
       onSelectJob={openJob} onNewChat={newChat} onTogglePin={(id) => setPinned(prefs.togglePin(id))} onHide={() => setDrawer(false)}
+      nav={navEntries} settingsOn={view === "settings"} onSettings={() => { setDrawer(false); setView((v) => (v === "settings" ? "work" : "settings")); }}
+      collapsed={!narrow && !sbOpen} brand={narrow}
       projects={projects} projectId={projectId} onSelectProject={(id) => openProject(id, id === projectId)} onNewSession={(id) => { openProject(id); if (narrow) setDrawer(false); }}
       onNewProject={() => setProjectDialog("new")} onProjectSettings={(id) => setProjectDialog(id)} onProjectDocuments={setDocsFor}
       me={me} onJira={() => setDialog("jira")} onInstructions={() => setDialog("instructions")} onPassword={() => setDialog("password")} onSignOut={() => void signOut()} />
   );
-  const railItem = (key: string, label: string, icon: React.ReactNode, on: boolean, act: () => void, badge?: number) => (
-    <button type="button" className={cx("rail-btn", on && "on")} aria-pressed={on} onClick={act} key={key}>
-      <span className="rail-ico">{icon}{badge ? <span className="rail-badge num">{badge}</span> : null}</span><span>{label}</span>
-    </button>
-  );
-
   return (
     <div className={cx("ws", `ws-${layout}`, swapped && "ws-swapped", narrow && "ws-narrow")}>
       <header className="ws-top">
         {narrow ? <button type="button" className="icon-btn" aria-label="Menu" onClick={() => setDrawer(true)}><Icon.Menu size={18} /></button>
-          : !railOn && <Tip content="Show the sidebar"><button type="button" className="icon-btn" aria-label="Show the sidebar" onClick={() => { setRail(true); prefsWs.setRail(true); if (layout === "focus") setLayout("browser"); }}><Icon.Sidebar size={18} /></button></Tip>}
+          : <Tip content={sideOn && sbOpen ? "Collapse the sidebar" : "Expand the sidebar"}><button type="button" className="icon-btn" aria-label={sideOn && sbOpen ? "Collapse the sidebar" : "Expand the sidebar"} aria-expanded={sideOn && sbOpen} onClick={toggleSide}><Icon.Sidebar size={18} /></button></Tip>}
         <a className="ws-brand" href="/" aria-label="Livecrafts home"><span className="ws-mark"><Mark /></span><span className="ws-brand-name">Livecrafts</span></a>
         <Menu open={menu === "site"} onOpenChange={(o) => setMenu(o ? "site" : "")}>
           <MenuTrigger className="ws-site" aria-label="Choose a site"><b>{site?.name ?? "No site"}</b>{host && <span className="ws-site-host mono">{host}</span>}<Icon.ChevronDown size={14} /></MenuTrigger>
@@ -512,6 +517,7 @@ export default function App() {
           <span className="ws-title-text" title={title}>{title}</span>
           {jobId && <Badge tone={STATUS_TONE[status] ?? "default"}>{working && <span className="spin" />}{STATUS_TEXT[status] ?? status}</Badge>}
           {!live && jobId && <Badge tone="warning">Reconnecting</Badge>}
+          {driver && <Badge tone={driver === "person" ? "warning" : "info"} dot><span className="ws-driver">Browser: {driver === "person" ? "you" : "assistant"}</span></Badge>}
           {(status === "failed" || status === "interrupted") && <button type="button" className="btn ghost sm" onClick={() => api.resume(jobId).catch(guard)}><Icon.Retry size={14} />Resume</button>}
         </div>
         <span className="grow" />
@@ -562,25 +568,9 @@ export default function App() {
       </header>
 
       <div className="ws-body">
-        {railOn && (
-          <nav className="rail" aria-label="Workspace">
-            {railItem("chats", "Chats", <Icon.Chat size={18} />, drawer, () => setDrawer((d) => !d))}
-            {railItem("health", "Health", <Icon.Gauge size={18} />, view === "work" && showPane && tab === "health", () => showTab("health"), suggestions.length)}
-            {railItem("preview", "Site", <Icon.Eye size={18} />, view === "work" && showPane && tab === "preview", () => showTab("preview"))}
-            <a className="rail-btn" href="/tasks"><span className="rail-ico"><Icon.Board size={18} /></span><span>Tasks</span></a>
-            <span className="grow" />
-            {railItem("settings", "Settings", <Icon.Settings size={18} />, view === "settings", () => setView((v) => (v === "settings" ? "work" : "settings")))}
-            {railItem("hide", "Hide", <Icon.Hide size={18} />, false, () => { setRail(false); prefsWs.setRail(false); setDrawer(false); })}
-          </nav>
-        )}
-        {drawer && !narrow && <aside className="ws-drawer" aria-label="Chats">{sidebar}</aside>}
+        {sideOn && <div className={cx("ws-side", !sbOpen && "folded")}>{sidebar}</div>}
         {narrow && (
           <Sheet open={drawer} onOpenChange={setDrawer} label="Menu">
-            <div className="sheet-rail">
-              <button type="button" className="rail-btn" onClick={() => { setDrawer(false); showTab("health"); }}><Icon.Gauge size={17} /><span>Health</span></button>
-              <a className="rail-btn" href="/tasks"><Icon.Board size={17} /><span>Tasks</span></a>
-              <button type="button" className="rail-btn" onClick={() => { setDrawer(false); setView("settings"); }}><Icon.Settings size={17} /><span>Settings</span></button>
-            </div>
             {sidebar}
           </Sheet>
         )}
@@ -666,8 +656,9 @@ export default function App() {
  * The Browser tab: the assistant's own browsers, watched live. "Live browser" is the one it clicks through pages
  * with (frames as it works); "wp-admin" is its signed-in admin browser, which the person can take over.
  */
-function AgentBrowser({ jobId, site, ctxPage, reloadKey, navigate, frames, working, waiting }: {
+function AgentBrowser({ jobId, site, ctxPage, reloadKey, navigate, frames, working, waiting, onDriver }: {
   jobId: string; site?: Site; ctxPage?: string; reloadKey: number; navigate?: { url: string; n: number }; frames: BrowserFrame[]; working: boolean; waiting: boolean;
+  onDriver: (d: "assistant" | "person" | null) => void;
 }) {
   const [which, setWhich] = useState<"live" | "admin">("live");
   if (!jobId) {
@@ -688,7 +679,7 @@ function AgentBrowser({ jobId, site, ctxPage, reloadKey, navigate, frames, worki
       <div className="ab-stage">
         {which === "live"
           ? <LiveBrowserPane jobId={jobId} siteUrl={site?.url} siteId={site?.id} pageUrl={ctxPage} reloadKey={reloadKey} navigate={navigate} frames={frames} liveSignal={frames.at(-1)?.seq ?? 0} />
-          : <BrowserPane jobId={jobId} running={working} waiting={waiting} />}
+          : <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={onDriver} />}
       </div>
     </div>
   );

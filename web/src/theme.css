@@ -29,13 +29,13 @@
   --g-950: #121213;
 
   /* surfaces */
-  --bg: light-dark(var(--g-50), #151617);          /* the canvas pages sit on */
-  --surface: light-dark(var(--g-0), #1c1d1f);      /* cards, the chat, dialogs */
-  --rail: light-dark(#f0f0f0, #111213);            /* the sidebar */
+  --bg: light-dark(#eeeeef, #141517);          /* the canvas pages sit on */
+  --surface: light-dark(var(--g-0), #1c1d20);      /* cards, the chat, dialogs */
+  --rail: light-dark(#f6f6f6, #0e0f10);            /* the sidebar */
   --inset: light-dark(#f3f3f3, #232426);           /* wells, table heads, quiet fills */
   --hover: light-dark(#ececec, #27282b);
   --press: light-dark(#e4e4e4, var(--g-800));
-  --line: light-dark(#e3e3e3, #2a2b2e);
+  --line: light-dark(#e1e1e2, #2c2d31);
   --line-strong: light-dark(#d0d1d1, #3b3c3f);
 
   /* text */

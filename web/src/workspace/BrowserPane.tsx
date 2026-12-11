@@ -6,7 +6,7 @@ import { Badge, EmptyState, Segmented, Skeleton, Tip, cx, toast } from "../compo
 /**
  * The assistant's own browser, live: the chat's wp-admin tab (and its preview tab) as the backend's browser shows it.
  * Frames arrive as JPEG over a WebSocket opened with a one-time ticket; events say where the assistant clicks next, so
- * its cursor glides there with a label ("Clicking Publish") before the click happens. "Take over" hands the mouse and
+ * its cursor glides there with a label ("Clicking Publish") before the click happens. "Take control" hands the mouse and
  * keyboard to the person; the assistant's next step waits until they give it back.
  */
 
@@ -60,7 +60,7 @@ function splitUrl(url: string) {
   try { const u = new URL(url); return { host: u.host, path: decodeURI(u.pathname + u.search) }; } catch { return { host: "", path: url }; }
 }
 
-export function BrowserPane({ jobId, running, waiting = false }: { jobId: string; running: boolean; waiting?: boolean }) {
+export function BrowserPane({ jobId, running, waiting = false, onDriver }: { jobId: string; running: boolean; waiting?: boolean; /** Who drives the open browser, for the top bar; null when none is open. */ onDriver?: (d: "assistant" | "person" | null) => void }) {
   const [link, setLink] = useState<Link>("connecting");
   const [known, setKnown] = useState(false); // the first ticket answered: we know whether there is a browser at all
   const [available, setAvailable] = useState(true);
@@ -85,6 +85,9 @@ export function BrowserPane({ jobId, running, waiting = false }: { jobId: string
   const lastJob = useRef("");
   const visible = usePageVisible();
   const mine = by === "person";
+  // Tell the top bar who drives the browser, and that nobody does once it closes or this pane goes away.
+  useEffect(() => { onDriver?.(open ? by : null); }, [open, by, onDriver]);
+  useEffect(() => () => onDriver?.(null), [onDriver]);
 
   const send = useCallback((m: Out) => {
     const ws = sock.current;
@@ -324,7 +327,7 @@ export function BrowserPane({ jobId, running, waiting = false }: { jobId: string
   return (
     <div className="bp">
       {open && screen.tabs.length > 1 && (
-        <div className="bp-tabs" title={canSwitch ? undefined : control ? "Take over to switch tabs while the assistant works" : undefined}>
+        <div className="bp-tabs" title={canSwitch ? undefined : control ? "Take control to switch tabs while the assistant works" : undefined}>
           <Segmented size="sm" aria-label="Browser tab" value={screen.active} readOnly={!canSwitch}
             onValueChange={(t) => { if (canSwitch && t !== screen.active) send({ type: "tab", tab: t }); }}
             items={[{ value: "admin", label: "wp-admin" }, { value: "preview", label: `Preview · ${DEVICE[screen.device] ?? screen.device}` }]} />
@@ -383,8 +386,8 @@ export function BrowserPane({ jobId, running, waiting = false }: { jobId: string
             </span>
           </div>
           {control && (mine
-            ? <button type="button" className="btn sm primary" onClick={() => takeOver(false)}><Icon.Check size={14} /> Give back</button>
-            : <Tip content="Use this browser yourself. The assistant waits until you give it back."><button ref={takeBtn} type="button" className="btn sm" onClick={() => takeOver(true)}><Icon.Cursor size={14} /> Take over</button></Tip>)}
+            ? <Tip content="The assistant reads the page as you left it, then carries on."><button type="button" className="btn sm primary" onClick={() => takeOver(false)}><Icon.Check size={14} /> Return to agent</button></Tip>
+            : <Tip content="Use this browser yourself. The assistant pauses until you return it."><button ref={takeBtn} type="button" className="btn sm" onClick={() => takeOver(true)}><Icon.Cursor size={14} /> Take control</button></Tip>)}
         </div>
       )}
     </div>

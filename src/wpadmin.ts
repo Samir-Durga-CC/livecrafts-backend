@@ -123,6 +123,9 @@ export const isDraftButton = (name: string) => /\bsave (as )?draft\b/i.test(name
 /** wp-admin screens the assistant never opens: code goes through the file tools, which keep a history and restore. */
 const BLOCKED_SCREENS = /^(theme-editor|plugin-editor|file-editor)\.php/i;
 
+/** What the assistant is told after the person returns the browser: re-read, keep their edits. */
+const HANDED_BACK = "The person took control of the browser and has returned it. Nothing more was done. The page below is how they left it: keep their edits, and plan the remaining steps again from this page (element refs may have changed).";
+
 class WpAdminManager {
   private sessions = new Map<string, Promise<Session>>();
   private timer: NodeJS.Timeout | null = null;
@@ -170,7 +173,7 @@ class WpAdminManager {
       }
       if (isLoginScreen(page.url())) {
         this.emit(s, { type: "state", state: "signed-out", note });
-        note = note ?? "WordPress shows its sign-in form: the assistant is not signed in. Never type a password - ask the person to press Take over in the browser pane and sign in, then continue.";
+        note = note ?? "WordPress shows its sign-in form: the assistant is not signed in. Never type a password - ask the person to press Take control in the browser pane and sign in, then continue.";
       }
       const snap = await this.snapshot(s, true);
       return { ok: true, tab, device: tab === "preview" ? s.device : "desktop", ...snap, ...this.notes(s), ...(a.look ? await this.look(s) : {}), note };
@@ -183,7 +186,12 @@ class WpAdminManager {
     return this.queued(s, async () => {
       const done: string[] = [];
       for (let i = 0; i < actions.length; i++) {
-        await this.waitForControl(s);
+        if (await this.waitForControl(s)) {
+          // The person used the browser: their edits win. Stop here and hand back the page as they left it.
+          await this.settle(this.activePage(s));
+          const snap = await this.snapshot(s, false);
+          return { ok: false, done, pausedAt: i + 1, error: HANDED_BACK, ...snap, ...this.notes(s), ...(look ? await this.look(s) : {}) };
+        }
         try {
           done.push(await this.step(s, actions[i]));
         } catch (e) {
@@ -206,7 +214,11 @@ class WpAdminManager {
   async save(jobId: string, a: { ref: string; kind: SaveKind; summary: string }) {
     const s = await this.existing(jobId);
     return this.queued(s, async () => {
-      await this.waitForControl(s);
+      if (await this.waitForControl(s)) {
+        await this.settle(this.activePage(s));
+        const snap = await this.snapshot(s, false);
+        return { ok: false, error: `${HANDED_BACK} Then call wp_admin_save again if the page still needs saving.`, ...snap };
+      }
       const { el, page } = await this.resolve(s, a.ref);
       this.showPage(s, page);
       const info = await this.info(el);
@@ -310,7 +322,7 @@ class WpAdminManager {
     if (!s.cast) await this.startCast(s).catch(() => {});
   }
 
-  /** "Take over" / "Give back". While the person has control, the assistant's next step waits. */
+  /** "Take control" / "Return to agent". While the person has control, the assistant's next step waits. */
   async takeOver(jobId: string, on: boolean) {
     const s = await this.existing(jobId);
     if (on && s.control !== "person") {
@@ -587,16 +599,16 @@ class WpAdminManager {
       const status = e instanceof BridgeError ? e.status : 0;
       await page.goto(`${this.base(s)}/wp-login.php?redirect_to=${encodeURIComponent(target)}`, { waitUntil: "domcontentloaded", timeout: 45_000 }).catch(() => {});
       this.emit(s, { type: "state", state: "signed-out" });
-      if (code === "livecrafts_wpadmin_off") return `${scrub((e as Error).message)} Until then, ask the person to press Take over in the browser pane and sign in themselves.`;
-      if (status === 404 || code === "rest_no_route") return "This site's Livecrafts plugin is older than 1.3.0, so the assistant cannot sign in by itself. Ask the person to update the plugin, or to press Take over in the browser pane and sign in.";
-      return `Signing in did not work (${scrub((e as Error).message)}). Ask the person to press Take over in the browser pane and sign in.`;
+      if (code === "livecrafts_wpadmin_off") return `${scrub((e as Error).message)} Until then, ask the person to press Take control in the browser pane and sign in themselves.`;
+      if (status === 404 || code === "rest_no_route") return "This site's Livecrafts plugin is older than 1.3.0, so the assistant cannot sign in by itself. Ask the person to update the plugin, or to press Take control in the browser pane and sign in.";
+      return `Signing in did not work (${scrub((e as Error).message)}). Ask the person to press Take control in the browser pane and sign in.`;
     }
     try {
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
     } catch {
-      return "The sign-in page did not open. Ask the person to press Take over in the browser pane and sign in.";
+      return "The sign-in page did not open. Ask the person to press Take control in the browser pane and sign in.";
     } finally { url = ""; }
-    if (isLoginScreen(page.url())) return "The site refused the sign-in (the address may have run out). Open the screen again, or ask the person to press Take over and sign in.";
+    if (isLoginScreen(page.url())) return "The site refused the sign-in (the address may have run out). Open the screen again, or ask the person to press Take control and sign in.";
     this.emit(s, { type: "state", state: "ready" });
     return undefined;
   }
@@ -607,10 +619,12 @@ class WpAdminManager {
     return p;
   }
 
-  private async waitForControl(s: Session) {
-    if (s.control !== "person" || !s.released) return;
+  /** Waits while the person has control. true = they had it and returned it, so the page may have changed. */
+  private async waitForControl(s: Session): Promise<boolean> {
+    if (s.control !== "person" || !s.released) return false;
     const r = await Promise.race([s.released.then(() => "back"), sleep(10 * 60_000).then(() => "timeout")]);
-    if (r === "timeout") throw new Error("The person has had control of the browser for 10 minutes. Ask them to press Give back, then continue.");
+    if (r === "timeout") throw new Error("The person has had control of the browser for 10 minutes. Ask them to press Return to agent, then continue.");
+    return true;
   }
 
   /** Wait until the page has settled after an action (a navigation, an editor update). */
@@ -705,7 +719,7 @@ class WpAdminManager {
         if (a.ref) {
           const t = await this.element(s, a.ref);
           page = t.page;
-          if (t.info.password) throw new Error("That is a password field. Never type passwords: ask the person to press Take over and type it.");
+          if (t.info.password) throw new Error("That is a password field. Never type passwords: ask the person to press Take control and type it.");
           if (!t.info.editable) throw new Error(`${a.ref} is not a text field. Click it, or type into a field.`);
           name = t.info.name || a.ref;
           await this.point(s, t.el, "type", `Typing in ${name}`);

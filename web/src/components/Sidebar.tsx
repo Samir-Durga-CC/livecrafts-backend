@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Icon } from "../icons";
+import { Tip, cx } from "./ui";
 import type { AccountInfo, JobSummary, Project, Site } from "../types";
 import { prefs, titleOf } from "../util";
 
@@ -15,17 +17,33 @@ export interface SidebarProps {
   /** The projects in the tree, the open one, and what can be done with them. */
   projects: Project[]; projectId: string;
   onSelectProject: (id: string) => void; onNewSession: (projectId: string) => void; onNewProject: () => void; onProjectSettings: (id: string) => void; onProjectDocuments: (id: string) => void;
+  /** The workspace's places (Chat, Health, Site, Tasks). Each is shown once: beside its label, or as an icon when collapsed. */
+  nav?: SideNavEntry[];
+  /** Settings sits at the foot; integrations, sites and models live inside it. */
+  settingsOn?: boolean; onSettings?: () => void;
+  /** Icon-only rail: labels show on hover and keyboard focus, lists are hidden. */
+  collapsed?: boolean;
+  /** Show the logo here (the phone sheet). On a desktop the top bar carries the one logo. */
+  brand?: boolean;
 }
+
+export interface SideNavEntry { key: string; label: string; icon: ReactNode; on?: boolean; badge?: number; href?: string; onClick?: () => void }
+
+/** Where the session list was scrolled, kept across collapsing, reopening and reloads in this tab. */
+const SCROLL_KEY = "lc_sb_scroll";
+const readScroll = () => Number(sessionStorage.getItem(SCROLL_KEY) || 0);
 
 /** One session in the tree. */
 function Session({ j, jobId, titles, pinned, onSelectJob, onTogglePin }: SidebarProps & { j: JobSummary }) {
   return (
     <div className={`hist ${j.id === jobId ? "on" : ""}`}>
-      <button className="hist-main" onClick={() => onSelectJob(j.id)} title={titleOf(j, titles)}>
-        <span className={`dot ${j.status}`} />
-        <span className="hist-text">{titleOf(j, titles)}</span>
-      </button>
-      <button className={`pin-btn ${pinned.includes(j.id) ? "on" : ""}`} title={pinned.includes(j.id) ? "Unpin" : "Pin"} onClick={() => onTogglePin(j.id)}><Icon.Pin size={14} /></button>
+      <Tip content={titleOf(j, titles)} side="right" delay={600}>
+        <button type="button" className="hist-main" onClick={() => onSelectJob(j.id)} aria-current={j.id === jobId ? "true" : undefined}>
+          <span className={`dot ${j.status}`} />
+          <span className="hist-text">{titleOf(j, titles)}</span>
+        </button>
+      </Tip>
+      <button type="button" className={`pin-btn ${pinned.includes(j.id) ? "on" : ""}`} aria-label={pinned.includes(j.id) ? "Unpin" : "Pin"} aria-pressed={pinned.includes(j.id)} onClick={() => onTogglePin(j.id)}><Icon.Pin size={14} /></button>
     </div>
   );
 }
@@ -36,6 +54,22 @@ export function Sidebar(p: SidebarProps) {
   const [menu, setMenu] = useState(false);
   const [collapsed, setCollapsed] = useState(prefs.collapsed());
   const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const folded = !!p.collapsed;
+
+  // The list scrolls on its own; put it back where it was whenever it is shown again (reopened, or reloaded once the
+  // sessions arrive). Until then a scroll event would only record the clamped position, so it is ignored.
+  const restoring = useRef(true);
+  useLayoutEffect(() => { if (folded) restoring.current = true; }, [folded]);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (folded || !el || !restoring.current) return;
+    const want = readScroll();
+    if (want > el.scrollHeight - el.clientHeight + 1 && p.jobs.length === 0) return; // still loading
+    el.scrollTop = want;
+    restoring.current = false;
+    el.querySelector<HTMLElement>(".hist.on")?.scrollIntoView({ block: "nearest" });
+  });
 
   useEffect(() => {
     if (!menu) return;
@@ -60,41 +94,61 @@ export function Sidebar(p: SidebarProps) {
   const client = acc?.role === "client";
   const initial = (acc?.name || p.site?.username || "L").slice(0, 1).toUpperCase();
 
+  const staffLinks: Array<{ label: string; href: string; icon: ReactNode }> = [
+    { label: "Admin panel", href: "/admin", icon: <Icon.Gauge size={15} /> },
+    { label: "Templates", href: `/templates${p.site ? `?site=${p.site.id}` : ""}`, icon: <Icon.List size={15} /> },
+    { label: "Section usage", href: "/section-usage", icon: <Icon.Layout size={15} /> },
+    { label: "Model usage", href: `/model-usage${p.site ? `?site=${p.site.id}` : ""}`, icon: <Icon.Logs size={15} /> },
+  ];
+  const navEntry = (n: SideNavEntry) => {
+    const inner = <><span className="nav-ico">{n.icon}{folded && !!n.badge && <span className="nav-dot" aria-hidden="true" />}</span><span className="nav-text">{n.label}</span>{!folded && !!n.badge && <span className="nav-badge num">{n.badge}</span>}</>;
+    const label = n.badge ? `${n.label}, ${n.badge} waiting` : n.label;
+    const el = n.href
+      ? <a className={cx("nav-item", n.on && "on")} href={n.href} aria-label={folded ? label : undefined} aria-current={n.on ? "page" : undefined}>{inner}</a>
+      : <button type="button" className={cx("nav-item", n.on && "on")} onClick={n.onClick} aria-label={folded ? label : undefined} aria-pressed={n.on}>{inner}</button>;
+    return folded ? <Tip key={n.key} content={label} side="right" delay={150}>{el}</Tip> : <span key={n.key} className="nav-slot">{el}</span>;
+  };
+  const more = !client && (
+    <Menu>
+      {folded
+        ? <Tip content="More" side="right" delay={150}><MenuTrigger className="nav-item" aria-label="More pages"><span className="nav-ico"><Icon.More size={17} /></span></MenuTrigger></Tip>
+        : <MenuTrigger className="nav-item"><span className="nav-ico"><Icon.More size={17} /></span><span className="nav-text">More</span><Icon.ChevronRight size={14} className="nav-chev" /></MenuTrigger>}
+      <MenuContent side="right" align="start" sideOffset={8}>
+        <MenuGroup>
+          <MenuGroupLabel>Admin and library</MenuGroupLabel>
+          {staffLinks.map((l) => <MenuItem key={l.href} onSelect={() => { location.href = l.href; }}>{l.icon}{l.label}</MenuItem>)}
+        </MenuGroup>
+      </MenuContent>
+    </Menu>
+  );
+  const newSession = (
+    <button type="button" className="newchat" disabled={!p.projectId} onClick={p.onNewChat} aria-label={folded ? "New session" : undefined}>
+      <Icon.Plus size={16} /><span className="nav-text">New session</span>
+    </button>
+  );
+
   return (
-    <aside className="sidebar">
-      <div className="sb-top">
-        <div className="brand"><span className="logo"><Icon.Sparkle size={16} /></span> Livecrafts</div>
-        <div className="sb-icons">
-          <button className="ghost-icon" title="Search sessions" onClick={() => { setSearching(!searching); setQ(""); }}><Icon.Search size={17} /></button>
-          <button className="ghost-icon" title="Hide sidebar" onClick={p.onHide}><Icon.Sidebar size={17} /></button>
-        </div>
+    <aside className={cx("sidebar", folded && "folded")} aria-label="Sidebar">
+      {p.brand && <div className="sb-top"><div className="brand"><span className="logo"><Icon.Sparkle size={16} /></span> Livecrafts</div></div>}
+
+      <div className="sb-actions">
+        {folded ? <Tip content="New session" side="right" delay={150}>{newSession}</Tip> : newSession}
+        {!folded && <Tip content="Search sessions"><button type="button" className="ghost-icon" aria-label="Search sessions" aria-pressed={searching} onClick={() => { setSearching(!searching); setQ(""); }}><Icon.Search size={16} /></button></Tip>}
       </div>
+      {searching && !folded && <input className="sb-search" autoFocus aria-label="Search sessions" placeholder="Search sessions…" value={q} onChange={(e) => setQ(e.target.value)} />}
 
-      {searching && <input className="sb-search" autoFocus placeholder="Search sessions…" value={q} onChange={(e) => setQ(e.target.value)} />}
-
-      <button className="newchat" disabled={!p.projectId} onClick={p.onNewChat} title={p.projects.find((x) => x.id === p.projectId)?.name}><Icon.Plus size={16} /> New session</button>
-
-      <nav className="nav">
-        <button className="nav-item on"><Icon.Chat size={17} /> Chat</button>
-        {!client && <button className="nav-item" onClick={p.onManageSites}><Icon.Globe size={17} /> Sites <span className="count">{p.sites.length}</span></button>}
-        {!client && <button className="nav-item" onClick={p.onIntegrations}><Icon.Plug size={17} /> Integrations <span className={`conn-dot ${p.hostingerOk ? "ok" : ""}`} title={p.hostingerOk ? "Hostinger connected" : "Hostinger not connected"} /></button>}
-        {!client && <a className="nav-item" href="/tasks"><Icon.Board size={17} /> Tasks</a>}
-        {!client && <a className="nav-item" href="/admin"><Icon.Gauge size={17} /> Admin panel</a>}
-        {!client && <>
-        <div className="nav-label">Library</div>
-        <a className="nav-item" href={`/templates${p.site ? `?site=${p.site.id}` : ""}`}><Icon.List size={17} /> Templates</a>
-        <a className="nav-item" href="/section-usage"><Icon.Layout size={17} /> Section usage</a>
-        <a className="nav-item" href={`/model-usage${p.site ? `?site=${p.site.id}` : ""}`}><Icon.Gauge size={17} /> Model usage</a>
-        </>}
+      <nav className="nav" aria-label="Workspace">
+        {(p.nav ?? []).filter((n) => !client || n.key !== "tasks").map(navEntry)}
+        {more}
       </nav>
-      <div className="divider" />
 
-      <div className="history">
-        <div className="pj-head">
+      {!folded && <>
+      <div className="pj-head">
           <span>Projects</span>
           <span className="grow" />
-          {!client && <button className="ghost-icon sm" title="New project" onClick={p.onNewProject}><Icon.Plus size={15} /></button>}
+          {!client && <Tip content="New project"><button type="button" className="ghost-icon sm" aria-label="New project" onClick={p.onNewProject}><Icon.Plus size={15} /></button></Tip>}
         </div>
+      <div className="history thin-scroll" ref={listRef} onScroll={(e) => { if (!restoring.current) sessionStorage.setItem(SCROLL_KEY, String(Math.round(e.currentTarget.scrollTop))); }}>
         {activeJobs.length > 0 && (
           <div className="group">
             <div className="group-head static"><span className="dot running" /><span>Running ({activeJobs.length})</span></div>
@@ -114,7 +168,8 @@ export function Sidebar(p: SidebarProps) {
           if (q && !shown.length) return null;
           const key = "prj:" + pr.id;
           const isOpen = q ? true : collapsed[key] === undefined ? pr.id === p.projectId : !collapsed[key];
-          const more = !showAll[pr.id] && shown.length > 8;
+          // Never fold away the open session: a long history opens far enough to show it.
+          const more = !showAll[pr.id] && shown.length > 8 && !shown.slice(8).some((j) => j.id === p.jobId);
           const site = p.sites.find((s) => s.id === pr.siteId);
           return (
             <div key={pr.id} className={`pj${pr.id === p.projectId ? " on" : ""}`}>
@@ -140,8 +195,10 @@ export function Sidebar(p: SidebarProps) {
           );
         })}
       </div>
+      </>}
+      {folded && <span className="grow" />}
 
-      <div className={`safe-row ${p.fullAccess ? "full-access" : ""}`} title={p.fullAccess ? "Full-Access Mode: autonomous posts, pages, plugins, theme/plugin files, WP-CLI & shell CLI unlocked for owner sessions." : "Safe mode: every change waits for your approval and restricts server/plugin file writes."}>
+      {!folded && <div className={`safe-row ${p.fullAccess ? "full-access" : ""}`} title={p.fullAccess ? "Full-Access Mode: autonomous posts, pages, plugins, theme/plugin files, WP-CLI & shell CLI unlocked for owner sessions." : "Safe mode: every change waits for your approval and restricts server/plugin file writes."}>
         <span className="safe-ico">{p.fullAccess ? <Icon.Sparkle size={14} /> : <Icon.Shield size={14} />}</span>
         <strong>{p.fullAccess ? "Full access" : "Safe mode on"}</strong>
         <span className="grow" />
@@ -150,8 +207,10 @@ export function Sidebar(p: SidebarProps) {
             {p.fullAccess ? "Safe mode" : "Unlock"}
           </button>
         )}
-        {p.site && !client && <button className="safe-link" onClick={p.onIntegrations} title={p.site.hosting ? "Theme files are linked (Hostinger)" : "Connect Hostinger so the assistant can edit theme files"}>{p.site.hosting ? <><Icon.Check size={12} /> Files</> : <><Icon.Plug size={12} /> Connect files</>}</button>}
-      </div>
+        {p.site && !client && <button className="safe-link" onClick={p.onIntegrations} title={p.site.hosting ? "Theme files are linked (Hostinger)" : "Connect Hostinger so the assistant can edit theme files"}>{p.site.hosting ? <><Icon.Check size={12} /> Files</> : <><Icon.Plug size={12} /> Files</>}</button>}
+      </div>}
+
+      {p.onSettings && <div className="nav nav-foot">{navEntry({ key: "settings", label: "Settings", icon: <Icon.Settings size={17} />, on: p.settingsOn, onClick: p.onSettings })}</div>}
 
       <div className="user-wrap" ref={menuRef}>
         {menu && (
@@ -181,7 +240,7 @@ export function Sidebar(p: SidebarProps) {
             <div className="menu-foot">Model: {p.model}</div>
           </div>
         )}
-        <button className="user-row" onClick={() => setMenu(!menu)}>
+        <button type="button" className="user-row" onClick={() => setMenu(!menu)} aria-label={folded ? `Account: ${acc?.name ?? p.site?.username ?? "No site"}` : undefined} aria-expanded={menu}>
           <span className="avatar-lg">{initial}</span>
           <span className="user-meta"><strong>{acc?.name ?? p.site?.username ?? "No site"}</strong><small>{p.site ? p.site.url.replace(/^https?:\/\//, "") : "Connect a site"}</small></span>
           <Icon.ChevronDown size={16} />

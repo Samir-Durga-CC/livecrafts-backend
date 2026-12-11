@@ -55,7 +55,7 @@ export function wpAdminTools(o: WpAdminToolOptions) {
         "\"edit.php?post_type=acf-field-group\", \"post-new.php?post_type=acf-field-group\", \"nav-menus.php\", \"options-general.php\". " +
         "url = a page of the site, opened in the PREVIEW tab (signed in, so drafts show) at the device size you ask - to check what you built. " +
         "Returns the screen as a list of controls, each with a ref (e12) for wp_admin_act and wp_admin_save; look: true adds a picture of it. " +
-        "The first call signs the browser in through the Livecrafts plugin (1.3.0+, and only if an administrator turned it on): if it reports that it could not, say so and ask the person to press Take over and sign in - never type a password.",
+        "The first call signs the browser in through the Livecrafts plugin (1.3.0+, and only if an administrator turned it on): if it reports that it could not, say so and ask the person to press Take control and sign in - never type a password.",
       inputSchema: z.object({
         path: z.string().max(400).optional().describe("A wp-admin screen relative to /wp-admin/"),
         url: z.string().max(600).optional().describe("A page of this site, opened in the preview tab"),

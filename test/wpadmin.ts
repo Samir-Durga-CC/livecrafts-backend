@@ -220,9 +220,17 @@ const waiting = wpAdmin.act(JOB, [{ do: "scroll", dir: "down" }]).then((x) => { 
 await sleep(500);
 assert.equal(doneAt, 0);
 await wpAdmin.takeOver(JOB, false);
-assert.equal(((await waiting) as any).ok, true);
+const back = (await waiting) as any;
+assert.equal(back.ok, false, JSON.stringify(back));
+assert.equal(back.pausedAt, 1);
+assert.deepEqual(back.done, []);
+assert.match(back.error, /returned it.*keep their edits/);
+assert.ok(typeof back.page === "string" && back.page.length > 0, "the page as the person left it comes back");
 assert.ok(seen.some((m) => m.type === "control" && m.by === "person") && seen.some((m) => m.type === "control" && m.by === "assistant"));
-ok("while the person has taken over, the assistant's next step waits; Give back lets it go on");
+ok("while the person has control the assistant's next step waits; on Return to agent it re-reads the page and does nothing blind");
+r = await wpAdmin.act(JOB, [{ do: "scroll", dir: "down" }]);
+assert.equal(r.ok, true, JSON.stringify(r));
+ok("after the hand-back the next call runs normally");
 unwatch();
 await wpAdmin.close(JOB);
 
@@ -230,7 +238,7 @@ await wpAdmin.close(JOB);
 fake.s.wpAdminOff = true;
 r = await wpAdmin.open("job_wp2", site as any, { bridge, actor: "x", path: "index.php" });
 assert.equal(r.ok, true);
-assert.match(r.note, /not let the assistant work in wp-admin.*Take over/);
+assert.match(r.note, /not let the assistant work in wp-admin.*Take control/);
 assert.match(r.url, /wp-login\.php/);
 await wpAdmin.close("job_wp2");
 fake.s.wpAdminOff = false;

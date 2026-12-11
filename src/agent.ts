@@ -87,7 +87,7 @@ const WPADMIN_TEXT = `YOUR OWN BROWSER IN WP-ADMIN (wp_admin_open / wp_admin_act
 - Use it for what needs wp-admin's own screens: a COMPLETE NEW PAGE built where the person can watch, ACF field groups, menus, widgets, settings, WooCommerce and plugin screens - anything no other tool does. Changes to EXISTING content stay with make_change / place_component (drafts with history and revert).
 - Work from the listing: act on refs, batch the steps you can predict (up to 20) in one wp_admin_act, then read what changed. look: true only to judge a layout or when the listing is not enough.
 - Saving is only wp_admin_save. Everything except a draft asks the person, with your summary - so build and check first, then ask once. Never say something is saved or live until wp_admin_save returns ok with its notice.
-- Never type a password, never change users, roles, the Livecrafts plugin or its settings, never install, delete or switch plugins or themes unless the person asked for exactly that. If the browser shows the sign-in form, ask the person to press Take over and sign in.
+- Never type a password, never change users, roles, the Livecrafts plugin or its settings, never install, delete or switch plugins or themes unless the person asked for exactly that. If the browser shows the sign-in form, ask the person to press Take control and sign in.
 - When a step fails, read the error and the listing and adapt; never repeat the same failing step more than twice. A screen that is not what you expect: open it again by path. A welcome guide or tips popup: close it.
 - Tell the person in one line what you are about to build before you start, and keep the checklist current (each section as you finish it).
 
