@@ -62,10 +62,19 @@ export async function steelHealth(): Promise<{
     return { configured: false, connected: false, source: cfg.source, activeSessions: activeSessions.size };
   }
   try {
-    const res = await fetch(`${cfg.apiUrl}/v1/health`, {
+    let res = await fetch(`${cfg.apiUrl}/v1/health`, {
       headers: cfg.apiKey ? { "Steel-Api-Key": cfg.apiKey } : undefined,
       signal: AbortSignal.timeout(5_000),
     });
+    // Steel's cloud (api.steel.dev) has no /v1/health - it answers 421/404 there. Listing sessions checks the URL and
+    // the key in one go instead (401 = the key was refused).
+    if (!res.ok && res.status !== 401 && res.status !== 403) {
+      res = await fetch(`${cfg.apiUrl}/v1/sessions`, { headers: headers(cfg.apiKey), signal: AbortSignal.timeout(8_000) });
+    }
+    if (res.status === 401 || res.status === 403) {
+      return { configured: true, connected: false, apiUrl: cfg.apiUrl, source: cfg.source, activeSessions: activeSessions.size,
+        error: cfg.apiKey ? "Steel refused the API key (HTTP " + res.status + "). Paste the key again from app.steel.dev." : "Steel needs an API key for this URL." };
+    }
     if (!res.ok) {
       return {
         configured: true,
@@ -150,12 +159,20 @@ export async function ensureSteelSession(
     ...(cfg.solveCaptcha ? { solveCaptcha: true } : {}),
   };
 
-  const res = await fetch(`${cfg.apiUrl}/v1/sessions`, {
+  // A session longer than the Steel plan allows is refused: ask for less until it fits (never the 5-minute default
+  // when a longer one was asked for).
+  const create = (b: Record<string, unknown>) => fetch(`${cfg.apiUrl}/v1/sessions`, {
     method: "POST",
     headers: headers(cfg.apiKey),
-    body: JSON.stringify(body),
+    body: JSON.stringify(b),
     signal: AbortSignal.timeout(15_000),
   });
+  let res = await create(body);
+  for (const t of [60 * 60_000, 30 * 60_000, 15 * 60_000]) {
+    if (res.ok || res.status === 401 || res.status === 403 || !opts.timeoutMs || t >= opts.timeoutMs) break;
+    if (res.status < 400 || res.status >= 500) break;
+    res = await create({ ...body, timeout: t });
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     throw new Error(`Steel session create failed (${res.status}): ${errText.slice(0, 200)}`);

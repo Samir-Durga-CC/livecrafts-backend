@@ -342,7 +342,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
     empty = <Skeleton className="bp-skeleton" />;
   } else if (!available) {
     empty = <EmptyState icon={<Icon.Window size={22} />} title="No browser on this server"
-      description="This server has no browser of its own. Connect Steel Browser in Settings › Browser and the assistant opens one here." />;
+      description="This server has no browser of its own. Connect Steel Browser in Settings › Browser, hosting, speed, and the assistant opens one here." />;
   } else if (!open && (opening || run === "starting")) {
     empty = <div className="bp-wait" role="status"><span className="spin" /> Opening the browser…</div>;
   } else if (!open) {
