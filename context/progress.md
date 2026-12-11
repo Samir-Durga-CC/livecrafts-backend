@@ -103,6 +103,37 @@ when no Chrome/Edge is installed — say so if that happens.
    2026-12-11). Pending design: what the agent does by itself with a safety net, what it routes to a developer queue.
 8. **Deploy + wp-admin access** (built 2026-12-11, plugin 1.4.0): Deploy dialog, deploy passes, `deploy_site`, one-time
    wp-admin sign-in. See `docs/architecture.md` §4.F. Not yet tried on a real site: needs plugin 1.4.0 installed there.
+9. **Build sites from scratch + house style** (work in progress, 2026-12-11; plugin 1.5.0).
+   Done and tested:
+   - `src/reference.ts` `study_reference(url, purpose)`: stack, motion, type scale, ranked colours, button, signature moves,
+     sections, page weight, problems, one 3-frame screenshot strip (~4.6k chars). Tried on Stayflh: correct (Switzer +
+     Angelface accent, #ef4b25 pill buttons). `purpose: "clone"` only for owned domains / connected sites.
+   - `src/houseStyle.ts`: house styles (data/house-styles, one default, per-site override) in every prompt; AI settings
+     (data/ai-settings.json: disabled skills, motion defaults, owned domains); tools `study_reference`, `save_house_style`.
+     Tests: `test/house-style.ts` (10).
+   - Skills: `build-site` (order of work + quality gate), `house-style`, `motion`, `anti-slop`.
+   - `src/builder.ts`: build tools on sites with `site.build` (build_theme, activate_theme, site_settings,
+     set_navigation, set_motion) + the BUILD MODE prompt section.
+   - `src/sandbox.ts`: Sandboxes - subdomain → WordPress install (generated admin in secrets.sandboxes, never shown to the
+     model) → HTTPS → sign-in → plugin upload from the update feed → app password → connect → build mode, motion, 7-day
+     deploy pass. Resumable per step. **Compiles; not yet tested** (no test, never run against Hostinger).
+   - Plugin 1.5.0: `includes/motion.php` + `assets/motion.css/js` (lc-reveal, lc-stagger, lc-split-text, lc-image-reveal,
+     lc-parallax, lc-scrub-*, lc-pin, lc-marquee, lc-counter; Lenis opt-in) and `includes/build.php` (build mode by
+     password / wp-admin / LIVECRAFTS_BUILD_MODE; `/theme/create`, `/theme/activate`, never writes into a theme it did not
+     make). `tests/build-offline.php` (36 checks). wp-admin: build mode + motion switches in "Assistant access".
+   Next:
+   a. Server routes: `GET/PUT /ai/settings`, `POST/DELETE /ai/house-styles`, `POST /ai/house-styles/learn`,
+      `GET/POST /sandboxes`, `GET /sandboxes/:id`, `POST /sandboxes/:id/resume` (owner/developer only; never return
+      `secrets.sandboxAdmin`). Wire `new Sandboxes({ hosting: () => secrets.hostingerToken() ? hostinger : null, sites,
+      onConnected: connectWidget + linkSite, motion: houseStyles.settings().motion })`. Add `sandboxDomain` +
+      `sandboxEmail` to AiSettings.
+   b. Web: an "AI" section (Skills on/off, House style with "Learn from sites", Motion, Our domains, link to MCP) and a
+      "New site" dialog (name, reference URL → progress of the 7 steps → open the build chat).
+   c. `test/sandbox.ts` with a fake Hostinger + fake WordPress (login cookies, plugin upload form, REST nonce).
+   d. First real run: new sandbox on project-in-progress.com, then "clone https://staging.project-in-progress.com/stayflh/
+      with small tweaks" (add project-in-progress.com to Our domains first). Unknown until tried: whether
+      `wordpress_installations_install` accepts the subdomain as `domain` right after it is created (sub-demo-dora shows
+      it does for an older one), and how long HTTPS takes.
 
 ## Gotchas
 

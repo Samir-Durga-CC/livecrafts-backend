@@ -42,7 +42,8 @@ export class Skills {
   }
 
   /** SKILL.md (default) or one of its references/*.md files. */
-  load(name: string, file?: string): { ok: true; name: string; file: string; content: string; otherFiles: string[] } {
+  load(name: string, file?: string, disabled: string[] = []): { ok: true; name: string; file: string; content: string; otherFiles: string[] } {
+    if (disabled.includes(name)) throw new Error(`The skill "${name}" is switched off in AI settings.`);
     const skill = this.list().find((s) => s.name === name);
     if (!skill) throw new Error(`Unknown skill "${name}". Available: ${this.list().map((s) => s.name).join(", ") || "none"}.`);
     const rel = file ? file.replace(/\\/g, "/") : "SKILL.md";
@@ -51,9 +52,9 @@ export class Skills {
     return { ok: true, name, file: rel, content, otherFiles: skill.files };
   }
 
-  /** One line per skill for the system prompt. */
-  catalogue(): string {
-    return this.list().map((s) => `- ${s.name}: ${s.description}`).join("\n");
+  /** One line per skill for the system prompt (skills switched off in AI settings are left out). */
+  catalogue(disabled: string[] = []): string {
+    return this.list().filter((s) => !disabled.includes(s.name)).map((s) => `- ${s.name}: ${s.description}`).join("\n");
   }
 
   /** Save or update a dynamically acquired WordPress skill under ./skills/<slug>/SKILL.md so future turns reuse it immediately. */

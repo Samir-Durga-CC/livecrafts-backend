@@ -31,7 +31,7 @@ let browserP: Promise<Browser> | null = null;
  */
 const contexts = new Map<string, Promise<BrowserContext>>();
 
-class NoLocalBrowserError extends Error {
+export class NoLocalBrowserError extends Error {
   constructor(detail: string) {
     super(
       "No browser available for page checks. Install Microsoft Edge or Google Chrome, set LC_BROWSER_PATH, or connect your computer (Integrations -> Your computer). (" +

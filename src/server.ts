@@ -1327,7 +1327,7 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
   const sites = new JsonStore<Site>(path.join(config.dataDir, "sites"));
   const jobs = new JsonStore<Job>(path.join(config.dataDir, "jobs"));
   const files = new FileStore();
-  const runner = new JobRunner(jobs, sites, buildAgent(files));
+  const runner = new JobRunner(jobs, sites, buildAgent(files, { connectedUrls: () => sites.list().map((x) => x.url) }));
   runner.recover();
   board.attach(runner, sites); // queued board work goes on after a restart
   documents.recover((d) => projects.get(d.projectId)?.model || config.model);

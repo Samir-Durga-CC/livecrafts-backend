@@ -68,6 +68,8 @@ interface Secrets {
   jira?: Record<string, JiraSecret>;
   providers?: Partial<Record<ProviderId, ProviderSecret>>;
   sites?: Record<string, { secret?: string; deployPass?: { token: string; id: number; expires: string } }>;
+  /** WordPress administrators of the sandboxes the platform made: generated here, never shown to the model or in a log. */
+  sandboxes?: Record<string, { login: string; password: string; email: string }>;
   mcpServers?: McpServerConfig[];
   voice?: VoiceSettings;
   image?: ImageSettings;
@@ -189,6 +191,12 @@ export const secrets = {
     const cur = s.sites[siteId] ?? {};
     if (p) cur.deployPass = p; else delete cur.deployPass;
     s.sites[siteId] = cur; write(s);
+  },
+  sandboxAdmin(id: string) { return read().sandboxes?.[id] ?? null; },
+  setSandboxAdmin(id: string, v: { login: string; password: string; email: string } | null) {
+    const s = read(); s.sandboxes ??= {};
+    if (v) s.sandboxes[id] = v; else delete s.sandboxes[id];
+    write(s);
   },
   setSiteSecret(siteId: string, secret: string | null) {
     const s = read(); s.sites ??= {};

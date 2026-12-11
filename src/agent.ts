@@ -14,6 +14,8 @@ import { APPROVAL_REQUIRED, makeTools, type ToolExtras } from "./tools.js";
 import { BROWSER_TOOL_ACTIONS, browserToolPolicy, type PolicyActor } from "./browserPolicy.js";
 import { Verifier } from "./verify.js";
 import { Skills } from "./skills.js";
+import { houseStyles as defaultHouseStyles, houseStylePrompt, type HouseStyles } from "./houseStyle.js";
+import { buildModePrompt } from "./builder.js";
 import { hydrateMessages } from "./vision.js";
 import type { ApprovalMode, Site } from "./types.js";
 import { defaultSpeedRuns, type SpeedRuns } from "./pagespeed.js";
@@ -77,7 +79,7 @@ export function resolveModel(id: string): LanguageModel {
   return resolveSpec(id);
 }
 
-export interface Capabilities { files: boolean; themeWrites: boolean; fullAccess?: boolean; allowCli?: boolean; browser: boolean; hostinger: boolean; skills: string; mode?: ApprovalMode; wpAdmin?: boolean; persona?: Persona | null; account?: JobContext["account"]; project?: JobContext["project"]; jira?: { projectKey: string; site: string }; siteContext?: string; pageUrl?: string }
+export interface Capabilities { files: boolean; themeWrites: boolean; fullAccess?: boolean; allowCli?: boolean; browser: boolean; hostinger: boolean; skills: string; mode?: ApprovalMode; wpAdmin?: boolean; persona?: Persona | null; account?: JobContext["account"]; project?: JobContext["project"]; jira?: { projectKey: string; site: string }; siteContext?: string; pageUrl?: string; houseStyle?: string; build?: string }
 
 /** wp_admin_save: a draft follows the approval mode; anything that goes live (publish, update, settings, delete) always asks. */
 export const wpAdminSaveApproval = (writeStatus: "user-approval" | "approved") => (input: { kind?: string } | undefined): "user-approval" | "approved" =>
@@ -238,7 +240,7 @@ These rules decide how every new section is made. They win over "reuse what exis
 2. Steps, in order, none skipped:
    a. FAST EXECUTION (NO SKILL CEREMONY): core WordPress, Elementor, Gutenberg & Divi rules are already in these instructions — start with analyze_design / site_profile / find_components immediately; do NOT waste steps calling load_skill unless you hit a rare specialized API (WooCommerce, Interactivity API, custom block.json).
    a0. LIVE WP-ADMIN BROWSER REQUESTS: if the person explicitly asks to "open wp-admin in the browser", "watch live clicks", or use the visual browser (e.g. creating a post/page or installing a plugin in wp-admin), drive it visually step-by-step: browser_open -> browser_hover (to highlight the target menu/button) -> browser_click -> browser_fill (every hover & click streams live to their Browser pane). If wp-login.php appears, check if already signed in or ask/let them sign in directly in the Browser pane.
-   a1. REFERENCE INPUTS: when given an external reference URL, use fetch_url + screenshot_url to extract layout, palette, fonts and copy; when given a Figma URL, use read_figma; when working from uploaded project documents, use read_document.
+   a1. REFERENCE INPUTS: when given a reference URL ("make it look like X", "clone X"), call study_reference first (one call: stack, motion, type scale, ranked colours, signature moves, sections, one screenshot strip); fetch_url / screenshot_url only for a detail it missed. Learn the style of other people's sites, never copy their text, images or logos; purpose "clone" works only for the team's own domains. When given a Figma URL, use read_figma; when working from uploaded project documents, use read_document.
    a2. PAGESPEED OPTIMIZATION: run pagespeed_report first (save its reportId as baseline), apply fixes, re-run pagespeed_report, then call pagespeed_compare to show Before vs. After scores.
    b. analyze_design on the page (builder, heading sizes, button style, container width, section padding, radius, colours) and site_profile. Place the section in the same rhythm as its neighbours.
    c. find_components with what is wanted. Pick in this order: a section the site ALREADY SHOWS ON THIS PAGE or another page that does what is wanted AND the person pointed at it -> a template (source "template") -> the Livecrafts library -> only then native widgets or blocks. A section that was removed, or that sits only in the change history, does not count as existing.
@@ -287,6 +289,8 @@ ${caps.hostinger ? (caps.fullAccess ? "HOSTING (FULL-ACCESS): hostinger_search /
 ${caps.allowCli ? "CLI (OWNER FULL-ACCESS): run_command runs shell commands (bash, node, python3, curl, ssh) inside a per-site scratch workspace." : ""}
 ${caps.fullAccess ? "FULL-ACCESS CODING AGENT: Safe-mode restrictions are OFF for this owner session. You have complete WordPress coding-agent control: create/edit/publish posts & pages (create_page, create_blog_post, wp_rest_write, make_change with post.field status:'publish'), install/activate/deactivate/update/rollback plugins, read/set wp_options, run WP-CLI (wp_cli) and shell scripts (run_command), drive wp-admin visually in Chrome (browser_open/click/fill/scroll), and execute Hostinger actions. If the person asks to publish immediately instead of keeping a draft, publish directly via wp_rest_write or make_change post.field status:'publish'." : ""}
 ${caps.jira ? `JIRA: this project's tickets are Jira project ${caps.jira.projectKey} (${caps.jira.site}), used as the person. Read freely: jira_search, jira_get_issue, jira_list_moves. jira_create_issue / jira_comment / jira_move_issue act in their team's Jira and need approval: say what you will file before you do, one ticket per piece of work, and put the ticket key in your answer. A ticket exists only once its tool result shows its key - while the approval card waits, say it is waiting for their approval, never that it was created. Only ${caps.jira.projectKey} tickets can be used.` : ""}
+${caps.houseStyle ? `\n${caps.houseStyle}` : ""}
+${caps.build ? `\n${caps.build}` : ""}
 ${caps.persona?.instructions?.trim() ? `
 FROM THE SITE OWNER (set in WordPress; follow it unless it conflicts with the rules above):
 ${caps.persona.instructions.trim().slice(0, 4000)}` : ""}
@@ -312,6 +316,8 @@ export interface BuildOptions {
   generateImage?: ToolExtras["generateImage"];                // tests/demo: no paid image model
   speed?: SpeedRuns | null;                                   // PageSpeed reports (default: the shared run manager); null = off
   wpAdmin?: boolean;                                          // false = never give the wp-admin browser tools (default: when the chat may)
+  houseStyles?: HouseStyles | null;                           // house styles + AI settings (default: data/); null = off (tests)
+  connectedUrls?: () => string[];                             // the team's sites (they may be cloned)
 }
 
 /** Preview tokens (10 minutes) are reused for 8 minutes per site. */
@@ -326,6 +332,7 @@ async function previewToken(site: Site, bridge: Bridge) {
 
 export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFactory {
   const skills = opts.skills !== undefined ? opts.skills : new Skills();
+  const styles = opts.houseStyles !== undefined ? opts.houseStyles : defaultHouseStyles;
   return (site: Site, job?: JobContext): AgentBundle => {
     const bridge = new Bridge(site, job?.actorToken);
     const hg = opts.hostinger !== undefined ? opts.hostinger : secrets.hostingerToken() ? defaultHostinger : null;
@@ -385,12 +392,14 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     const agent = new ToolLoopAgent({
       model: opts.model ?? resolveModel(modelId),
       instructions: systemPrompt(site, {
-        files: !!siteFiles, themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue() ?? "", mode, wpAdmin: wp,
+        files: !!siteFiles, themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue(styles?.settings().disabledSkills ?? []) ?? "", mode, wpAdmin: wp,
+        houseStyle: styles ? houseStylePrompt(styles.forSite(site.id)) : "",
+        build: site.build ? buildModePrompt({ reference: site.build.reference, sandbox: !!site.build.sandboxId }) : "",
         persona: job?.persona, account: job?.account, project: job?.project,
         jira: job?.jira ? { projectKey: job.jira.projectKey, site: job.jira.connection.siteUrl } : undefined, siteContext: job?.siteContext, pageUrl: job?.pageUrl,
       }),
       tools: oneBrowser({ ...makeTools(bridge, files, {
-        siteFiles, allowThemeWrites: themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
+        siteFiles, allowThemeWrites: themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, houseStyles: styles, connectedUrls: opts.connectedUrls, buildTools: !!site.build, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
         pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", previewToken: () => tok().catch(() => undefined), fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
         speed: opts.speed !== undefined ? opts.speed : defaultSpeedRuns(), siteId: site.id, siteUrl: site.url,
         cache: job?.cache ?? null, role: job?.account?.role, projectId: job?.project?.id, accountId: job?.accountId,

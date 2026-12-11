@@ -28,6 +28,8 @@ function localShellWorks(): Promise<boolean> {
   return shellOk;
 }
 import type { Skills } from "./skills.js";
+import { referenceTools, type HouseStyles } from "./houseStyle.js";
+import { builderTools, BUILD_TOOLS } from "./builder.js";
 import { makeComponentTools } from "./componentTools.js";
 import { generateImage, geminiImage, imageEditAvailable, imagesAvailable, type ImageShape, type InputImage } from "./images.js";
 import { chooseTerms } from "./terms.js";
@@ -126,6 +128,12 @@ export interface ToolExtras {
   /** A fresh view-only token so the live browser can show drafts without a login (agent.ts supplies it). */
   previewToken?: () => Promise<string | undefined>;
   skills?: Skills | null;
+  /** House styles and AI settings (study_reference / save_house_style); null = no reference tools (tests). */
+  houseStyles?: HouseStyles | null;
+  /** Addresses of the team's connected sites: they may be cloned with study_reference purpose "clone". */
+  connectedUrls?: () => string[];
+  /** The site is in build mode: offer build_theme, activate_theme, site_settings, set_navigation, set_motion. */
+  buildTools?: boolean;
   planTool?: boolean;                   // "once per request" approval mode: offer propose_plan
   /** Offer offer_layouts: the person picks a section's layout from pictures. Off = the assistant decides alone. */
   layoutPicker?: boolean;
@@ -1125,6 +1133,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       inputSchema: z.object({ query: z.string().min(2).max(200), limit: z.number().int().min(1).max(15).default(6) }),
       execute: async ({ query, limit }) => safe(() => webSearch(query, limit, extras.fetchImpl)),
     }),
+    ...(extras.houseStyles !== null ? referenceTools({ styles: extras.houseStyles ?? undefined, connectedUrls: extras.connectedUrls }) : {}),
   };
 
   // ---- universal WordPress admin & interactive Playwright control (owner / developer full-access mode)
@@ -1347,7 +1356,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         const loadOne = (name: string, file?: string) => {
           const key = name + "/" + (file || "SKILL.md");
           if (filesLoaded.has(key)) return { ok: true, name, file: file || "SKILL.md", alreadyLoaded: true, note: "Already loaded earlier in this request - use what you read then, do not load it again." };
-          const r = sk!.load(name, file);
+          const r = sk!.load(name, file, extras.houseStyles?.settings().disabledSkills ?? []);
           skillsLoaded.add(name);
           filesLoaded.add(key);
           return r;
@@ -1456,7 +1465,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     });
     const allowed: Record<string, any> = {};
     for (const [k, v] of Object.entries(raw)) {
-      if (!WRITE_TOOLS.has(k) && k !== "ask_person" && k !== "offer_layouts" && k !== "propose_plan" && k !== "upload_media_from_chat" && k !== "upload_media_from_url" && k !== "optimize_image" && k !== "deploy_site") {
+      if (!WRITE_TOOLS.has(k) && k !== "ask_person" && k !== "offer_layouts" && k !== "propose_plan" && k !== "upload_media_from_chat" && k !== "upload_media_from_url" && k !== "optimize_image" && k !== "deploy_site" && k !== "save_house_style" && !(BUILD_TOOLS as readonly string[]).includes(k)) {
         allowed[k] = v;
       }
     }
@@ -1503,7 +1512,8 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   } : {};
 
   const screenTools = workspaceTools({ siteUrl: extras.siteUrl || bridge.homeUrl, speed: extras.speed });
-  return inOrder({ ...(extras.extraTools ?? {}), ...screenTools, ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...healthTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
+  const buildTools = extras.buildTools && !extras.subagentRunner ? builderTools(bridge) : {};
+  return inOrder({ ...(extras.extraTools ?? {}), ...buildTools, ...screenTools, ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...healthTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
 }
 
 /**
@@ -1542,7 +1552,7 @@ export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOO
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
+  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "save_house_style", ...BUILD_TOOLS, "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
 ] as const;
 
 /** Tools that change the site (they create history entries). */

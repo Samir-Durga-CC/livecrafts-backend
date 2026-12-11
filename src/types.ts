@@ -11,6 +11,8 @@ export interface Site {
   createdAt: string;
   /** Where the site's files live on the hosting account (found automatically when Hostinger is connected). */
   hosting?: { provider: "hostinger"; username: string; domain: string; dir: string };
+  /** Build mode: the assistant may create and switch whole themes here (a site built from scratch). sandboxId = made by Livecrafts. */
+  build?: { sandboxId?: string; since: string; reference?: string };
 }
 
 /**
