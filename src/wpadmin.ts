@@ -1286,8 +1286,26 @@ export const wpAdmin = new WpAdminManager();
  * server starts; the Hostinger-hosted backend has none, and the assistant is then not given the wp-admin tools.
  */
 let browserOk: boolean | null = null;
-export function browserState() { return browserOk; }
-export async function checkBrowser(): Promise<boolean> {
-  try { await getBrowser(); browserOk = true; } catch { browserOk = false; }
+let browserErr = "";
+let checkedAt = 0;
+let checking: Promise<boolean> | null = null;
+/**
+ * Whether a browser can be had. A "no" is looked at again (in the background, at most every 2 minutes) once someone
+ * needs it, so fixing the Steel settings or a Steel outage ending brings the browser back without a restart.
+ */
+export function browserState() {
+  if (browserOk === false && !checking && Date.now() - checkedAt > 120_000) void checkBrowser();
   return browserOk;
+}
+/** Why the last check found no browser (keys removed), for the settings page. */
+export function browserError() { return browserOk === false ? browserErr : ""; }
+export function checkBrowser(): Promise<boolean> {
+  checking ??= (async () => {
+    try { await getBrowser(); browserOk = true; browserErr = ""; }
+    catch (e) { browserOk = false; browserErr = String((e as Error)?.message ?? e).replace(/(apiKey=|api[_-]?key["':\s]+)[^&\s"',)]+/gi, "$1…").slice(0, 300); }
+    checkedAt = Date.now();
+    checking = null;
+    return browserOk!;
+  })();
+  return checking;
 }

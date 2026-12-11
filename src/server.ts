@@ -54,7 +54,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
 import { steelConfig, steelHealth } from "./steel.js";
-import { browserState, checkBrowser, scrub, wpAdmin } from "./wpadmin.js";
+import { browserError, browserState, checkBrowser, scrub, wpAdmin } from "./wpadmin.js";
 import { snapshotPage } from "./browser.js";
 import { fitFromDesign } from "./library/templates.js";
 import { speak, siteWordsFromMap, transcribe, voiceInfo } from "./voice.js";
@@ -729,10 +729,15 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           ...(b.useProxy !== undefined ? { useProxy: Boolean(b.useProxy) } : {}),
           ...(b.solveCaptcha !== undefined ? { solveCaptcha: Boolean(b.solveCaptcha) } : {}),
         });
-        return send(res, 200, { ok: true, steel: await steelHealth(), config: { ...steelConfig(), apiKey: undefined } });
+        const steel = await steelHealth();
+        // New settings: look for a browser again now, and say whether one starts.
+        const browser = steel.connected ? await checkBrowser() : browserState();
+        return send(res, 200, { ok: true, steel: { ...steel, browser, browserError: browserError() || undefined }, config: { ...steelConfig(), apiKey: undefined } });
       }
       if (route === "POST /integrations/steel/test") {
-        return send(res, 200, await steelHealth());
+        const steel = await steelHealth();
+        const browser = steel.connected ? await checkBrowser() : browserState();
+        return send(res, 200, { ...steel, browser, browserError: browserError() || undefined });
       }
       if (route === "GET /integrations/full-access") {
         const effFull = secrets.fullAccess();

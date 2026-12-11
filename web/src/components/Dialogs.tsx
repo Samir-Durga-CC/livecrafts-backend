@@ -480,6 +480,14 @@ export function DesignSection() {
   );
 }
 
+/** What Save & test / Ping says: connected, the browser started (or why not), or what is wrong. */
+function steelNote(h: SteelHealth): string {
+  if (!h.connected) return `Not connected${h.error ? `: ${h.error}` : "."}`;
+  if (h.browser === true) return "Connected. The browser is ready: the assistant opens it in the Browser tab when it needs wp-admin.";
+  if (h.browser === false) return `Connected, but no browser started${h.browserError ? `: ${h.browserError}` : "."}`;
+  return "Connected.";
+}
+
 /* ------------------------------------------------------------------ Browser & Hosting Tab */
 export function BrowserHostingSection({ sites, onSites }: { sites: Site[]; onSites: () => void }) {
   const [steel, setSteel] = useState<SteelHealth | null>(null);
@@ -506,7 +514,7 @@ export function BrowserHostingSection({ sites, onSites }: { sites: Site[]; onSit
     try {
       const r = await api.saveSteelSettings({ apiUrl: steelUrl, ...(steelKey.trim() ? { apiKey: steelKey.trim() } : {}), useProxy, solveCaptcha });
       setSteel(r.steel); setSteelKey("");
-      setNote(r.steel.connected ? "Steel Browser fleet connected!" : `Saved Steel URL${r.steel.error ? ` (${r.steel.error})` : ""}`);
+      setNote(steelNote(r.steel));
     } catch (x) { setErr((x as Error).message); }
     finally { setBusy(""); }
   }
@@ -534,7 +542,7 @@ export function BrowserHostingSection({ sites, onSites }: { sites: Site[]; onSit
         </div>
         <div className="dialog-actions left">
           <button className="btn primary sm" disabled={busy === "steel"}>{busy === "steel" ? "Connecting…" : "Save & test Steel"}</button>
-          <button type="button" className="btn sm" disabled={!!busy} onClick={() => void api.testSteel().then(setSteel)}>Ping Steel</button>
+          <button type="button" className="btn sm" disabled={!!busy} onClick={() => { setBusy("ping"); setNote(""); void api.testSteel().then((h) => { setSteel(h); setNote(steelNote(h)); }).catch((x) => setErr((x as Error).message)).finally(() => setBusy("")); }}>{busy === "ping" ? "Checking…" : "Ping Steel"}</button>
         </div>
       </form>
       {note && <div className="banner ok">{note}</div>}

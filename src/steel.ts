@@ -168,6 +168,16 @@ export async function ensureSteelSession(
     signal: AbortSignal.timeout(15_000),
   });
   let res = await create(body);
+  // Proxies and CAPTCHA solving are paid extras on Steel's cloud: without a deposit it refuses the whole session.
+  // Start the browser without them rather than not at all.
+  if (res.status === 403 && (body.useProxy || body.solveCaptcha)) {
+    const why = await res.clone().text().catch(() => "");
+    if (/deposit|proxy|captcha/i.test(why)) {
+      log("warn", "steel: proxy / CAPTCHA solving need a deposit on this Steel account; starting the session without them", { sessionKey });
+      delete body.useProxy; delete body.solveCaptcha;
+      res = await create(body);
+    }
+  }
   for (const t of [60 * 60_000, 30 * 60_000, 15 * 60_000]) {
     if (res.ok || res.status === 401 || res.status === 403 || !opts.timeoutMs || t >= opts.timeoutMs) break;
     if (res.status < 400 || res.status >= 500) break;

@@ -175,6 +175,9 @@ export interface ImageSettings {
 export interface SteelHealth {
   configured: boolean;
   connected: boolean;
+  /** A browser started through it (after Save & test / Ping). */
+  browser?: boolean | null;
+  browserError?: string;
   apiUrl?: string;
   source: "env" | "saved" | "none";
   activeSessions: number;
