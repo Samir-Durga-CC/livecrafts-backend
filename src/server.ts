@@ -55,6 +55,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
 import { steelConfig, steelHealth } from "./steel.js";
+import { latestPluginRelease, latestPluginZip } from "./sandbox.js";
 import { browserError, browserState, checkBrowser, markBrowser, scrub, wpAdmin } from "./wpadmin.js";
 import { snapshotPage } from "./browser.js";
 import { fitFromDesign } from "./library/templates.js";
@@ -85,7 +86,18 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     } catch (e) { return (e as Error).message; }
   };
   const publicJob = (j: Job) => ({ id: j.id, siteId: j.siteId, projectId: j.projectId ?? defaultProjectId(j.siteId), prompt: j.prompt, status: j.status, pending: j.pending, result: j.result, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, lastEventSeq: j.events.at(-1)?.seq ?? 0, changes: j.changes ?? [],
-    approvalMode: j.approvalMode ?? "every", model: j.model ?? null, layoutPicker: j.layoutPicker !== false, requestSeq: j.requestSeq ?? 1, pageUrl: j.pageUrl ?? null, actor: j.actor ?? null, usage: j.usage ?? null });
+    approvalMode: j.approvalMode ?? "every", model: j.model ?? null, layoutPicker: j.layoutPicker !== false, requestSeq: j.requestSeq ?? 1, pageUrl: j.pageUrl ?? null, actor: j.actor ?? null, usage: j.usage ?? null,
+    plan: j.plan && j.plan.requestId === (j.requestSeq ?? 1) ? j.plan : null, runStartedAt: j.runStartedAt ?? null, activity: activityOf(j) });
+  /** What a busy chat is doing this moment (the newest tool still running), for the background list. */
+  const activityOf = (j: Job): { tool: string; since: string } | null => {
+    if (j.status !== "running") return null;
+    for (let i = j.events.length - 1; i >= Math.max(0, j.events.length - 40); i--) {
+      const e = j.events[i];
+      if (e.type === "tool_end" || e.type === "text" || e.type === "status") return null;
+      if (e.type === "tool_start") return { tool: String(e.data.tool ?? ""), since: e.ts };
+    }
+    return null;
+  };
   /** Fetch the site secret its widget tokens are signed with (needs an administrator's Application Password). */
   const connectWidget = async (site: Site): Promise<string | null> => {
     try { const c = await new Bridge(site).connect(); secrets.setSiteSecret(site.id, c.secret); log("info", "site connected", { site: site.id, url: site.url, plugin: c.version }); return null; }
@@ -185,7 +197,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   /** Answered without LC_API_TOKEN: the app asks /health whether it needs a token, and the connector program is only code. */
   const PUBLIC_ROUTES = new Set(["GET /health", "GET /connector.mjs", "GET /integrations/connector/script", ...AUTH_PUBLIC_ROUTES]);
   const rootKeyMatches = (t: string) => { const a = Buffer.from(t), b = Buffer.from(config.apiToken); return !!config.apiToken && a.length === b.length && nodeCrypto.timingSafeEqual(a, b); };
-  const WIDGET_ROUTES = /^(GET \/(health|sites|models|models\/usage|voice)|POST \/sites|POST \/voice\/(transcribe|speak|realtime\/session)|GET \/voice\/stream|GET \/sites\/[\w-]+\/(assistant|eyes|media|terms|pagespeed|templates|templates\/render|sections|sections\/preview)|POST \/sites\/[\w-]+\/sections\/(add|site)|(POST \/sites\/[\w-]+\/pagespeed|GET \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+|PUT \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+\/fix|GET \/sites\/[\w-]+\/plugins(\/(history|versions|jobs\/plj_[a-f0-9]+))?|POST \/sites\/[\w-]+\/plugins\/(update|rollback))|POST \/sites\/[\w-]+\/eyes\/eye_[a-f0-9]+|POST \/files|GET \/(files|screens)\/[\w-]+|GET \/jobs|POST \/jobs|(GET|DELETE) \/jobs\/[\w-]+|POST \/jobs\/[\w-]+\/(messages|approvals|stop|resume|browser\/(ticket|open|admin))|PUT \/jobs\/[\w-]+\/approval-mode|GET \/jobs\/[\w-]+\/(events|changes\/lc_\d+\/diff)|POST \/jobs\/[\w-]+\/(changes\/lc_\d+\/revert|requests\/\d+\/revert))$/;
+  const WIDGET_ROUTES = /^(GET \/(health|sites|models|models\/usage|voice)|POST \/sites|POST \/voice\/(transcribe|speak|realtime\/session)|GET \/voice\/stream|GET \/sites\/[\w-]+\/(assistant|eyes|media|terms|pagespeed|templates|templates\/render|sections|sections\/preview)|POST \/sites\/[\w-]+\/sections\/(add|site)|(POST \/sites\/[\w-]+\/pagespeed|GET \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+|PUT \/sites\/[\w-]+\/pagespeed\/speed_[a-f0-9]+\/fix|GET \/sites\/[\w-]+\/plugins(\/(history|versions|jobs\/plj_[a-f0-9]+))?|POST \/sites\/[\w-]+\/plugins\/(update|rollback))|POST \/sites\/[\w-]+\/eyes\/eye_[a-f0-9]+|POST \/files|GET \/(files|screens)\/[\w-]+|GET \/jobs|POST \/jobs|(GET|DELETE) \/jobs\/[\w-]+|POST \/jobs\/[\w-]+\/(messages|ask|approvals|stop|resume|browser\/(ticket|open|admin))|PUT \/jobs\/[\w-]+\/approval-mode|GET \/jobs\/[\w-]+\/(events|changes\/lc_\d+\/diff)|POST \/jobs\/[\w-]+\/(changes\/lc_\d+\/revert|requests\/\d+\/revert))$/;
 
   async function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer> {
     const chunks: Buffer[] = []; let size = 0;
@@ -324,6 +336,25 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           ...(route === "GET /connector.mjs" ? {} : { "Content-Disposition": 'inline; filename="livecrafts-connector.mjs"' }),
         });
         return res.end(body);
+      }
+      // ---- the newest Livecrafts plugin from the update feed: what it is, and the zip itself (staff only)
+      if (route === "GET /integrations/plugin" || route === "GET /integrations/plugin/download") {
+        if (caller.via === "widget" || (caller.via === "account" && caller.account.role === "client")) return send(res, 403, { error: "Only owners and developers can download the plugin." });
+        try {
+          const rel = await latestPluginRelease();
+          if (route === "GET /integrations/plugin") return send(res, 200, { ok: true, ...rel, fileName: "livecrafts.zip" });
+          const zip = await latestPluginZip();
+          res.writeHead(200, {
+            "Content-Type": "application/zip",
+            "Content-Length": zip.length,
+            "Cache-Control": "no-store",
+            "Content-Disposition": `attachment; filename="livecrafts.zip"`,
+            "X-Livecrafts-Plugin-Version": rel.version,
+          });
+          return res.end(zip);
+        } catch (e) {
+          return send(res, 502, { error: (e as Error).message });
+        }
       }
 
       // ---- accounts and the admin panel (adminRoutes.ts)
@@ -972,9 +1003,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // ---- live background task tracker (active/recent agent jobs, PageSpeed runs, plugin updates)
       if (route === "GET /background-tasks") {
         const visibleSites = sites.list().filter((s) => canUseSite(caller, s.id));
-        const activeJobs = runner.list()
-          .filter((j) => canUseSite(caller, j.siteId) && (j.status === "running" || j.status === "queued" || j.status === "waiting_approval"))
-          .map(publicJob);
+        const activeJobs = runner.summaries("public", publicJob)
+          .filter((j) => canUseSite(caller, j.siteId) && (j.status === "running" || j.status === "queued" || j.status === "waiting_approval"));
         const speedRuns = visibleSites.flatMap((s) => speed.history(s.id, undefined, 5).filter((r) => r.status === "running").map(runSummary));
         return send(res, 200, { jobs: activeJobs, speedRuns });
       }
@@ -1056,7 +1086,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       }
 
       // ---- jobs
-      if (route === "GET /jobs") return send(res, 200, runner.list().filter((j) => canUseSite(caller, j.siteId)).map(publicJob));
+      if (route === "GET /jobs") return send(res, 200, runner.summaries("public", publicJob).filter((j) => canUseSite(caller, j.siteId)));
       if (route === "POST /jobs") {
         const b = await readJson(req);
         if (!b.siteId || !b.prompt) return send(res, 400, { error: "siteId and prompt are required." });
@@ -1078,6 +1108,15 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         const limit = caller.via === "account" ? overLimit(caller.account) : null;
         if (limit) return send(res, 429, { error: limit });
         return send(res, 200, publicJob(runner.continue(m[1], String(b.prompt), contextFor(b), fileIdsOf(b), requestOpts(b, caller))));
+      }
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/ask$/);
+      if (m && req.method === "POST") { // a question while the chat is working: answered on the side, the run goes on
+        const b = await readJson(req);
+        if (!b.prompt) return send(res, 400, { error: "prompt is required." });
+        const limit = caller.via === "account" ? overLimit(caller.account) : null;
+        if (limit) return send(res, 429, { error: limit });
+        try { return send(res, 202, runner.ask(m[1], String(b.prompt))); }
+        catch (e) { return send(res, 409, { error: (e as Error).message }); }
       }
       m = url.pathname.match(/^\/jobs\/([\w-]+)$/);
       if (m && req.method === "DELETE") { try { runner.delete(m[1]); return send(res, 200, { ok: true }); } catch (e) { return send(res, 409, { error: (e as Error).message }); } }

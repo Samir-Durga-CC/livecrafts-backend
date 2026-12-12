@@ -87,6 +87,15 @@
   Samir's machine. It has **no auth**, so it is reached only through `scripts/steel-gate.mjs` (port 3100, key in
   `~/.config/livecrafts/steel-gate.key`, rewrites `ws://127.0.0.1:3000` to the public host) and `ngrok http 3100`.
   The free ngrok URL changes on every restart → paste the new one in staging Settings. Laptop must stay on.
+- One command starts all three and checks them from outside (with the key, and refused without it):
+  `powershell -ExecutionPolicy Bypass -File scripts\steel-local.ps1` (`-Stop` to stop). It prints the URL to paste.
+  Docker's disk must not be on a full C: drive (the Steel image is ~1.5 GB): Docker Desktop › Settings › Resources ›
+  Advanced › Disk image location.
+- Later: the same image on Railway (a service from `ghcr.io/steel-dev/steel-browser-api`, port 3000) with the gate in
+  front of it, so no laptop and no ngrok. Not built yet.
+- The person sees ONE cursor: the app draws it over the live picture (`BrowserPane` / `LiveBrowserPane`). The page
+  itself only gets the target highlight and the click ripple (`CURSOR_OVERLAY_SCRIPT`); Playwright's `showActions`
+  pointer is not used, it painted a second cursor into the frames.
 
 ### C. Sandbox for shell work — PLAN, NOT BUILT (decision: Samir, 2026-12-11)
 - **Use the OpenCode harness, not custom exec code.** A custom `exec` over the connector was started and deliberately
@@ -141,3 +150,19 @@
   Used by `wpadmin.ts` when the assistant's browser hits a login screen; on by default, switch in Settings → Livecrafts,
   or `LIVECRAFTS_NO_LOGIN_LINKS` in wp-config.php. The link is a password: never logged or shown to the model.
 - Tests: plugin `tests/access-offline.php`, backend `test/deploy.ts`.
+
+### G. Task list, side questions, background work (2026-12-12)
+
+- **Task list card**: `update_plan` (`src/workspace.ts`, every site, no approval) emits a `plan` event; `JobRunner.emit`
+  keeps it on the job (`job.plan`, for the current `requestSeq`). OpenCode chats use OpenCode's own `todowrite`
+  (switched on in `src/opencode/config.ts`: it only keeps a list in the session); its `todo.updated` events map to the
+  same `plan` event (`engine.ts` `onPlan`). The chat draws it with `web/src/components/TaskCard.tsx`: pinned at the
+  bottom while the request runs (current step, clock), in place once it is done.
+- **Side questions**: while a chat works, the composer sends to `POST /jobs/:id/ask` → `JobRunner.ask`: one model call,
+  no tools, from the conversation, the task list and the recent tool activity. Events `side_question` / `side_answer`.
+  It never enters `job.messages` (the run is using them) and never changes the site.
+- **Background inspector**: the Background strip's chip opens `BackgroundPanel` (every busy chat: task list, the tool
+  running now, elapsed, tokens, Open / Stop), polling `/background-tasks` every 2 s while open.
+- **Cheaper running chats**: `JsonStore.putSoon` coalesces a running chat's event saves (250 ms) instead of rewriting
+  the whole chat file synchronously per event; status changes are still saved at once, and `flushStores()` runs on
+  exit. `JsonStore.mapCached` (used by `GET /jobs` and `/background-tasks`) only re-reads chats whose file changed.

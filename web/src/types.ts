@@ -76,6 +76,12 @@ export interface JobSummary {
   approvalMode?: ApprovalMode; model?: string | null; requestSeq?: number;
   /** false = the layout picker is off for this conversation. */
   layoutPicker?: boolean;
+  /** The current request's task list, when the assistant keeps one. */
+  plan?: (JobPlanView & { requestId: number; updatedAt: string }) | null;
+  /** When the current run started; what it is doing this moment (the tool still running). */
+  runStartedAt?: string | null;
+  activity?: { tool: string; since: string } | null;
+  usage?: { input: number; output: number; calls: number } | null;
 }
 
 export interface JobEvent { seq: number; ts: string; type: string; data: Record<string, any> }
@@ -205,7 +211,16 @@ export type TimelineItem =
   | { kind: "assistant"; seq: number; text: string; streaming?: boolean }
   | { kind: "tool"; seq: number; tool: string; input: any; state: "running" | "ok" | "failed"; error?: string; ui?: Record<string, any>; changeId?: string }
   | { kind: "approval"; seq: number; approvalId: string; tool: string; input: any; current?: unknown; answer?: { approved: boolean; reason?: string } }
-  | { kind: "error"; seq: number; text: string };
+  | { kind: "error"; seq: number; text: string }
+  /** The request's live task list (update_plan / OpenCode's todos): one card per request, updated in place. */
+  | { kind: "plan"; seq: number; requestId: number; plan: JobPlanView; startedAt: string; updatedAt: string }
+  /** A question asked while the chat was working, and its answer on the side. */
+  | { kind: "side"; seq: number; id: string; question: string; answer?: string; error?: string }
+  /** Another chat on this site changed the same thing in its current request. */
+  | { kind: "overlap"; seq: number; what: string; otherJobId: string; otherTitle: string; otherChange: string };
+
+export type PlanItemStatus = "pending" | "in_progress" | "completed" | "cancelled";
+export interface JobPlanView { intro?: string; items: { content: string; status: PlanItemStatus }[]; source?: "agent" | "opencode" }
 
 export interface TemplateUse { post: number; title: string; url: string; status: string; count: number; in: string[] }
 export interface TemplateRow {

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
 import { PausedBar, type PauseKind } from "./components/PausedBar";
 import { ApiError, api, buildTimeline, followJob, getToken, lastStatus, ledgerFrom, setToken } from "./api";
 import { SignIn } from "./components/SignIn";
@@ -24,6 +23,7 @@ import type { SpeedRunSummary } from "./speed";
 import { NotificationBell } from "./components/NotificationBell";
 import { ContextMeter } from "./components/ContextMeter";
 import { DeployDialog } from "./components/DeployDialog";
+import { BackgroundPanel } from "./components/BackgroundPanel";
 import { markRead, notify, registerServiceWorker, unreadBy, useNotes, type Section } from "./notify";
 import { installApp, isInstalled, toggleFullscreen, useCanInstall } from "./install";
 import type { AccountInfo, Project, ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, Site, SubagentRun, TerminalEntry } from "./types";
@@ -75,6 +75,7 @@ export default function App() {
   const [baseLedger, setBaseLedger] = useState<ChangeRecord[]>([]);
   const [navigate, setNavigate] = useState<{ url: string; n: number } | undefined>();
   const [backgroundJobs, setBackgroundJobs] = useState<JobSummary[]>([]);
+  const [inspecting, setInspecting] = useState(false);
   const [speedRuns, setSpeedRuns] = useState<SpeedRunSummary[]>([]);
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
@@ -336,6 +337,11 @@ export default function App() {
       refreshJobs();
     } catch (e) { guard(e); throw e; }
   }
+  /** Typed while the chat works: answered on the side from what it knows so far; the work is not interrupted. */
+  async function askOnTheSide(prompt: string) {
+    setProblem("");
+    try { await api.askOnTheSide(jobId, prompt); } catch (e) { guard(e); throw e; }
+  }
   const ask = (p: string) => { if (working || waiting) { toast("Livecrafts is still working. Send it when this request is done."); return; } void send(p, []).catch(() => {}); if (narrow) setMobilePane(false); };
   const [blogOpen, setBlogOpen] = useState(false);
   async function startBlog(prompt: string, fileIds: string[]) {
@@ -357,13 +363,6 @@ export default function App() {
     try { localStorage.setItem("lc_mode", m); } catch { /* ignore */ }
     if (jobId) await api.setApprovalMode(jobId, m).catch(guard);
     say(m === "auto" ? "Auto-approve: changes run without asking" : m === "every" ? "Ask for every change" : "Ask once per request");
-  }
-  async function toggleFullAccess(next: boolean) {
-    try {
-      const r = await api.setFullAccess(next);
-      setHealth((cur) => (cur ? { ...cur, fullAccess: r.enabled, themeWrites: r.themeWrites, allowCli: r.allowCli, fullAccessSource: r.source } : cur));
-      say(r.enabled ? "Full access on" : "Safe mode on");
-    } catch (e) { guard(e); }
   }
   const openInPreview = (url: string) => { showTab("preview"); setNavigate({ url, n: Date.now() }); };
   const copy = (t: string) => { navigator.clipboard?.writeText(t).then(() => say("Copied"), () => say("Copy failed")); };
@@ -442,26 +441,6 @@ export default function App() {
   const host = site?.url.replace(/^https?:\/\//, "").replace(/\/$/, "") ?? "";
   const hd = healthData.data;
 
-  /** What the assistant has read about the site: sent with every message. */
-  const knows = site && (
-    <Popover>
-      <PopoverTrigger className="chip know-chip"><Icon.Sparkle size={13} />Knows {site.name}</PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={8} className="know-pop">
-        <PopoverTitle>What Livecrafts knows about {host}</PopoverTitle>
-        <p className="hp-sub">It reads this with every message, so you never explain the site twice.</p>
-        <dl className="know-dl">
-          <div><dt>Built with</dt><dd>{builderOf(hd.status) || "Reading"}</dd></div>
-          {hd.status?.theme && <div><dt>Theme</dt><dd>{hd.status.theme}</dd></div>}
-          <div><dt>Speed</dt><dd>{hd.run ? hd.run.reports.map((r) => `${r.device === "mobile" ? "Phone" : "Desktop"} ${r.scores.performance ?? "–"}`).join(", ") : hd.testing ? "Testing now" : "Not tested yet"}</dd></div>
-          <div><dt>Plugins</dt><dd>{hd.plugins ? `${hd.plugins.plugins.length} installed, ${hd.plugins.plugins.filter((p) => p.update && !p.self).length} with an update` : "Reading"}</dd></div>
-          <div><dt>Suggestions</dt><dd>{suggestions.length} open</dd></div>
-          {ctx.pageUrl && <div><dt>On screen</dt><dd className="mono">{ctx.pageUrl.replace(/^https?:\/\/[^/]+/, "") || "/"}</dd></div>}
-        </dl>
-        <button type="button" className="btn sm" onClick={() => showTab("health")}>Open Health</button>
-      </PopoverContent>
-    </Popover>
-  );
-
   const commentChips = comments.length > 0 && (
     <div className="cmt-list" aria-label="Comments on elements">
       <div className="cmt-head"><b>{comments.length} comment{comments.length === 1 ? "" : "s"} on the page</b><span className="grow" />
@@ -479,18 +458,22 @@ export default function App() {
   );
 
   const composer = (compact: boolean) => (
-    <Composer compact={compact} disabled={!siteId || working || waiting} model={model} context={ctx} draft={draft}
+    <Composer compact={compact} disabled={!siteId || ((working || waiting) && !jobId)} model={model} context={ctx} draft={draft}
       onStop={working && jobId ? stop : undefined} stopping={stopping}
+      onAsk={(working || waiting) && jobId ? askOnTheSide : undefined}
       notice={<>{paused && <PausedBar kind={pauseKind} onKind={setPauseKind} onContinue={() => void cont()} />}{commentChips}</>}
-      chips={knows || undefined}
-      placeholder={waiting ? "Waiting for your approval above" : working ? (stopping ? "Stopping" : "Working. Press Stop to pause") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Anything to add to your comments? (optional)" : site ? `Ask for any change on ${site.name}` : "Connect a site first"}
+      placeholder={waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Working. Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Anything to add to your comments? (optional)" : site ? `Ask for any change on ${site.name}` : "Connect a site first"}
       onClearContext={(k) => setCtx((c) => ({ ...c, [k]: undefined }))} onSend={send}
-      tools={<>
-        <Tip content="Comment on elements of the page (C)"><button type="button" className={cx("mode", commenting && "on")} aria-pressed={commenting} aria-label="Comment on elements" disabled={!site} onClick={() => { showTab("preview"); setCommenting((v) => !v); }}><Icon.Cursor size={17} /></button></Tip>
-        <Tip content="New blog post"><button type="button" className="mode" aria-label="New blog post" onClick={() => setBlogOpen(true)} disabled={!siteId || working || waiting}><Icon.Page size={17} /></button></Tip>
+      dictate={{ siteId: siteId || undefined, pageUrl: ctx.pageUrl }}
+      addItems={[
+        { key: "comment", icon: <Icon.Cursor size={16} />, label: commenting ? "Stop commenting" : "Comment on the page", hint: "click elements in the preview (C)", on: commenting, disabled: !site, onSelect: () => { showTab("preview"); setCommenting((v) => !v); } },
+        { key: "blog", icon: <Icon.Page size={16} />, label: "New blog post", hint: "write and publish a post", disabled: !siteId || working || waiting, onSelect: () => setBlogOpen(true) },
+      ]}
+      footer={<>
+        <ApprovalMenu mode={mode} onChange={(m) => void changeMode(m)} />
+        <ModelPicker value={pick} onChange={choose} fallback={project?.model ?? health?.model} />
         <ContextMeter jobId={jobId} working={working} tick={job?.lastEventSeq ?? 0} />
-      </>}
-      extra={<><ApprovalMenu mode={mode} onChange={(m) => void changeMode(m)} />{!compact && <ModelPicker value={pick} onChange={choose} fallback={project?.model ?? health?.model} />}</>} />
+      </>} />
   );
 
   const welcome = (
@@ -541,6 +524,8 @@ export default function App() {
           {(activityCount > 0 || tab === "activity") && <TabsTab value="activity"><Icon.Logs size={15} />Activity{activityCount > 0 && <span className="count num">{activityCount}</span>}</TabsTab>}
           <TabsIndicator />
         </TabsList>
+        <span className="grow" />
+        <Tip content="Close the panel"><button type="button" className="icon-btn ws-pane-close" aria-label="Close the panel" onClick={() => setLayout("chat")}><Icon.Close size={16} /></button></Tip>
       </div>
       <TabsPanel value="health" className="ws-panel"><HealthPane site={site} health={healthData} onAsk={ask} busy={working || waiting} /></TabsPanel>
       <TabsPanel value="preview" className="ws-panel">
@@ -569,19 +554,20 @@ export default function App() {
   const sideOn = layout !== "focus" && !narrow;
   const toggleSide = () => { if (layout === "focus") { setLayout("browser"); setSbOpen(true); prefsWs.setRail(true); return; } setSbOpen((o) => { prefsWs.setRail(!o); return !o; }); };
   const navEntries = [
-    { key: "chats", label: "Chat", icon: <Icon.Chat size={17} />, on: view === "work" && showChat && !(showPane && (tab === "health" || tab === "preview")), badge: unreadBy(notes, "chat") || undefined, onClick: () => { markRead("chat"); setView("work"); if (layout !== "chat" && layout !== "split") setLayout("split"); if (narrow) setDrawer(false); } },
+    // Chat: the conversation on its own (the panel closes; Health or Site opens it again), ready to type in.
+    { key: "chats", label: "Chat", icon: <Icon.Chat size={17} />, on: view === "work" && showChat && !showPane, badge: unreadBy(notes, "chat") || undefined,
+      onClick: () => { markRead("chat"); setView("work"); setLayout("chat"); setDrawer(false); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ws-chat .composer textarea")?.focus()); } },
     { key: "health", label: "Health", icon: <Icon.Gauge size={17} />, on: view === "work" && showPane && tab === "health", badge: suggestions.length, onClick: () => { setDrawer(false); showTab("health"); } },
     { key: "preview", label: "Site", icon: <Icon.Eye size={17} />, on: view === "work" && showPane && tab === "preview", onClick: () => { setDrawer(false); showTab("preview"); } },
     { key: "tasks", label: "Tasks", icon: <Icon.Board size={17} />, href: "/tasks" },
   ];
   const sidebar = (
     <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}
-      fullAccess={health?.fullAccess} fullAccessSource={health?.fullAccessSource} approvalMode={mode} onToggleFullAccess={(next) => void toggleFullAccess(next)}
       onSelectSite={selectSite} onAddSite={() => setDialog("site")} onManageSites={() => setDialog("sites")} onToken={() => setDialog("token")}
       onIntegrations={() => { setSettingsAt("models"); setView("settings"); setDrawer(false); }}
       onSelectJob={openJob} onNewChat={newChat} onTogglePin={(id) => setPinned(prefs.togglePin(id))} onHide={() => setDrawer(false)} onDeleteJob={(id) => void deleteChat(id)}
       nav={navEntries} settingsOn={view === "settings"} onSettings={() => { setDrawer(false); setView((v) => (v === "settings" ? "work" : "settings")); }}
-      collapsed={!narrow && !sbOpen} brand={narrow}
+      brand={narrow}
       projects={projects} projectId={projectId} onSelectProject={(id) => openProject(id, id === projectId)} onNewSession={(id) => { openProject(id); if (narrow) setDrawer(false); }}
       onNewProject={() => setProjectDialog("new")} onProjectSettings={(id) => setProjectDialog(id)} onProjectDocuments={setDocsFor}
       me={me} onJira={() => setDialog("jira")} onInstructions={() => setDialog("instructions")} onPassword={() => setDialog("password")} onSignOut={() => void signOut()} />
@@ -671,7 +657,7 @@ export default function App() {
 
       {deploying && site && <DeployDialog siteId={site.id} siteName={site.name} onClose={() => setDeploying(false)} />}
       <div className="ws-body">
-        {sideOn && <div className={cx("ws-side", !sbOpen && "folded")}>{sidebar}</div>}
+        {sideOn && sbOpen && <div className="ws-side">{sidebar}</div>}
         {narrow && (
           <Sheet open={drawer} onOpenChange={setDrawer} label="Menu">
             {sidebar}
@@ -696,7 +682,9 @@ export default function App() {
                   onBrowser={() => showTab("browser")} onEdit={(t) => setDraft({ text: t, n: Date.now() })}
                   onRetry={(t) => { if (t && (status === "completed" || status === "failed")) void send(t, []).catch(() => {}); }}
                   siteId={siteId} onNeverAskLayout={neverAskLayout} subagents={subagents} onDeploy={site ? () => setDeploying(true) : undefined} />
-                <BackgroundStrip jobs={backgroundJobs.filter((j) => j.id !== jobId)} speedRuns={speedRuns} titles={titles} onOpen={openJob} />
+                <BackgroundStrip jobs={backgroundJobs.filter((j) => j.id !== jobId)} speedRuns={speedRuns} titles={titles} onOpen={openJob} onInspect={() => setInspecting(true)} />
+                {inspecting && <BackgroundPanel initial={{ jobs: backgroundJobs, speedRuns }} titles={titles} currentJobId={jobId}
+                  onOpen={(id) => { setInspecting(false); openJob(id); }} onClose={() => setInspecting(false)} />}
                 {composer(false)}
               </section>
             )}
@@ -808,12 +796,12 @@ function RenameDialog({ current, onClose, onSave }: { current: string; onClose: 
 }
 
 /** What runs while the person is in this chat: other chats and speed tests. One line, each item opens its chat. */
-function BackgroundStrip({ jobs, speedRuns, titles, onOpen }: { jobs: JobSummary[]; speedRuns: SpeedRunSummary[]; titles: Record<string, string>; onOpen: (id: string) => void }) {
+function BackgroundStrip({ jobs, speedRuns, titles, onOpen, onInspect }: { jobs: JobSummary[]; speedRuns: SpeedRunSummary[]; titles: Record<string, string>; onOpen: (id: string) => void; onInspect: () => void }) {
   if (!jobs.length && !speedRuns.length) return null;
   const name = (j: JobSummary) => titles[j.id] || (j.prompt.length > 40 ? j.prompt.slice(0, 39) + "…" : j.prompt);
   return (
     <div className="bg-strip" role="status" aria-label="Running in the background">
-      <span className="bg-chip">Background</span>
+      <button type="button" className="bg-chip bg-inspect" onClick={onInspect} title="Inspect everything running in the background">Background <span className="num">{jobs.length + speedRuns.length}</span><Icon.ChevronRight size={12} /></button>
       {jobs.slice(0, 3).map((j) => (
         <button key={j.id} type="button" className="bg-item" onClick={() => onOpen(j.id)} title="Open this chat">
           {j.status === "waiting_approval" ? <Icon.Alert size={12} /> : <span className="spin" />}{name(j)}{j.status === "waiting_approval" ? " · needs you" : ""}

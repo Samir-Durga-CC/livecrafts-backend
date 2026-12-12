@@ -17,7 +17,7 @@ import { secrets } from "./secrets.js";
 import { Bridge } from "./bridge.js";
 import { connectEnabledMcpTools, type McpToolBundle } from "./mcpClients.js";
 import { log, recordUsage, tokensOf } from "./usage.js";
-import type { ApprovalMode, Job, JobEvent, JobStatus, PendingApproval, Site } from "./types.js";
+import type { ApprovalMode, Job, JobEvent, JobPlan, JobStatus, PendingApproval, Site } from "./types.js";
 import { APPROVAL_MODES } from "./types.js";
 import { WRITE_TOOLS, compactMap } from "./tools.js";
 import { compactMessages, measure } from "./chatContext.js";
@@ -28,7 +28,7 @@ import { decideToolCall } from "./toolGate.js";
 import { runOpenCode, type StartOpenCodeHost } from "./opencode/engine.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
 import { wpAdmin } from "./wpadmin.js";
-import { healthLines } from "./workspace.js";
+import { cleanPlan, healthLines } from "./workspace.js";
 import { defaultSpeedRuns } from "./pagespeed.js";
 
 export interface RequestOptions {
@@ -129,6 +129,10 @@ export class JobRunner {
 
   get(id: string) { return this.jobs.get(id); }
   list() { return this.jobs.list().sort((a, b) => b.createdAt.localeCompare(a.createdAt)); }
+  /** Summaries of every chat, newest first, without re-reading chats that did not change (see JsonStore.mapCached). */
+  summaries<R extends { createdAt: string }>(name: string, fn: (j: Job) => R): R[] {
+    return this.jobs.mapCached(name, fn).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
 
   create(siteId: string, prompt: string, context?: string, fileIds: string[] = [], opts: RequestOptions = {}): Job {
     if (!this.sites.get(siteId)) throw new Error("Unknown site.");
@@ -167,7 +171,7 @@ export class JobRunner {
       : kind === "note" ? `[I paused you. Additional instruction for the same request - take it into account and continue]\n${prompt}` : prompt;
     job.messages.push(userMessage(context ? context + "\n\n" + said : said, fileIds));
     job.error = undefined;
-    if (kind === "new") job.requestSeq = (job.requestSeq ?? 1) + 1;
+    if (kind === "new") { job.requestSeq = (job.requestSeq ?? 1) + 1; job.plan = undefined; } // a new request starts without a task list
     if (cleanMode(opts.approvalMode)) job.approvalMode = cleanMode(opts.approvalMode);
     if (opts.model !== undefined) job.model = opts.model || undefined;
     if (opts.layoutPicker !== undefined) job.layoutPicker = opts.layoutPicker === false ? false : undefined;
@@ -268,6 +272,66 @@ export class JobRunner {
     if (d.decision === "deny") return { ok: false, error: `Not allowed: ${d.reason}` };
     const answer = await this.awaitApproval(jobId, toolName, args);
     return answer.approved ? { ok: true } : { ok: false, error: `The person did not approve this${answer.reason ? `: ${answer.reason}` : "."} Do not try it again another way; ask what they want instead.` };
+  }
+
+  /**
+   * A question while the chat is busy ("what are you doing now?", "how long is left?", "why that plugin?"): answered on
+   * the side, from what the chat knows and did so far, without stopping or slowing the run. Read-only - no tools, so
+   * nothing on the site changes and nothing races the running request. The answer is not added to the conversation
+   * the run is using (that would change it mid-step); it shows in the chat as an aside.
+   */
+  ask(jobId: string, question: string): { id: string } {
+    const job = this.current(jobId);
+    const busy = this.active.has(jobId) || job.status === "running" || job.status === "queued" || job.status === "waiting_approval";
+    if (!busy) throw new Error("This chat is not working right now: send the message as usual.");
+    const text = question.trim().slice(0, 2000);
+    if (!text) throw new Error("Ask something.");
+    const id = newId("side");
+    this.emit(job, "side_question", { id, text });
+    void this.answerOnTheSide(jobId, id, text);
+    return { id };
+  }
+
+  private async answerOnTheSide(jobId: string, id: string, question: string) {
+    const job = this.current(jobId);
+    const site = this.sites.get(job.siteId);
+    const t0 = Date.now();
+    try {
+      const requested = job.model || secrets.defaultModel();
+      const spec = requested.startsWith("opencode:") ? secrets.defaultModel() : requested;
+      if (spec.startsWith("opencode:")) throw new Error("Side questions need a chat model (the default model is an OpenCode one).");
+      const said = (m: any) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : "";
+      const talk = job.messages.filter((m: any) => m.role === "user" || m.role === "assistant").map((m: any) => ({ role: m.role, text: said(m).trim() })).filter((m) => m.text).slice(-10)
+        .map((m) => `${m.role === "user" ? "PERSON" : "ASSISTANT"}: ${m.text.slice(0, 1200)}`).join("\n\n");
+      const steps = job.events.filter((e) => e.type === "tool_end" || e.type === "tool_start").slice(-24)
+        .map((e) => `${e.ts.slice(11, 19)} ${e.type === "tool_start" ? "started" : (e.data.ok === false ? "FAILED" : "finished")} ${e.data.tool}${e.data.error ? ` (${String(e.data.error).slice(0, 120)})` : ""}`).join("\n");
+      const plan = job.plan?.requestId === (job.requestSeq ?? 1) ? job.plan.items.map((i) => `[${i.status}] ${i.content}`).join("\n") : "";
+      const mins = job.runStartedAt ? Math.round((Date.now() - Date.parse(job.runStartedAt)) / 60_000) : 0;
+      const { generateText } = await import("ai");
+      const { resolveModel } = await import("./models.js");
+      const r = await generateText({
+        model: resolveModel(spec),
+        system: [
+          `You are Livecrafts, the assistant working on the WordPress site "${site?.name ?? job.siteId}" (${site?.url ?? ""}). You are in the middle of a request right now; this is a quick question the person asked meanwhile.`,
+          "Answer in 1-4 short sentences, plainly, from the facts below only. You cannot change anything from here and the running work continues.",
+          "If they ask for a change or a new task, say you will not mix it into the current work: they can send it when this finishes, or press Stop to change course now. Never invent progress.",
+        ].join("\n"),
+        prompt: [
+          `STATUS: ${job.status}${mins ? `, working for about ${mins} min` : ""}.`,
+          plan ? `TASK LIST:\n${plan}` : "TASK LIST: none.",
+          steps ? `RECENT TOOL ACTIVITY:\n${steps}` : "",
+          talk ? `CONVERSATION SO FAR:\n${talk}` : "",
+          `QUESTION: ${question}`,
+        ].filter(Boolean).join("\n\n"),
+        abortSignal: AbortSignal.timeout(90_000),
+        maxRetries: 1,
+      });
+      const t = tokensOf(r.usage);
+      recordUsage({ at: new Date().toISOString(), site: job.siteId, job: job.id, request: job.requestSeq ?? 1, user: job.actor?.login, account: job.accountId, model: spec, step: 0, ...t, ms: Date.now() - t0, finish: "side" });
+      this.emit(this.current(jobId), "side_answer", { id, text: r.text.trim() || "I could not answer that just now." });
+    } catch (e) {
+      this.emit(this.current(jobId), "side_answer", { id, error: friendlyAiError((e as Error).message) });
+    }
   }
 
   /** Continue an interrupted or failed job from its saved conversation. */
@@ -471,12 +535,63 @@ export class JobRunner {
   }
 
   private emit(job: Job, type: JobEvent["type"], data: Record<string, unknown>) {
+    if (type === "plan") {
+      // The task list lives on the job too, so the background list and a page opened later show it without replaying.
+      job.plan = { intro: typeof data.intro === "string" ? data.intro : undefined, items: (data.items as JobPlan["items"]) ?? [],
+        requestId: job.requestSeq ?? 1, updatedAt: new Date().toISOString(), source: data.source === "opencode" ? "opencode" : "agent" };
+      data = { ...data, requestId: job.plan.requestId };
+    }
     const e: JobEvent = { seq: (job.events.at(-1)?.seq ?? 0) + 1, ts: new Date().toISOString(), type, data };
     job.events.push(e);
+    if (type === "change" && data.change) queueMicrotask(() => this.checkOverlap(job, data.change as ChangeRecord));
     if (job.events.length > 500) job.events.splice(0, job.events.length - 500);
     job.updatedAt = e.ts;
-    this.jobs.put(job);
+    // A running chat emits many events a second (tool start/end, logs, frames): those are saved together a moment
+    // later instead of rewriting the whole chat file each time, which stalled every other chat on the server. A
+    // status change is saved at once (it is what a restart and the other server process must see).
+    if (type === "status") this.jobs.put(job); else this.jobs.putSoon(job);
     for (const l of this.listeners.get(job.id) ?? []) { try { l(e); } catch { /* a bad listener must not break the job */ } }
+  }
+
+  /**
+   * The other chats busy on the same site right now: what each is about, the step it is on, and what it has
+   * changed in its current request. Read from the cached summaries (only chats whose file changed are re-read).
+   */
+  othersOnSite(job: Job): SiblingChat[] {
+    const all = this.jobs.mapCached("siblings", siblingOf);
+    return all.filter((s) => s.siteId === job.siteId && s.id !== job.id && BUSY.has(s.status))
+      .map((s) => { const live = this.live.get(s.id); return live ? siblingOf(live) : s; });
+  }
+
+  /** The lines the assistant gets before it starts, so two chats on one site do not work on the same thing blind. */
+  private othersNote(job: Job): string {
+    const others = this.othersOnSite(job);
+    if (!others.length) return "";
+    const lines = others.slice(0, 5).map((o) => {
+      const bits = [`- "${o.title}"${o.page ? ` (on ${o.page})` : ""}: ${o.status === "waiting_approval" ? "waiting for the person's approval" : o.step ? `now "${o.step}"` : "working"}`];
+      if (o.changed.length) bits.push(`  changed so far: ${o.changed.slice(0, 6).map((c) => c.title).join("; ")}`);
+      return bits.join("\n");
+    });
+    return `\n\nOTHER CHATS WORKING ON THIS SITE RIGHT NOW (other people's or the same person's parallel requests):\n${lines.join("\n")}\n` +
+      "Do not change what they are changing. If this request touches the same page section or setting, tell the person which chat is on it and ask before you change it; work that does not overlap goes ahead normally.";
+  }
+
+  /**
+   * A change landed on something another busy chat on this site also changed in its current request: say so in
+   * both chats (the later save wins on the site, and both stay in the history to undo). Only a chat this process
+   * runs is written to; one in the other server process sees it from its own changes.
+   */
+  private checkOverlap(job: Job, change: ChangeRecord) {
+    if (!change?.key) return;
+    try {
+      for (const o of this.othersOnSite(job)) {
+        const hit = o.changed.find((c) => c.key === change.key);
+        if (!hit) continue;
+        this.emit(this.current(job.id), "overlap", { key: change.key, what: change.title, otherJobId: o.id, otherTitle: o.title, otherChange: hit.title });
+        const other = this.live.get(o.id);
+        if (other) this.emit(other, "overlap", { key: change.key, what: hit.title, otherJobId: job.id, otherTitle: titleLine(job.prompt), otherChange: change.title });
+      }
+    } catch { /* a warning must never break the run */ }
   }
 
   /** Live-only event (streamed text): sent to whoever is watching right now, never written to disk. */
@@ -522,6 +637,7 @@ export class JobRunner {
     const toolResults: { toolCallId: string; toolName: string; output: any; error?: string }[] = [];
     let block = "";
     let mcpBundle: McpToolBundle | null = null;
+    job.runStartedAt = new Date().toISOString();
     this.setStatus(job, "running");
     this.emit(job, "bg_log", { level: "info", message: `Session started on ${site.name}` });
     try {
@@ -556,7 +672,7 @@ export class JobRunner {
         actorToken: job.actorToken,
         pageUrl: job.pageUrl,
         ref: `${job.id}#${job.requestSeq ?? 1}`,
-        siteContext: await siteContext(new Bridge(site, job.actorToken), job.pageUrl, cache, site.id),
+        siteContext: (await siteContext(new Bridge(site, job.actorToken), job.pageUrl, cache, site.id)) + this.othersNote(job),
         voice: job.voice,
         cache,
         shouldStop: () => ctl.stop,
@@ -640,7 +756,8 @@ export class JobRunner {
           files: true, themeWrites: config.allowThemeWrites || effFull, fullAccess: isOwner && effFull, allowCli: isOwner && (config.allowCli || effFull),
           browser: true, hostinger: !!secrets.hostingerToken(), skills: "", mode, persona, account: ctx.account, project: ctx.project,
           jira: ctx.jira ? { projectKey: ctx.jira.projectKey, site: ctx.jira.connection.siteUrl } : undefined, siteContext: ctx.siteContext, pageUrl: ctx.pageUrl,
-        }) + "\n\nTOOLS: every Livecraft tool is available as `livecraft_<name>` (for example livecraft_make_change). Changes that need the person's yes wait for it inside the tool call - do not ask for approval in text, and if a call comes back refused, do not retry it another way.";
+        }) + "\n\nTOOLS: every Livecraft tool is available as `livecraft_<name>` (for example livecraft_make_change). Changes that need the person's yes wait for it inside the tool call - do not ask for approval in text, and if a call comes back refused, do not retry it another way." +
+          "\n\nTASK LIST: for any request with 3 or more steps, keep your todo list (todowrite) up to date - the person sees it live as a checklist in the chat. Ignore livecraft_update_plan here; todowrite is the same thing.";
         const hist = job.messages.map((m: any) => {
           const c = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : JSON.stringify(m.content);
           return `## ${String(m.role).toUpperCase()}\n${c}`;
@@ -654,6 +771,8 @@ export class JobRunner {
           abortSignal, startHost: this.openCodeHost,
           onTextDelta: (d) => this.broadcast(job, "text_delta", { text: d }),
           onLog: (level, message) => this.emit(job, "bg_log", { level, message }),
+          // OpenCode's own task list (its todowrite tool) is this chat's task list card.
+          onPlan: (items) => { const p = cleanPlan(undefined, items); if (p) this.emit(job, "plan", { ...p, source: "opencode" }); },
           onUsage: (u) => {
             recordUsage({ at: new Date().toISOString(), site: site.id, job: job.id, request: job.requestSeq ?? 1, user: job.actor?.login, account: job.accountId, model: `opencode:${u.model}`, step: ++step,
               input: u.input, output: u.output, cachedInput: u.cacheRead, total: u.input + u.output, ms: 0, finish: "stop" });
@@ -893,6 +1012,24 @@ function userMessage(text: string, fileIds: string[]): ModelMessage {
     return { type: "text" as const, text: imageMarker(id) };
   });
   return { role: "user", content: [{ type: "text", text }, ...parts] };
+}
+
+const BUSY = new Set(["queued", "running", "waiting_approval"]);
+const titleLine = (s: string) => { const t = s.split("\n")[0].trim(); return t.length > 80 ? t.slice(0, 79) + "…" : t; };
+
+/** Another chat on the same site, as the running chat is told about it. */
+export interface SiblingChat {
+  id: string; siteId: string; status: string; title: string; page?: string; step?: string;
+  changed: Array<{ key: string; title: string; at: string }>;
+}
+function siblingOf(j: Job): SiblingChat {
+  const req = j.requestSeq ?? 1;
+  return {
+    id: j.id, siteId: j.siteId, status: j.status, title: titleLine(lastRequestText(j) || j.prompt),
+    page: j.pageUrl ? j.pageUrl.replace(/^https?:\/\/[^/]+/, "") || "/" : undefined,
+    step: j.plan && j.plan.requestId === req ? j.plan.items.find((i) => i.status === "in_progress")?.content : undefined,
+    changed: (j.changes ?? []).filter((c) => !c.revertedAt && (c.requestId ?? req) === req).map((c) => ({ key: c.key, title: c.title, at: c.at })),
+  };
 }
 
 /** The text of the person's latest message (for grouping changes per request). */

@@ -368,12 +368,23 @@ export class Sandboxes {
   };
 }
 
-/** The newest Livecrafts plugin zip from the update feed this backend follows. */
-export async function latestPluginZip(f: typeof fetch = fetch): Promise<Buffer> {
+export interface PluginRelease { version: string; channel: string; downloadUrl: string; lastUpdated: string; requires: string; requiresPhp: string }
+
+/** What the update feed this backend follows offers right now (version, channel, where the zip is). */
+export async function latestPluginRelease(f: typeof fetch = fetch): Promise<PluginRelease> {
   const feed = process.env.LC_PLUGIN_FEED || "https://project-in-progress.com/updates/staging/livecrafts.json";
-  const meta: any = await f(feed, { signal: AbortSignal.timeout(20_000) }).then((r) => r.json());
+  const r = await f(feed, { signal: AbortSignal.timeout(20_000) });
+  if (!r.ok) throw new Error(`The plugin update feed did not answer (HTTP ${r.status}).`);
+  const meta: any = await r.json();
   const url = String(meta?.download_url ?? "");
   if (!/^https:\/\//.test(url)) throw new Error("The plugin update feed has no download address.");
+  return { version: String(meta?.version ?? ""), channel: String(meta?.channel ?? ""), downloadUrl: url,
+    lastUpdated: String(meta?.last_updated ?? ""), requires: String(meta?.requires ?? ""), requiresPhp: String(meta?.requires_php ?? "") };
+}
+
+/** The newest Livecrafts plugin zip from the update feed this backend follows. */
+export async function latestPluginZip(f: typeof fetch = fetch): Promise<Buffer> {
+  const { downloadUrl: url } = await latestPluginRelease(f);
   const res = await f(url, { signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error(`Downloading the plugin failed (HTTP ${res.status}).`);
   const buf = Buffer.from(await res.arrayBuffer());

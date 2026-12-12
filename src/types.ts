@@ -62,8 +62,23 @@ export interface JobEvent {
     | "subagent_log"
     | "subagent_end"
     | "bg_log"
-    | "terminal_output";
+    | "terminal_output"
+    | "plan"
+    | "side_question"
+    | "side_answer"
+    | "overlap";
   data: Record<string, unknown>;
+}
+
+export type PlanItemStatus = "pending" | "in_progress" | "completed" | "cancelled";
+/** The task list of the current request, kept up to date by the assistant (update_plan, or OpenCode's own todo list). */
+export interface JobPlan {
+  intro?: string;
+  items: { content: string; status: PlanItemStatus }[];
+  /** The request it belongs to (a new request starts without a list). */
+  requestId: number;
+  updatedAt: string;
+  source: "agent" | "opencode";
 }
 
 export interface Job {
@@ -113,6 +128,10 @@ export interface Job {
    * a run loses nothing: recover() moves it into `messages`, and tools that already ran are not run again.
    */
   partial?: { steps: ModelMessage[]; tools: { toolCallId: string; toolName: string; output: unknown; error?: string }[] };
+  /** The current request's task list (see JobPlan). */
+  plan?: JobPlan;
+  /** When the current run started (for "working for 2m 10s" in the background list). */
+  runStartedAt?: string;
   result?: string;
   error?: string;
   createdAt: string;

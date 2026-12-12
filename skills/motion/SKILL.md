@@ -21,6 +21,13 @@ Livecrafts motion (plugin 1.5+, `set_motion`) animates by CSS class. It works in
 | `lc-counter` | a number counts up once | keeps the text around the number ("16+ years") |
 Strength for the whole site: `set_motion` level subtle | standard | expressive. Smooth scrolling (Lenis) only for image-led, slow-paced sites.
 
+## On an existing site (not build mode)
+- `motion_status` first. Off, or plugin older than 1.5: say so and offer `set_motion` (it asks the person; it switches motion on for every visitor). Never put lc-* classes on a site where the layer is off and call it animated.
+- Where the class goes: block markup `className` on the block (`"className":"lc-reveal"`); Elementor: the element's CSS Classes (`_css_classes` setting) - on the section/container for lc-stagger, on the heading widget for lc-split-text; Divi: the module's CSS Class; a template or pattern: the wrapper element.
+- Data options (`data-lc-delay`, `data-lc-speed`) need an HTML attribute: in blocks use an HTML/Group block wrapper, in Elementor Pro the Attributes field (`_attributes`: `data-lc-delay|0.3`; free Elementor has none). Without them the defaults are fine.
+- A new section on an old page: one signature moment at most, matching how the rest of the page moves (if nothing else moves, use only lc-reveal / lc-stagger).
+- After placing it, `screenshot_page` the draft: motion is invisible in a still picture, so check that nothing is hidden (an element stuck at opacity 0 means a class landed on the wrong wrapper).
+
 ## Choreography
 1. Decide the 2-3 signature moments per page first (e.g. split-text hero heading, a pinned horizontal gallery of rooms, a partner marquee). Everything else gets at most `lc-reveal` or `lc-stagger`.
 2. One direction of travel per page (things rise). Left/right only for paired layouts (image left, text right).

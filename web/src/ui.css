@@ -360,3 +360,107 @@
 .int-dialog [data-slot="tabs"] { flex: 1; min-height: 0; gap: 14px; }
 .int-dialog .dialog-tabs[data-slot="tabs-list"] { flex: none; margin: -4px -4px 0; }
 .int-panel { flex: 1; min-height: 0; overflow: auto; position: relative; display: flex; flex-direction: column; gap: 12px; padding-right: 2px; outline: none; }
+
+/* ---------------------------------------------------------------- the assistant's task list (components/TaskCard.tsx)
+   Like a checklist pinned under the work: dashed circle = not started, a turning ring = the step it is on (blue,
+   working), a filled check = done (green). While it works the card sits at the bottom of the chat with what it is
+   doing this moment and a clock. */
+.tc { display: flex; flex-direction: column; gap: 10px; max-width: 560px; padding: 14px 16px 10px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.tc-intro { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--fg); line-height: 1.45; }
+.tc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.tc-item { display: flex; align-items: flex-start; gap: 10px; font-size: 13.5px; line-height: 1.4; color: var(--fg-2); }
+.tc-item.is-pending { color: var(--fg-3); }
+.tc-item.is-in_progress { color: var(--fg); font-weight: 500; }
+.tc-item.is-cancelled .tc-text { color: var(--fg-4); text-decoration: line-through; }
+.tc-mark { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; }
+.tc-mark.todo { border: 1.5px dashed var(--fg-4); }
+.tc-mark.doing { border: 2px solid var(--info-line); border-top-color: var(--info); animation: spin .9s linear infinite; }
+.tc-mark.done { background: var(--success); color: var(--surface); }
+.tc-mark.done svg { stroke-width: 3; }
+.tc-mark.dropped { border: 1.5px solid var(--line-strong); color: var(--fg-4); }
+.tc-foot { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--fg-3); }
+.tc-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-live .tc-now { color: var(--fg-2); }
+.tc-time, .tc-count { color: var(--fg-3); }
+.tc-count { padding: 1px 7px; border-radius: 999px; background: var(--inset); }
+.tc-pulse { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--info); animation: tc-pulse 1.4s var(--ease-out) infinite; }
+@keyframes tc-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--info) 45%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
+.tc-compact { padding: 10px 14px 8px; gap: 8px; }
+.tc-compact .tc-item { font-size: 13px; }
+.tc-pin { position: sticky; bottom: 8px; z-index: 2; }
+.tc-pin .tc { box-shadow: var(--shadow-pop); }
+@media (prefers-reduced-motion: reduce) { .tc-mark.doing, .tc-pulse { animation: none; } }
+
+/* ---------------------------------------------------------------- a question asked while the assistant works */
+.side-qa { align-self: stretch; display: flex; flex-direction: column; gap: 6px; max-width: 560px; margin: 2px 0; padding: 10px 12px; border-left: 2px solid var(--line-strong); background: var(--inset); border-radius: 0 var(--r-md) var(--r-md) 0; font-size: 13px; }
+.side-q { color: var(--fg); font-weight: 500; display: flex; flex-direction: column; gap: 2px; }
+.side-tag { font-size: 11.5px; font-weight: 500; color: var(--fg-3); }
+.side-a { color: var(--fg-2); }
+.side-a.error { color: var(--danger); }
+.side-a .md, .side-a .md p { margin: 0; font-size: 13px; line-height: 1.5; }
+
+/* ---------------------------------------------------------------- background work: the inspector (BackgroundPanel.tsx) */
+.bgp-list { display: flex; flex-direction: column; gap: 12px; }
+.bgp-job { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.bgp-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bgp-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12.5px; color: var(--fg-3); }
+.bgp-now { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--fg-2); }
+.bgp-actions { display: flex; gap: 8px; }
+.bgp-log { margin: 0; padding: 8px 10px; max-height: 160px; overflow: auto; border-radius: var(--r-md); background: var(--inset); font: 11.5px/1.5 var(--mono); color: var(--fg-3); white-space: pre-wrap; }
+.bgp-job .tc { max-width: none; border: 0; padding: 0; background: none; }
+.bgp-job .tc-foot { display: none; }
+.bg-strip .bg-inspect { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 600; padding: 2px 6px 2px 8px; }
+.bg-strip .bg-inspect:hover { background: var(--hover); color: var(--fg); }
+.bg-strip .bg-inspect:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* ---- Composer (2026-12-12): the box holds the message; "+" left, mic / Stop / Send right; how it runs sits below. */
+.composer.cc { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; }
+.composer.cc:focus-within { box-shadow: none; }
+.composer.cc .c-box { position: relative; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-xl); padding: 10px 10px 8px; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.composer.cc .c-box:focus-within { border-color: var(--fg-4); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-4) 18%, transparent); }
+.composer.cc.drag .c-box { border-color: var(--primary); background: var(--primary-soft); }
+.composer.cc .c-input { padding: 0 4px; gap: 8px; }
+.composer.cc textarea { font-size: 14px; min-height: 26px; padding: 3px 0; }
+.composer.cc .c-bar { margin-top: 6px; gap: 6px; }
+.composer.cc .chips { margin: 0 2px 8px; }
+.c-ico { position: relative; width: 32px; height: 32px; flex: none; display: grid; place-items: center; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-3); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.c-ico:hover:not(:disabled), .c-ico.on { background: var(--hover); color: var(--fg); }
+.c-ico:disabled { opacity: .4; cursor: not-allowed; }
+.c-ico:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* The microphone while it listens: the ring follows your voice (--lvl, 0..1, set by the dictation). */
+.c-mic.on { color: var(--info); background: var(--info-bg); }
+.c-mic.on::after { content: ""; position: absolute; inset: 2px; border-radius: inherit; box-shadow: 0 0 0 calc(1px + var(--lvl, 0) * 4px) var(--info-line); pointer-events: none; }
+.composer.cc .send { width: 32px; height: 32px; margin-left: 0; border-radius: var(--r-md); background: var(--fg); color: var(--bg); }
+.composer.cc .send:disabled { opacity: .22; }
+.composer.cc .send.stop { border-radius: var(--r-md); }
+.composer.cc .c-foot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; padding: 6px 2px 0; min-width: 0; }
+.c-foot .cm-pill, .c-foot .model-pill { height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg-3); font-size: 12px; font-weight: 500; box-shadow: none; }
+.c-foot .cm-pill:hover, .c-foot .cm-pill[data-open], .c-foot .model-pill:hover { background: var(--hover); color: var(--fg); }
+.c-foot .cm-pill.auto { background: none; color: var(--primary); }
+.c-foot .model-pill { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-foot .model-pill svg:first-child { display: none; }
+.c-foot .mode-pick .model-pill { background: none; }
+.c-foot .ctx-ring { width: 24px; height: 24px; }
+.ws-dock .composer.cc { margin-bottom: 8px; }
+.ws-dock > .icon-btn { margin-bottom: 40px; }
+.embed .composer.cc .c-box { padding: 8px 8px 6px; border-radius: 14px; }
+.embed .composer.cc .c-foot { justify-content: flex-start; }
+
+/* ---- The right panel: never squeezed to nothing beside the chat, and it can be closed. */
+.ws-main > .ws-chat:not(.solo) { flex-shrink: 1; }
+.ws-main > .ws-chat:not(.solo) ~ .ws-pane { flex: 1 0 360px; min-width: 360px; }
+.ws-tabbar .ws-pane-close { flex: none; margin-left: 4px; }
+@container (max-width: 470px) {
+  .ws-tablist [data-slot="tabs-tab"] { font-size: 0; gap: 4px; padding: 0 9px; }
+  .ws-tablist [data-slot="tabs-tab"] .count { font-size: 11px; }
+}
+.strip.compact { gap: 4px; }
+.strip.compact .strip-url { margin-left: 0; padding-left: 4px; }
+.strip.compact .strip-view { flex: none; }
+/* ---- Another chat on this site changed the same thing (jobs.ts checkOverlap). Amber: it needs the person's eye. */
+.overlap-note { display: flex; align-items: flex-start; gap: 10px; margin: 4px 0; padding: 10px 12px; border: 1px solid var(--warning-line); border-radius: var(--r-lg); background: var(--warning-bg); color: var(--fg-2); font-size: 13px; line-height: 1.45; }
+.overlap-note > svg { flex: none; margin-top: 2px; color: var(--warning); }
+.overlap-note > span { flex: 1; min-width: 0; }
+.overlap-note b { color: var(--fg); font-weight: 600; }
+.overlap-note .btn { flex: none; }

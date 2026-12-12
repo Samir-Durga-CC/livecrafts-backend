@@ -20,6 +20,8 @@ export interface ScriptApi {
   say(text: string): void;
   /** OpenCode asking its own permission; resolves with the reply the adapter sent. */
   askPermission(permission: string): Promise<string>;
+  /** OpenCode's todowrite tool changed the session's todo list (the real event: todo.updated). */
+  todo(items: { content: string; status: string; priority?: string }[]): void;
   aborted(): boolean;
 }
 export type Script = (api: ScriptApi) => Promise<void>;
@@ -104,6 +106,7 @@ export function fakeOpenCode(): FakeOpenCode {
             return new Promise((resolve) => { permissionWaiters.set(id, resolve); emit("permission.asked", { id, sessionID, permission, patterns: ["*"], metadata: {}, always: [] }); });
           },
           aborted: () => abortedSessions.has(sessionID),
+          todo(items) { emit("todo.updated", { sessionID, todos: items.map((t) => ({ priority: "medium", ...t })) }); },
         };
         try {
           await script(api);

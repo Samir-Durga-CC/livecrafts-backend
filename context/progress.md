@@ -3,7 +3,7 @@
 Read this first when you pick up work in this repo (another agent, another session, or a person). Update it at the end of
 every session: what changed, what is verified, what is left. Keep it short and factual; details belong in commits.
 
-_Last updated: 2026-12-10 (branch `feat/opencode-adapter`, commit `cdb77c6`)._
+_Last updated: 2026-12-12 (on `staging`, see "Session 2026-12-12" below; older sections are from 2026-12-10/11)._
 
 ## What this project is
 
@@ -135,7 +135,36 @@ when no Chrome/Edge is installed — say so if that happens.
       `wordpress_installations_install` accepts the subdomain as `domain` right after it is created (sub-demo-dora shows
       it does for an older one), and how long HTTPS takes.
 
+## Session 2026-12-12 (on `staging` 4e08da4, uncommitted at the time of writing)
+
+- **One cursor** in the assistant's browser: dropped Playwright `showActions` and the in-page arrow; the app's arrow is
+  the only cursor (legacy pane restyled to the same arrow, tip on the click point).
+- **Plugin download**: `GET /integrations/plugin` (newest on the feed) and `/integrations/plugin/download` (the zip,
+  staff only); Settings › Sites › WordPress plugin › Download livecrafts.zip.
+- **Motion on every site**: `motion_status` (read) + `set_motion` (approval) outside build mode too; prompt line
+  "Motion for NEW design"; motion skill has an "existing site" section (where classes go per builder).
+- **Task list card, side questions, background inspector, cheaper saves**: see `docs/architecture.md` §4.G.
+- **Steel locally**: `scripts/steel-local.ps1` (container + gate + ngrok, checked from outside). Railway: not built.
+- Tests added: `test/store.ts` (new, first in `npm test`), `test/opencode.ts` §7. Typecheck clean (backend + web).
+- Baseline before these changes: `test/wpadmin.ts:182` failed once on staging (a click timed out in a real browser),
+  so `deploy.ts` and `house-style.ts` did not run that time. With these changes the full `npm test` passed (wpadmin
+  too, so it was a one-off) and `web` builds. Checked in a local preview (port 8799, `data/preview` copy of the sites,
+  a sample busy chat `job_demotasklist`): task card, side Q&A, Background panel, plugin download (1.5.0, 358 KB).
+- **Workspace UI clean-up** (Samir's review): composer is "+" left, mic (built-in dictation, `widget/dictation.ts`) /
+  Stop / Send right, approval-model-context as a quiet line below; no "Knows site" or page chip. Sidebar's Chat opens
+  the chat alone and focuses the box; the sidebar hides completely (logo-side toggle); safe-mode row removed (it is in
+  Settings › Access). Right panel: 360px minimum, close button, toolbar collapses into one menu under 520px.
+- **Same-site awareness**: `JobRunner.othersOnSite` / `othersNote` (other busy chats on the site, their step and
+  changes, added to the run's context) and `checkOverlap` (an `overlap` event in both chats when they change the same
+  key). Test: `test/opencode.ts` §8. Limit: a chat in the other server process is not written to, only warned from its side.
+- Steel locally: NOT started yet. Docker's disk (11.5 GB) is still on C: and Docker Desktop did not start.
+
 ## Gotchas
+
+- **C: drive full (2026-12-12)**: Docker's disk lives on C: by default; pulling the Steel image filled it. Tests,
+  builds and Claude's tools all need some C: space (temp folder). Move Docker's disk image to D:.
+- PowerShell 5.1 `Get-Content -Raw` reads UTF-8 files without a BOM as ANSI: rewriting a file with it garbles `→ › …`.
+  Edit files with an editor / the Edit tool, or read with `-Encoding UTF8`.
 
 - Worktrees: this work lives in `.claude/worktrees/phase1-safety`. `node_modules` and `web/node_modules` are
   **symlinks to the main checkout's**. Installing a package here changes the main checkout's `node_modules` too

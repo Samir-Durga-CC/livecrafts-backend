@@ -36,6 +36,9 @@ export type Block = { key: string } & (
   | { kind: "approval"; item: Extract<TimelineItem, { kind: "approval" }> }
   | { kind: "assistant"; item: Extract<TimelineItem, { kind: "assistant" }> }
   | { kind: "error"; item: Extract<TimelineItem, { kind: "error" }> }
+  | { kind: "plan"; item: Extract<TimelineItem, { kind: "plan" }> }
+  | { kind: "side"; item: Extract<TimelineItem, { kind: "side" }> }
+  | { kind: "overlap"; item: Extract<TimelineItem, { kind: "overlap" }> }
 );
 
 export function toBlocks(items: TimelineItem[]): Block[] {

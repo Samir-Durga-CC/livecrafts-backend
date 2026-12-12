@@ -56,8 +56,9 @@ console.log("\n1) the OpenCode config has no hands of its own");
   for (const t of OPENCODE_BUILTINS) { assert.equal(c.tools[t], false, t); assert.equal(c.permission[t], "deny", t); }
   assert.ok(["bash", "edit", "read", "webfetch"].every((t) => (OPENCODE_BUILTINS as readonly string[]).includes(t)));
   assert.equal(c.tools["livecraft_*"], true); assert.equal(c.permission["livecraft_*"], "allow"); assert.equal(c.permission.task, "deny");
-  assert.deepEqual(Object.entries(c.permission).filter(([, v]) => v !== "deny").map(([k]) => k), ["livecraft_*"]);
-  ok("shell, files, web, LSP and every other built-in are off AND denied; only livecraft_* tools are allowed");
+  assert.deepEqual(Object.entries(c.permission).filter(([, v]) => v !== "deny").map(([k]) => k), ["todowrite", "todoread", "livecraft_*"]);
+  assert.equal(c.tools.todowrite, true); assert.equal(c.tools.todoread, true);
+  ok("shell, files, web, LSP and every other built-in are off AND denied; only livecraft_* tools and OpenCode's own todo list are allowed");
   assert.equal(c.mcp.livecraft.type, "remote"); assert.equal(c.mcp.livecraft.oauth, false); assert.equal(c.share, "disabled"); assert.equal(c.autoupdate, false);
   assert.deepEqual(c.provider, { anthropic: { options: { apiKey: "k" } } }); ok("our MCP endpoint is its only tool source; no sharing, no self-update; only configured keys are passed");
 }
@@ -155,6 +156,85 @@ console.log("\n6) a chat's MCP endpoint is bound to that chat's site");
   const r = await fetch(`${api}/mcp/${other.id}?jobId=${job.id}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
   assert.equal(r.status, 404); sites.delete(other.id);
   ok("a chat id used against another site's MCP endpoint is refused");
+}
+
+console.log("\n7) the task list card: OpenCode's todos and update_plan; questions on the side while it works");
+{
+  const steps = (s: string, a: string, b: string) => [{ content: "Read the page", status: s }, { content: "Change the title", status: a }, { content: "Check the draft", status: b }];
+  let release!: () => void;
+  const hold = new Promise<void>((r) => { release = r; });
+  oc.setScript(async (s) => {
+    s.todo(steps("completed", "in_progress", "pending"));
+    await s.call("update_plan", { intro: "Changing the hero title", items: steps("completed", "completed", "in_progress") });
+    await hold; // still working while the person asks something
+    s.todo(steps("completed", "completed", "completed"));
+    s.say("Done.");
+  });
+  const job = runner.create(site.id, "three step job", undefined, [], { approvalMode: "auto", model: MODEL });
+  const seen = async (pred: () => boolean) => { for (let i = 0; i < 200 && !pred(); i++) await new Promise((r) => setTimeout(r, 25)); assert.ok(pred()); };
+  const plans = () => runner.get(job.id)!.events.filter((e: any) => e.type === "plan");
+  await seen(() => plans().length >= 2);
+  const [first, second] = plans() as any[];
+  assert.equal(first.data.source, "opencode"); assert.equal(first.data.items[1].status, "in_progress"); assert.equal(first.data.requestId, 1);
+  assert.equal(second.data.source, "agent"); assert.equal(second.data.intro, "Changing the hero title");
+  assert.equal(runner.get(job.id)!.plan!.items[2].status, "in_progress");
+  ok("OpenCode's todo.updated and update_plan (over MCP) both become the chat's task list, stored on the chat for its request");
+
+  const bg = await http("GET", "/background-tasks");
+  const mine = bg.body.jobs.find((j: any) => j.id === job.id);
+  assert.ok(mine && mine.plan && mine.plan.items.length === 3 && mine.runStartedAt);
+  ok("the background list carries each busy chat's task list and when its run started");
+
+  const asked = await http("POST", `/jobs/${job.id}/ask`, { prompt: "what are you doing now?" });
+  assert.equal(asked.status, 202); assert.match(asked.body.id, /^side_/);
+  await seen(() => runner.get(job.id)!.events.some((e: any) => e.type === "side_answer" && e.data.id === asked.body.id));
+  const q = runner.get(job.id)!.events.find((e: any) => e.type === "side_question")!;
+  assert.equal(q.data.text, "what are you doing now?");
+  assert.equal(runner.get(job.id)!.status, "running");
+  ok("a question while it works is taken (202) and answered on the side; the run is not stopped");
+
+  release();
+  const w = await runner.waitUntilSettled(job.id);
+  assert.equal(w.status, "completed"); assert.equal(w.plan!.items.every((i: any) => i.status === "completed"), true);
+  assert.ok(!w.messages.some((m: any) => JSON.stringify(m.content).includes("what are you doing now?")), "the side question never enters the run's conversation");
+  const late = await http("POST", `/jobs/${job.id}/ask`, { prompt: "and now?" });
+  assert.equal(late.status, 409);
+  ok("the list ends all done; the side question stayed out of the conversation; asking on the side when idle is refused (send it normally)");
+}
+
+console.log("\n8) two chats on one site: each knows what the other is doing; the same field changed twice is flagged in both");
+{
+  let releaseA!: () => void;
+  const holdA = new Promise<void>((r) => { releaseA = r; });
+  let systemB = "";
+  oc.setScript(async (s) => {
+    if (/chat A/.test(s.prompt)) {
+      s.todo([{ content: "Change the hero title", status: "in_progress" }]);
+      await s.call("make_change", { kind: "acf.field", target: "field_hero_title", value: "From chat A", reason: "asked" });
+      await holdA; // A is still busy while B works
+      s.say("A done.");
+    } else {
+      systemB = s.system;
+      await s.call("make_change", { kind: "acf.field", target: "field_hero_title", value: "From chat B", reason: "asked" });
+      s.say("B done.");
+    }
+  });
+  const a = runner.create(site.id, "chat A: change the hero title", undefined, [], { approvalMode: "auto", model: MODEL, pageUrl: wpFake.url + "/" });
+  const seen = async (pred: () => boolean) => { for (let i = 0; i < 200 && !pred(); i++) await new Promise((r) => setTimeout(r, 25)); assert.ok(pred()); };
+  await seen(() => (runner.get(a.id)!.changes ?? []).length > 0);
+  const b = runner.create(site.id, "chat B: also change the hero title", undefined, [], { approvalMode: "auto", model: MODEL, pageUrl: wpFake.url + "/" });
+  const wb = await runner.waitUntilSettled(b.id);
+  assert.equal(wb.status, "completed", String(wb.error ?? ""));
+  assert.match(systemB, /OTHER CHATS WORKING ON THIS SITE RIGHT NOW/); assert.match(systemB, /chat A: change the hero title/); assert.match(systemB, /Change the hero title/);
+  ok("a chat that starts while another works on the same site is told what that chat is on and what it changed");
+  const ob: any = wb.events.find((e: any) => e.type === "overlap");
+  assert.ok(ob, "chat B is warned"); assert.equal(ob.data.otherJobId, a.id);
+  await seen(() => runner.get(a.id)!.events.some((e: any) => e.type === "overlap" && e.data.otherJobId === b.id));
+  ok("the same field changed by both chats is flagged in both, naming the other chat");
+  releaseA();
+  const wa = await runner.waitUntilSettled(a.id);
+  assert.equal(wa.status, "completed");
+  assert.deepEqual(runner.othersOnSite(wa), []); ok("once both are done, nothing is reported as running on the site");
 }
 
 console.log(`\nALL GOOD: ${passed} OpenCode checks passed.\n`);

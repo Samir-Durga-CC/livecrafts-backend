@@ -35,8 +35,41 @@ export interface WorkspaceShow {
 
 const SHOT = /^shot_[\w-]+$/;
 
-export function workspaceTools(o: { siteUrl: string; speed?: SpeedRuns | null }) {
+export const PLAN_STATUSES = ["pending", "in_progress", "completed", "cancelled"] as const;
+
+/** A task list as the person sees it: at most 12 short steps, exactly one in progress while working. */
+export function cleanPlan(intro: unknown, items: unknown): { intro?: string; items: { content: string; status: (typeof PLAN_STATUSES)[number] }[] } | null {
+  if (!Array.isArray(items)) return null;
+  const list = items.slice(0, 12).map((it: any) => ({
+    content: String(it?.content ?? "").replace(/\s+/g, " ").trim().slice(0, 90),
+    status: (PLAN_STATUSES as readonly string[]).includes(it?.status) ? it.status : "pending",
+  })).filter((it) => it.content);
+  if (!list.length) return null;
+  const text = typeof intro === "string" ? intro.replace(/\s+/g, " ").trim().slice(0, 160) : "";
+  return { ...(text ? { intro: text } : {}), items: list };
+}
+
+export function workspaceTools(o: { siteUrl: string; speed?: SpeedRuns | null; onProgress?: (event: string, data: Record<string, unknown>) => void }) {
   return {
+    update_plan: tool({
+      description:
+        "Show the person a live task list for this request, pinned in the chat: what you will do, in order, and which step you are on. Use it for any " +
+        "request with 3 or more steps (building a page, a speed fix, several changes, research then a change). First call: the whole list, the first " +
+        "step in_progress, the rest pending, plus `intro` (one short sentence of what you are about to do). Then call it again with the same list each " +
+        "time a step finishes (completed) and the next starts (in_progress). Keep exactly one in_progress while working, none when everything is done. " +
+        "Steps are short imperative phrases (at most ~7 words, no numbering). If the plan changes, send the new whole list. Nothing on the site changes.",
+      inputSchema: z.object({
+        intro: z.string().optional().describe("One short sentence: what you are about to do (shown above the list)."),
+        items: z.array(z.object({ content: z.string(), status: z.enum(PLAN_STATUSES) })).min(1).max(12),
+      }),
+      execute: async (a) => {
+        const plan = cleanPlan(a.intro, a.items);
+        if (!plan) return { ok: false, error: "Give at least one step with some text." };
+        o.onProgress?.("plan", { ...plan, source: "agent" });
+        const left = plan.items.filter((i) => i.status === "pending" || i.status === "in_progress").length;
+        return { ok: true, steps: plan.items.length, left, note: "The list is on the person's screen. Do not repeat it in your text." };
+      },
+    }),
     show_in_workspace: tool({
       description:
         "Put something on the person's screen in the Livecrafts workspace (nothing on the site changes). view: health (the site's health report: speed, plugins, " +

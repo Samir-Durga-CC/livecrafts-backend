@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Icon } from "../icons";
-import { Segmented, Switch, useMediaQuery, useTheme, type ThemePref } from "../components/ui";
+import { Segmented, Switch, toast, useMediaQuery, useTheme, type ThemePref } from "../components/ui";
+import { api, type PluginRelease } from "../api";
 import { ConnectionsSection } from "../components/Connections";
 import { BrowserHostingSection, DesignSection, FullAccessBanner, McpSection, VoiceSection } from "../components/Dialogs";
 import { ModelPicker } from "../components/ModelPicker";
@@ -125,6 +126,7 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
               </ul>
             )}
           </Section>
+          <PluginSection />
         </TabsPanel>
 
         <TabsPanel value="models" className="st-panel"><ConnectionsSection /></TabsPanel>
@@ -160,6 +162,32 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
         </TabsPanel>
       </Tabs>
     </div>
+  );
+}
+
+/** The newest Livecrafts plugin from the update feed: its version, and the zip to upload in WordPress. */
+function PluginSection() {
+  const [rel, setRel] = useState<PluginRelease | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.pluginRelease().then(setRel, (e) => setErr((e as Error).message)); }, []);
+  const download = async () => {
+    setBusy(true);
+    try { const v = await api.downloadPlugin(); toast.success(`Downloaded livecrafts.zip${v ? ` (${v})` : ""}`); }
+    catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Section title="WordPress plugin">
+      <Row label={rel ? `Livecrafts ${rel.version}` : err ? "Livecrafts plugin" : "Checking the newest version…"}
+        hint={err ? `The update feed did not answer: ${err}` : rel
+          ? `Newest on the ${rel.channel} channel${rel.lastUpdated ? `, released ${rel.lastUpdated.slice(0, 10)}` : ""}. Needs WordPress ${rel.requires}+ and PHP ${rel.requiresPhp}+. Install it in WordPress: Plugins › Add New › Upload, and replace the current version.`
+          : "The zip to install on a site."}>
+        <button type="button" className="btn sm" onClick={() => void download()} disabled={busy || (!rel && !err)} data-pending={busy || undefined}>
+          <Icon.Download size={14} />{busy ? "Downloading…" : "Download livecrafts.zip"}
+        </button>
+      </Row>
+    </Section>
   );
 }
 

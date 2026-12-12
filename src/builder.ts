@@ -93,12 +93,41 @@ export function builderTools(bridge: Bridge) {
         } catch (e) { return err(e); }
       },
     }),
+    ...motionTools(bridge),
+  };
+}
+
+const MOTION_CLASSES =
+  "Elements animate by class: lc-reveal (data-lc-from up|down|left|right|zoom|fade, data-lc-delay), lc-stagger (children in turn), lc-split-text " +
+  "(words rise), lc-image-reveal, lc-parallax (data-lc-speed), lc-scrub-scale / lc-scrub-x / lc-scrub-fade, lc-pin > lc-pin-inner > lc-pin-x " +
+  "(horizontal scroll while pinned), lc-marquee (data-lc-speed seconds), lc-counter (numbers count up).";
+
+/**
+ * The Livecrafts motion layer (plugin 1.5+), on EVERY site - not only in build mode: a new section or page designed on
+ * an existing site gets its signature moments from the same classes. motion_status only reads; set_motion changes the
+ * live site for every visitor, so it asks the person first (it is in APPROVAL_REQUIRED through BUILD_TOOLS).
+ */
+export function motionTools(bridge: Bridge) {
+  return {
+    motion_status: tool({
+      description:
+        "Is the Livecrafts scroll-motion layer on for this site, and how strong (subtle | standard | expressive, smooth scrolling)? Read it before you " +
+        "put motion classes in a new section or page: the classes only animate while the layer is on. Needs the Livecrafts plugin 1.5 or newer. " + MOTION_CLASSES,
+      inputSchema: z.object({}),
+      execute: async () => {
+        try { return await bridge.request<any>("GET", "livecrafts/v1/motion"); }
+        catch (e) {
+          const msg = (e as Error).message;
+          return /404|rest_no_route|No route/i.test(msg)
+            ? { ok: false, error: "This site's Livecrafts plugin is older than 1.5, so it has no motion layer. Design without lc-* classes, or ask the person to update the plugin (Settings › Sites › Download livecrafts.zip)." }
+            : { ok: false, error: msg };
+        }
+      },
+    }),
     set_motion: tool({
       description:
         "Switch the Livecrafts scroll-motion layer on or off for the site, and its strength (subtle | standard | expressive) and smooth scrolling. " +
-        "Elements animate by class: lc-reveal (data-lc-from up|down|left|right|zoom|fade, data-lc-delay), lc-stagger (children in turn), lc-split-text " +
-        "(words rise), lc-image-reveal, lc-parallax (data-lc-speed), lc-scrub-scale / lc-scrub-x / lc-scrub-fade, lc-pin > lc-pin-inner > lc-pin-x " +
-        "(horizontal scroll while pinned), lc-marquee (data-lc-speed seconds), lc-counter (numbers count up).",
+        "It changes the live site for every visitor at once, so the person approves it. " + MOTION_CLASSES,
       inputSchema: z.object({ enabled: z.boolean(), level: z.enum(["subtle", "standard", "expressive"]).optional(), smooth: z.boolean().optional() }),
       execute: async (a) => { try { return await bridge.request<any>("POST", "livecrafts/v1/motion", { json: a }); } catch (e) { return err(e); } },
     }),

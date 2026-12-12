@@ -1,0 +1,81 @@
+import { useState } from "react";
+import { api } from "../api";
+import { Icon } from "../icons";
+import type { SpeedRunSummary } from "../speed";
+import type { JobSummary } from "../types";
+import { doingLabel } from "./Messages";
+import { TaskCard, elapsed, useTick } from "./TaskCard";
+import { Badge, EmptyState, SidePanel, toast, usePoll } from "./ui";
+
+/**
+ * Everything running in the background, inspected: each busy chat with its task list, the step it is on, how long it
+ * has been going, and Open / Stop. Refreshes every 2 seconds while open (the list is cheap: unchanged chats are not
+ * re-read on the server).
+ */
+export function BackgroundPanel({ initial, titles, currentJobId, onOpen, onClose }: {
+  initial: { jobs: JobSummary[]; speedRuns: SpeedRunSummary[] };
+  titles: Record<string, string>;
+  currentJobId?: string;
+  onOpen: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [data, setData] = useState(initial);
+  const [stopping, setStopping] = useState<Record<string, boolean>>({});
+  usePoll(() => { api.backgroundTasks().then(setData).catch(() => {}); }, 2000);
+  useTick(true);
+  const name = (j: JobSummary) => titles[j.id] || (j.prompt.length > 60 ? j.prompt.slice(0, 59) + "…" : j.prompt);
+  const stop = async (id: string) => {
+    setStopping((s) => ({ ...s, [id]: true }));
+    try { await api.stop(id); toast("Stopping after the current step"); }
+    catch (e) { toast.error((e as Error).message); setStopping((s) => ({ ...s, [id]: false })); }
+  };
+  const jobs = data.jobs;
+  return (
+    <SidePanel onClose={onClose} title="Background work"
+      description={jobs.length ? `${jobs.length} chat${jobs.length === 1 ? "" : "s"} working${data.speedRuns.length ? `, ${data.speedRuns.length} speed test${data.speedRuns.length === 1 ? "" : "s"}` : ""}. Each runs on its own; you can keep chatting.` : "Nothing is running right now."}>
+      {!jobs.length && !data.speedRuns.length ? (
+        <EmptyState icon={<Icon.Check size={22} />} title="All quiet" description="Chats you start keep working here while you do something else." />
+      ) : (
+        <div className="bgp-list">
+          {jobs.map((j) => {
+            const waiting = j.status === "waiting_approval";
+            const plan = j.plan;
+            const done = plan ? plan.items.filter((i) => i.status === "completed").length : 0;
+            return (
+              <article key={j.id} className="bgp-job" aria-label={name(j)}>
+                <div className="bgp-head">
+                  <span className="bgp-title" title={j.prompt}>{name(j)}</span>
+                  {j.id === currentJobId && <Badge tone="outline">This chat</Badge>}
+                  {waiting ? <Badge tone="warning">Needs you</Badge> : j.status === "queued" ? <Badge tone="outline">Starting</Badge> : <Badge tone="info" dot>Working</Badge>}
+                </div>
+                <div className="bgp-meta">
+                  {j.runStartedAt && <span><Icon.Clock size={12} /> <span className="num">{elapsed(j.runStartedAt)}</span></span>}
+                  {plan && <span className="num">{done}/{plan.items.length} steps</span>}
+                  {j.usage && <span className="num">{Math.round((j.usage.input + j.usage.output) / 1000)}k tokens</span>}
+                  {j.model && <span className="mono">{j.model}</span>}
+                </div>
+                {!waiting && (
+                  <div className="bgp-now">
+                    <span className="spin" aria-hidden="true" />
+                    {j.activity ? <>{doingLabel(j.activity.tool)} <span className="num">· {elapsed(j.activity.since)}</span></> : "Thinking"}
+                  </div>
+                )}
+                {plan && plan.items.length > 0 && <TaskCard plan={plan} live={!waiting} startedAt={plan.updatedAt} compact />}
+                <div className="bgp-actions">
+                  <button type="button" className="btn sm" onClick={() => onOpen(j.id)}>{waiting ? "Review" : "Open"}</button>
+                  {!waiting && <button type="button" className="btn sm ghost" onClick={() => void stop(j.id)} disabled={!!stopping[j.id]}><Icon.Stop size={13} />{stopping[j.id] ? "Stopping…" : "Stop"}</button>}
+                </div>
+              </article>
+            );
+          })}
+          {data.speedRuns.length > 0 && (
+            <article className="bgp-job">
+              <div className="bgp-head"><span className="bgp-title">Speed test{data.speedRuns.length > 1 ? `s (${data.speedRuns.length})` : ""}</span><Badge tone="info" dot>Running</Badge></div>
+              <div className="bgp-now"><span className="spin" aria-hidden="true" />Measuring on phone and desktop</div>
+            </article>
+          )}
+        </div>
+      )}
+    </SidePanel>
+  );
+}

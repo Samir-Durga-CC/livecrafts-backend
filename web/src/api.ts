@@ -44,7 +44,26 @@ export interface TermItem { id: number; name: string; count: number }
 export interface MediaItem { id: number; url: string; full: string; alt: string; title: string }
 export interface SendArgs { prompt: string; fileIds: string[]; /** The project a new session starts in. */ projectId?: string; pageUrl?: string; selectedTarget?: string; approvalMode?: ApprovalMode; model?: string; extraContext?: string; kind?: "new" | "note" | "edit"; /** The person spoke this request: the backend runs it as a voice job. */ voice?: boolean; /** false = the assistant is not offered the layout picker in this conversation. */ layoutPicker?: boolean }
 
+export interface PluginRelease { ok: boolean; version: string; channel: string; lastUpdated: string; requires: string; requiresPhp: string; fileName: string }
+
 export const api = {
+  /** A question while the chat is working: answered on the side; the running request is not interrupted. */
+  askOnTheSide: (jobId: string, prompt: string) => request<{ id: string }>("POST", `/jobs/${jobId}/ask`, { prompt }),
+
+  // ---- the newest Livecrafts plugin on the update feed this backend follows (owners and developers)
+  pluginRelease: () => request<PluginRelease>("GET", "/integrations/plugin"),
+  /** Downloads the zip through the backend (it needs the sign-in) and hands it to the browser as livecrafts.zip. */
+  downloadPlugin: async () => {
+    const res = await fetch("/integrations/plugin/download", { headers: authHeaders() });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new ApiError(res.status, (d as any).error ?? `HTTP ${res.status}`); }
+    const blob = await res.blob();
+    const href = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement("a"), { href, download: "livecrafts.zip" });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 10_000);
+    return res.headers.get("X-Livecrafts-Plugin-Version") ?? "";
+  },
+
   health: () => request<{ ok: boolean; model: string; authRequired: boolean; accounts?: boolean; fullAccess?: boolean; themeWrites?: boolean; allowCli?: boolean; fullAccessSource?: "env" | "saved" | "default" }>("GET", "/health"),
 
   // ---- projects (each with its sessions: the jobs carry their projectId)
@@ -373,6 +392,8 @@ export async function answerEyes(siteId: string, id: string, body: { ok: boolean
   await fetch(`/sites/${siteId}/eyes/${id}`, { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body) }).catch(() => {});
 }
 
+const PLAN_TOOLS = /^(?:mcp__livecrafts__|livecraft_)?(?:update_plan|todowrite|todoread)$/;
+
 /** Raw events -> the list of things the chat draws. */
 export function buildTimeline(events: JobEvent[]): TimelineItem[] {
   const items: TimelineItem[] = [];
@@ -393,8 +414,11 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
         else if (d.text) items.push({ kind: "assistant", seq: e.seq, text: String(d.text) });
         break;
       }
-      case "tool_start": items.push({ kind: "tool", seq: e.seq, tool: String(d.tool), input: d.input, state: "running" }); break;
+      case "tool_start":
+        if (PLAN_TOOLS.test(String(d.tool))) break; // the task list is its own card, not a step
+        items.push({ kind: "tool", seq: e.seq, tool: String(d.tool), input: d.input, state: "running" }); break;
       case "tool_end": {
+        if (PLAN_TOOLS.test(String(d.tool))) break;
         for (let i = items.length - 1; i >= 0; i--) {
           const it = items[i];
           if (it.kind === "tool" && it.tool === d.tool && it.state === "running") { it.state = d.ok ? "ok" : "failed"; it.error = d.error; it.ui = d.ui; it.changeId = d.changeId; break; }
@@ -408,6 +432,22 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
         break;
       }
       case "error": items.push({ kind: "error", seq: e.seq, text: String(d.error ?? "Something went wrong.") }); break;
+      case "plan": {
+        // One card per request: the first list places it, every later update changes it where it is.
+        const requestId = typeof d.requestId === "number" ? d.requestId : 0;
+        const plan = { intro: typeof d.intro === "string" ? d.intro : undefined, items: Array.isArray(d.items) ? d.items : [], source: d.source };
+        const card = items.find((i) => i.kind === "plan" && i.requestId === requestId);
+        if (card && card.kind === "plan") { card.plan = plan; card.updatedAt = e.ts; }
+        else items.push({ kind: "plan", seq: e.seq, requestId, plan, startedAt: e.ts, updatedAt: e.ts });
+        break;
+      }
+      case "overlap": items.push({ kind: "overlap", seq: e.seq, what: String(d.what ?? ""), otherJobId: String(d.otherJobId ?? ""), otherTitle: String(d.otherTitle ?? "another chat"), otherChange: String(d.otherChange ?? "") }); break;
+      case "side_question": items.push({ kind: "side", seq: e.seq, id: String(d.id), question: String(d.text ?? "") }); break;
+      case "side_answer": {
+        const q = items.find((i) => i.kind === "side" && i.id === d.id);
+        if (q && q.kind === "side") { q.answer = d.text ? String(d.text) : undefined; q.error = d.error ? String(d.error) : undefined; }
+        break;
+      }
       case "status": {
         // A job that ended (stopped, failed, interrupted by a server restart) never sends tool_end for the step it was
         // in, so that step would spin forever. Once the job is over, nothing is running any more.

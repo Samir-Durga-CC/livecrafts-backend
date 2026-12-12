@@ -29,7 +29,7 @@ function localShellWorks(): Promise<boolean> {
 }
 import type { Skills } from "./skills.js";
 import { referenceTools, type HouseStyles } from "./houseStyle.js";
-import { builderTools, BUILD_TOOLS } from "./builder.js";
+import { builderTools, BUILD_TOOLS, motionTools } from "./builder.js";
 import { makeComponentTools } from "./componentTools.js";
 import { generateImage, geminiImage, imageEditAvailable, imagesAvailable, type ImageShape, type InputImage } from "./images.js";
 import { chooseTerms } from "./terms.js";
@@ -1511,8 +1511,9 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     }),
   } : {};
 
-  const screenTools = workspaceTools({ siteUrl: extras.siteUrl || bridge.homeUrl, speed: extras.speed });
-  const buildTools = extras.buildTools && !extras.subagentRunner ? builderTools(bridge) : {};
+  const screenTools = workspaceTools({ siteUrl: extras.siteUrl || bridge.homeUrl, speed: extras.speed, onProgress: extras.onProgress });
+  // Motion on every site (new sections and pages get their signature moments too); all build tools only in build mode.
+  const buildTools = extras.buildTools && !extras.subagentRunner ? builderTools(bridge) : !extras.subagentRunner ? motionTools(bridge) : {};
   return inOrder({ ...(extras.extraTools ?? {}), ...buildTools, ...screenTools, ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...healthTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
 }
 

@@ -45,6 +45,8 @@ export interface OpenCodeRun {
   startHost?: StartOpenCodeHost;
   onTextDelta?: (text: string) => void;
   onLog?: (level: "info" | "warn" | "error", message: string) => void;
+  /** OpenCode's todo list changed (its todowrite tool): the whole list, as OpenCode has it. */
+  onPlan?: (items: { content: string; status: string }[]) => void;
   /** Once per finished model message: its tokens. */
   onUsage?: (u: { input: number; output: number; cacheRead: number; cacheWrite: number; model: string }) => void;
 }
@@ -120,6 +122,8 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
         if (part.type === "text") textParts.set(part.id, { messageID: part.messageID, text: String(part.text ?? ""), synthetic: part.synthetic });
       } else if (e.type === "message.part.delta") {
         if (p.field === "text" && partKind.get(p.partID) !== "tool" && role.get(p.messageID) !== "user") r.onTextDelta?.(String(p.delta ?? ""));
+      } else if (e.type === "todo.updated") {
+        if (Array.isArray(p.todos)) r.onPlan?.(p.todos.map((t: any) => ({ content: String(t?.content ?? ""), status: String(t?.status ?? "pending") })));
       } else if (e.type === "permission.asked") {
         // Nothing should ask: our tools are allowed (the backend gate decides), everything else is off.
         r.onLog?.("warn", `OpenCode asked for "${p.permission}" - refused (only Livecraft's tools are allowed, and the backend decides on those).`);

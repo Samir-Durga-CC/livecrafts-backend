@@ -15,8 +15,14 @@ import type { Config } from "@opencode-ai/sdk/v2/client";
 /** OpenCode's built-in tools / permissions. All off: OpenCode must not touch the backend's machine. */
 export const OPENCODE_BUILTINS = [
   "bash", "read", "edit", "write", "patch", "multiedit", "glob", "grep", "list", "lsp", "webfetch", "websearch", "codesearch",
-  "todowrite", "todoread", "question", "skill", "external_directory",
+  "question", "skill", "external_directory",
 ] as const;
+
+/**
+ * OpenCode's own task list (todowrite / todoread). On: it only keeps a list in the session - no file, no shell, nothing
+ * on the machine - and its `todo.updated` events become the chat's task list card (engine.ts onPlan).
+ */
+export const OPENCODE_PLAN_TOOLS = ["todowrite", "todoread"] as const;
 
 /** The MCP server name inside OpenCode; its tools show up as `livecraft_<tool>`. */
 export const MCP_NAME = "livecraft";
@@ -52,8 +58,8 @@ export function openCodeConfig(o: {
     lsp: false,
     instructions: [],
     mcp: { [MCP_NAME]: { type: "remote", url: o.mcpUrl, headers: o.mcpHeaders, oauth: false, enabled: true } },
-    tools: { ...off, task: !!o.subagents, [`${MCP_NAME}_*`]: true },
-    permission: { ...deny, task: o.subagents ? "allow" : "deny", doom_loop: "deny", [`${MCP_NAME}_*`]: "allow" },
+    tools: { ...off, ...Object.fromEntries(OPENCODE_PLAN_TOOLS.map((t) => [t, true])), task: !!o.subagents, [`${MCP_NAME}_*`]: true },
+    permission: { ...deny, ...Object.fromEntries(OPENCODE_PLAN_TOOLS.map((t) => [t, "allow" as const])), task: o.subagents ? "allow" : "deny", doom_loop: "deny", [`${MCP_NAME}_*`]: "allow" },
     ...(Object.keys(provider).length ? { provider } : {}),
   } as Config;
 }

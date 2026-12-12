@@ -35,6 +35,7 @@ export const Icon = {
   Speaker: (p: P) => svg(<><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></>, p),
   SpeakerOff: (p: P) => svg(<><path d="M11 5 6 9H3v6h3l5 4z" /><path d="m16 9 5 6M21 9l-5 6" /></>, p),
   Upload: (p: P) => svg(<path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M16 8l-4-4-4 4M12 4v12" />, p),
+  Download: (p: P) => svg(<path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M8 12l4 4 4-4M12 16V4" />, p),
   Clip: (p: P) => svg(<path d="M21.4 11.6 12.2 20.8a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" />, p),
   Image: (p: P) => svg(<><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m21 15-5-5L5 21" /></>, p),
   Sparkle: (p: P) => svg(<><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 15l.7 2.1L22 18l-2.3.9L19 21l-.7-2.1L16 18l2.3-.9z" /></>, p),

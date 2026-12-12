@@ -98,19 +98,74 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   const DevIcon = DEVICE_ICON[device];
   const host = origin.replace(/^https?:\/\//, "");
   const pageComments = comments.filter((c) => c.url === full && c.device === device);
+  const back = () => { setHist((h) => ({ ...h, at: Math.max(0, h.at - 1) })); setStamp(Date.now()); };
+  const forward = () => { setHist((h) => ({ ...h, at: Math.min(h.list.length - 1, h.at + 1) })); setStamp(Date.now()); };
+  const openTab = () => window.open(src === "about:blank" ? full : src, "_blank", "noopener");
+  // A narrow panel keeps only the address; everything else goes into one menu.
+  const compact = boxW < 520;
+
+  const deviceAndView = (
+    <>
+      <MenuGroup>
+        <MenuGroupLabel>Device</MenuGroupLabel>
+        <MenuRadioGroup value={device} onValueChange={(v) => onDevice(v as Device)}>
+          {(Object.keys(WIDTH) as Device[]).map((d) => { const I = DEVICE_ICON[d]; return <MenuRadioItem key={d} value={d}><I size={15} />{DEVICE_LABEL[d]} <span className="menu-aside num">{WIDTH[d]}px</span><MenuItemIndicator /></MenuRadioItem>; })}
+        </MenuRadioGroup>
+      </MenuGroup>
+      <MenuSeparator />
+      <MenuGroup>
+        <MenuGroupLabel>View</MenuGroupLabel>
+        <MenuRadioGroup value={view} onValueChange={(v) => setView(v as "draft" | "live")}>
+          <MenuRadioItem value="draft"><Icon.Edit size={15} />Draft, with your changes<MenuItemIndicator /></MenuRadioItem>
+          <MenuRadioItem value="live"><Icon.Globe size={15} />Live, what visitors see<MenuItemIndicator /></MenuRadioItem>
+        </MenuRadioGroup>
+      </MenuGroup>
+    </>
+  );
+  const moreItems = (
+    <>
+      <MenuItem onSelect={() => { void navigator.clipboard?.writeText(full).then(() => toast("Address copied")); }}><Icon.Copy size={15} />Copy page address</MenuItem>
+      <MenuItem onSelect={() => go("/")}><Icon.Home size={15} />Home page</MenuItem>
+      <MenuItem onSelect={() => window.open(origin + "/wp-admin/", "_blank", "noopener")}><Icon.External size={15} />Open wp-admin</MenuItem>
+    </>
+  );
+
+  const compactStrip = (
+        <div className="strip compact" role="toolbar" aria-label="Browser controls">
+          <form className="strip-url" onSubmit={(e) => { e.preventDefault(); go(draftPath.trim() || "/"); }}>
+            <span className={cx("strip-view", view)} title={view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>{view === "draft" ? "Draft" : "Live"}</span>
+            <input value={draftPath} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
+          </form>
+          <Menu>
+            <MenuTrigger className={cx("strip-btn", commenting && "on")} aria-label="Browser controls menu"><Icon.Menu size={17} />{pageComments.length > 0 && <span className="strip-count num">{pageComments.length}</span>}</MenuTrigger>
+            <MenuContent side="bottom" align="end" sideOffset={6}>
+              <MenuItem disabled={hist.at === 0} onSelect={back}><Icon.ChevronLeft size={15} />Back</MenuItem>
+              <MenuItem disabled={hist.at >= hist.list.length - 1} onSelect={forward}><Icon.ChevronRight size={15} />Forward</MenuItem>
+              <MenuItem onSelect={() => setStamp(Date.now())}><Icon.Retry size={15} />Reload</MenuItem>
+              <MenuItem onSelect={openTab}><Icon.External size={15} />Open in a new tab</MenuItem>
+              <MenuItem onSelect={() => onCommenting(!commenting)}><Icon.Cursor size={15} />{commenting ? "Stop commenting" : "Comment on an element"}</MenuItem>
+              <MenuItem onSelect={onToggleBrowserOnly}><Icon.Sidebar size={15} />{browserOnly ? "Show the chat" : "Browser only"}</MenuItem>
+              <MenuSeparator />
+              {deviceAndView}
+              <MenuSeparator />
+              {moreItems}
+            </MenuContent>
+          </Menu>
+        </div>
+  );
 
   return (
     <div className="pv2">
-      <div className="strip" role="toolbar" aria-label="Browser controls">
-        <Tip content="Back"><button type="button" className="strip-btn" aria-label="Back" disabled={hist.at === 0} onClick={() => { setHist((h) => ({ ...h, at: Math.max(0, h.at - 1) })); setStamp(Date.now()); }}><Icon.ChevronLeft size={17} /></button></Tip>
-        <Tip content="Forward"><button type="button" className="strip-btn" aria-label="Forward" disabled={hist.at >= hist.list.length - 1} onClick={() => { setHist((h) => ({ ...h, at: Math.min(h.list.length - 1, h.at + 1) })); setStamp(Date.now()); }}><Icon.ChevronRight size={17} /></button></Tip>
+      {compact ? compactStrip : <div className="strip" role="toolbar" aria-label="Browser controls">
+        <Tip content="Back"><button type="button" className="strip-btn" aria-label="Back" disabled={hist.at === 0} onClick={back}><Icon.ChevronLeft size={17} /></button></Tip>
+        <Tip content="Forward"><button type="button" className="strip-btn" aria-label="Forward" disabled={hist.at >= hist.list.length - 1} onClick={forward}><Icon.ChevronRight size={17} /></button></Tip>
         <Tip content="Reload"><button type="button" className="strip-btn" aria-label="Reload" onClick={() => setStamp(Date.now())}><Icon.Retry size={15} /></button></Tip>
         <form className="strip-url" onSubmit={(e) => { e.preventDefault(); go(draftPath.trim() || "/"); }}>
           <span className="strip-host" title={view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>
             <span className={cx("strip-view", view)}>{view === "draft" ? "Draft" : "Live"}</span>{host}
           </span>
           <input value={draftPath} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
-          <Tip content="Open in a new tab"><button type="button" className="strip-in" aria-label="Open in a new tab" onClick={() => window.open(src === "about:blank" ? full : src, "_blank", "noopener")}><Icon.External size={14} /></button></Tip>
+          <Tip content="Open in a new tab"><button type="button" className="strip-in" aria-label="Open in a new tab" onClick={openTab}><Icon.External size={14} /></button></Tip>
         </form>
         <Tip content={commenting ? "Stop commenting (C)" : "Comment on an element (C)"}>
           <button type="button" className={cx("strip-btn", commenting && "on")} aria-pressed={commenting} aria-label="Comment on an element" onClick={() => onCommenting(!commenting)}>
@@ -119,35 +174,16 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
         </Tip>
         <Menu>
           <Tip content={`${DEVICE_LABEL[device]}, ${view === "draft" ? "draft" : "live"}`}><MenuTrigger className="strip-btn" aria-label="Device and view"><DevIcon size={16} /></MenuTrigger></Tip>
-          <MenuContent side="bottom" align="end" sideOffset={6}>
-            <MenuGroup>
-              <MenuGroupLabel>Device</MenuGroupLabel>
-              <MenuRadioGroup value={device} onValueChange={(v) => onDevice(v as Device)}>
-                {(Object.keys(WIDTH) as Device[]).map((d) => { const I = DEVICE_ICON[d]; return <MenuRadioItem key={d} value={d}><I size={15} />{DEVICE_LABEL[d]} <span className="menu-aside num">{WIDTH[d]}px</span><MenuItemIndicator /></MenuRadioItem>; })}
-              </MenuRadioGroup>
-            </MenuGroup>
-            <MenuSeparator />
-            <MenuGroup>
-              <MenuGroupLabel>View</MenuGroupLabel>
-              <MenuRadioGroup value={view} onValueChange={(v) => setView(v as "draft" | "live")}>
-                <MenuRadioItem value="draft"><Icon.Edit size={15} />Draft, with your changes<MenuItemIndicator /></MenuRadioItem>
-                <MenuRadioItem value="live"><Icon.Globe size={15} />Live, what visitors see<MenuItemIndicator /></MenuRadioItem>
-              </MenuRadioGroup>
-            </MenuGroup>
-          </MenuContent>
+          <MenuContent side="bottom" align="end" sideOffset={6}>{deviceAndView}</MenuContent>
         </Menu>
         <Tip content={browserOnly ? "Show the chat" : "Browser only"}>
           <button type="button" className={cx("strip-btn", browserOnly && "on")} aria-pressed={browserOnly} aria-label={browserOnly ? "Show the chat" : "Browser only"} onClick={onToggleBrowserOnly}><Icon.Sidebar size={16} /></button>
         </Tip>
         <Menu>
           <MenuTrigger className="strip-btn" aria-label="More"><Icon.More size={16} /></MenuTrigger>
-          <MenuContent side="bottom" align="end" sideOffset={6}>
-            <MenuItem onSelect={() => { void navigator.clipboard?.writeText(full).then(() => toast("Address copied")); }}><Icon.Copy size={15} />Copy page address</MenuItem>
-            <MenuItem onSelect={() => go("/")}><Icon.Home size={15} />Home page</MenuItem>
-            <MenuItem onSelect={() => window.open(origin + "/wp-admin/", "_blank", "noopener")}><Icon.External size={15} />Open wp-admin</MenuItem>
-          </MenuContent>
+          <MenuContent side="bottom" align="end" sideOffset={6}>{moreItems}</MenuContent>
         </Menu>
-      </div>
+      </div>}
 
       {flash && !commenting && <div className="pv2-flash" role="status"><Icon.Check size={13} /> Change applied, preview reloaded</div>}
       {tokenErr && view === "draft" && !commenting && <div className="pv2-note" role="status"><Icon.Info size={13} /> The draft view needs Livecrafts 0.10 or newer; showing the live page.</div>}

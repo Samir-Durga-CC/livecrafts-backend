@@ -784,7 +784,9 @@ const CURSOR_OVERLAY_SCRIPT = `(() => {
     (document.head || document.documentElement).appendChild(style);
     const root = document.createElement("div");
     root.id = "__lc_cursor_root";
-    root.innerHTML = '<div id="__lc_hover_box"></div><div id="__lc_cursor_dot"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="#7c86ff" stroke="#ffffff" stroke-width="1.8" d="M4 2l15 9-6.5 1.8L10 19z"/></svg></div><div id="__lc_cursor_label"></div>';
+    // Only the target highlight and the click ripple live in the page. The cursor itself (arrow + label) is drawn
+    // once, by the app over the live picture; an in-page arrow too made two cursors.
+    root.innerHTML = '<div id="__lc_hover_box"></div>';
     document.body.appendChild(root);
   };
   document.addEventListener("DOMContentLoaded", ensure);
@@ -838,7 +840,8 @@ async function ensureScreencast(sessionKey: string) {
   if (!sc?.start) return;
   let lastEmit = 0;
   try {
-    sess.actionsDisp = await sc.showActions?.({ cursor: "pointer", duration: 600, fontSize: 16, position: "bottom-right" }).catch(() => null);
+    // No Playwright showActions here: it paints its own pointer into the frames, and the app already draws the one
+    // cursor the person sees (BrowserPane / LiveBrowserPane). Two cursors on one picture looked broken.
     sess.screencastDisp = await sc.start({
       size: { width: 1280, height: 800 },
       quality: 68,

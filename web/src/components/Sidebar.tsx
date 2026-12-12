@@ -206,17 +206,7 @@ export function Sidebar(p: SidebarProps) {
       </>}
       {folded && <span className="grow" />}
 
-      {!folded && <div className={`safe-row ${p.fullAccess ? "full-access" : ""}`} title={p.fullAccess ? "Full-Access Mode: autonomous posts, pages, plugins, theme/plugin files, WP-CLI & shell CLI unlocked for owner sessions." : "Safe mode: every change waits for your approval and restricts server/plugin file writes."}>
-        <span className="safe-ico">{p.fullAccess ? <Icon.Sparkle size={14} /> : <Icon.Shield size={14} />}</span>
-        <strong>{p.fullAccess ? "Full access" : "Safe mode on"}</strong>
-        <span className="grow" />
-        {!client && (!acc || acc.role === "owner") && p.onToggleFullAccess && p.fullAccessSource !== "env" && (
-          <button className="safe-link" onClick={() => p.onToggleFullAccess?.(!p.fullAccess)} title={p.fullAccess ? "Return to Safe Mode" : "Disable Safe Mode & unlock Full-Access Mode"}>
-            {p.fullAccess ? "Safe mode" : "Unlock"}
-          </button>
-        )}
-        {p.site && !client && <button className="safe-link" onClick={p.onIntegrations} title={p.site.hosting ? "Theme files are linked (Hostinger)" : "Connect Hostinger so the assistant can edit theme files"}>{p.site.hosting ? <><Icon.Check size={12} /> Files</> : <><Icon.Plug size={12} /> Files</>}</button>}
-      </div>}
+      {/* Full access / safe mode and the Hostinger file link live in Settings (Access, Browser and hosting). */}
 
       {p.onSettings && <div className="nav nav-foot">{navEntry({ key: "settings", label: "Settings", icon: <Icon.Settings size={17} />, on: p.settingsOn, onClick: p.onSettings })}</div>}
 

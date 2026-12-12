@@ -6,6 +6,13 @@ import { LayoutPicker } from "./LayoutPicker";
 import type { SubagentRun, TimelineItem } from "../types";
 import { toBlocks, type ToolItem } from "../util";
 import { Markdown } from "./Markdown";
+import { TaskCard } from "./TaskCard";
+
+/** What a running tool is doing, in words ("Taking a screenshot"), for the task list's footer. */
+export function doingLabel(tool: string): string {
+  const t = cleanToolName(tool).replace(/^livecraft_/, "");
+  return DOING[t] ?? t.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
 
 const DOING: Record<string, string> = {
   get_page_map: "Reading the page", read_target: "Checking a stored value", find_text: "Searching the database",
@@ -485,8 +492,21 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
     }
     return null;
   })();
+  // The current request's task list, while it is being worked on: pinned at the bottom with the step it is on, instead
+  // of scrolling away above the steps. Older requests keep their (finished) list where it appeared.
+  const lastRequest = lastUser?.kind === "user" ? lastUser.requestId : undefined;
+  const livePlan = (() => {
+    if (!working) return null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "plan") return lastRequest === undefined || it.requestId === lastRequest ? it : null;
+      if (it.kind === "user" && !it.text.startsWith("📝") && !it.text.startsWith("✏️")) return null;
+    }
+    return null;
+  })();
+  const runningTool = [...items].reverse().find((i): i is ToolItem => i.kind === "tool" && i.state === "running");
   // "Thinking" only while the model is busy and nothing new is on screen yet (no text streaming, no step running).
-  const thinking = working && !toolRunning && last?.kind !== "assistant";
+  const thinking = working && !toolRunning && last?.kind !== "assistant" && !livePlan;
   const size = items.reduce((n, i) => n + (i.kind === "assistant" ? i.text.length : 1), 0);
 
   // Jump instantly: with smooth scrolling the scroll events fired mid-animation look like "the reader scrolled up".
@@ -579,8 +599,33 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
             case "steps": return <Activity key={b.key} items={b.items} onOpen={onOpen} onDeploy={onDeploy} onBrowser={onBrowser} subagents={subagents} />;
             case "approval": return <Approval key={b.key} item={b.item} busy={busy} onBrowser={onBrowser} onAnswer={(a, r) => onAnswer(b.item.approvalId, a, r)} />;
             case "error": return <div key={b.key} className="banner error">{b.item.text}</div>;
+            case "plan":
+              if (b.item === livePlan) return null; // drawn pinned below
+              return <div key={b.key} className="turn bot"><TaskCard plan={b.item.plan} live={false} startedAt={b.item.startedAt} compact /></div>;
+            case "overlap":
+              return (
+                <div key={b.key} className="overlap-note" role="note">
+                  <Icon.Alert size={14} />
+                  <span><b>Another chat changed the same thing.</b> “{b.item.otherTitle}” also changed {b.item.otherChange || "this"}. The later save is on the site; both are in Review changes, so either can be undone.</span>
+                  <a className="btn ghost sm" href={`?job=${b.item.otherJobId}`}>Open that chat</a>
+                </div>
+              );
+            case "side":
+              return (
+                <div key={b.key} className="side-qa" role="group" aria-label="Asked while working">
+                  <div className="side-q"><span className="side-tag">Asked while working</span>{b.item.question}</div>
+                  <div className={b.item.error ? "side-a error" : "side-a"}>
+                    {b.item.error ?? (b.item.answer !== undefined ? <Markdown text={b.item.answer} /> : <span className="shimmer">Answering on the side…</span>)}
+                  </div>
+                </div>
+              );
           }
         })}
+        {livePlan && (
+          <div className="turn bot tc-pin">
+            <TaskCard plan={livePlan.plan} live startedAt={livePlan.startedAt} activity={runningTool ? doingLabel(runningTool.tool) : undefined} />
+          </div>
+        )}
         {asking && onAsk && <AskForm intro={asking.intro} questions={asking.questions} busy={busy} onSend={onAsk} onTouch={onAskTouch} />}
         {picking && onAsk && siteId && (
           <LayoutPicker siteId={siteId} template={picking.template} intro={picking.intro} only={picking.only} busy={busy}
