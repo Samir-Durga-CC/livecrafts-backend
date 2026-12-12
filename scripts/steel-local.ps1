@@ -60,7 +60,12 @@ $key = (Get-Content $keyFile -Raw).Trim()
 $exists = docker ps -a --filter "name=^livecraft-steel$" --format "{{.Names}}"
 if (-not $exists) {
   Write-Host "Starting a new Steel container (the first image download is about 1.5 GB)..."
-  docker run -d --name livecraft-steel --restart unless-stopped -p 127.0.0.1:3000:3000 --shm-size=1g $Image | Out-Null
+  # Our own start command, not the image's entrypoint.sh: the image published on 2026-12-11 shipped that script
+  # EMPTY, so the container started, did nothing and exited (restarting forever, no logs). This does what it should:
+  # a virtual display for Chromium, then the API on 0.0.0.0:3000 inside the container.
+  $start = 'rm -f /tmp/.X10-lock; Xvfb :10 -screen 0 1920x1080x24 -nolisten tcp >/dev/null 2>&1 & cd /app/api && exec node ./build/index.js'
+  docker run -d --name livecraft-steel --restart unless-stopped -p 127.0.0.1:3000:3000 --shm-size=1g `
+    -e HOST=0.0.0.0 -e PORT=3000 --entrypoint /usr/bin/tini $Image -- sh -c $start | Out-Null
 } else {
   docker start livecraft-steel | Out-Null
 }
@@ -73,9 +78,13 @@ Write-Host "Steel is up on http://127.0.0.1:3000"
 
 # ---- 3. the gate and the tunnel (restarted, so a stale ngrok address never lingers)
 Stop-Ours
+# Port 3110, and ngrok pointed at 127.0.0.1 by number: "localhost" resolves to IPv6 [::1] first, and on this
+# machine another dev server (Next.js) answers [::]:3100, so the tunnel reached that app instead of the gate.
+$gatePort = 3110
+$env:STEEL_GATE_PORT = "$gatePort"
 $gate = Start-Process node -ArgumentList "`"$root\scripts\steel-gate.mjs`"" -WorkingDirectory $root -WindowStyle Hidden -PassThru `
   -RedirectStandardOutput (Join-Path $state "gate.log") -RedirectStandardError (Join-Path $state "gate.err.log")
-$ngrok = Start-Process ngrok -ArgumentList "http", "3100", "--log", "stdout" -WindowStyle Hidden -PassThru `
+$ngrok = Start-Process ngrok -ArgumentList "http", "http://127.0.0.1:$gatePort", "--log", "stdout" -WindowStyle Hidden -PassThru `
   -RedirectStandardOutput (Join-Path $state "ngrok.log") -RedirectStandardError (Join-Path $state "ngrok.err.log")
 @{ gate = $gate.Id; ngrok = $ngrok.Id } | ConvertTo-Json | Set-Content $pidFile -Encoding UTF8
 
@@ -87,10 +96,13 @@ for ($i = 0; $i -lt 30 -and -not $public; $i++) {
 if (-not $public) { throw "ngrok did not report a public address. See $state\ngrok.log (is your ngrok authtoken set? ngrok config add-authtoken ...)" }
 
 # ---- check the whole path from outside, with the key (and without it: must be refused)
-$h = @{ "Steel-Api-Key" = $key }
-try { Invoke-RestMethod -TimeoutSec 15 -Headers $h "$public/v1/sessions" | Out-Null } catch { throw "Steel is not reachable through $public with the key: $($_.Exception.Message)" }
+# A non-browser User-Agent and ngrok-skip-browser-warning: otherwise ngrok's free plan answers with its own warning
+# page (status 200), which made the "without the key" check look like the gate had let it through.
+$plain = @{ "ngrok-skip-browser-warning" = "1" }
+$h = @{ "ngrok-skip-browser-warning" = "1"; "Steel-Api-Key" = $key }
+try { Invoke-RestMethod -TimeoutSec 15 -UserAgent "livecrafts-check" -Headers $h "$public/v1/sessions" | Out-Null } catch { throw "Steel is not reachable through $public with the key: $($_.Exception.Message)" }
 $refused = $false
-try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "$public/v1/sessions" | Out-Null } catch { $refused = $true }
+try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -UserAgent "livecrafts-check" -Headers $plain "$public/v1/sessions" | Out-Null } catch { $refused = ($_.Exception.Response.StatusCode.value__ -eq 401) }
 if (-not $refused) { throw "The gate let a request without the key through. Stop and check scripts/steel-gate.mjs." }
 
 Write-Host ""
