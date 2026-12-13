@@ -73,8 +73,22 @@
 - Deploy: `git archive` zip → `hosting_deploy` (nodejs, Node 22, build script `build`, entry `server.js`). The upload
   sometimes fails with a TUS 404: just retry. Never deploy `.env` or `data/`. Two server processes run, each with
   its own browser and Steel session.
-- Model keys: staging has **no OPENAI/Anthropic key**. Chats work only while Samir's computer is connected through
-  the "Your computer" connector (Claude CLI, his subscription). Customer-facing jobs need an API key.
+- Deploys come from GitHub Actions on every push to `staging` (`.github/workflows/deploy.yml`: typecheck, web build,
+  `npm test`, then `tools/deploy-hostinger.mjs`). A red test blocks the deploy: check
+  `https://github.com/Samir-Durga-CC/livecrafts-backend/actions` after a push.
+- **Staging settings (2026-12-13), all saved on the server** in `LC_DATA_DIR/secrets.json`
+  (`/home/u815763759/livecrafts-staging-data`, never touched by a deploy), so any device only needs a browser:
+  OpenAI key (Settings › Models), Steel = Railway URL + key (Settings › Browser, hosting, speed), and the OpenCode
+  sandbox settings: Railway account/workspace token (kind `account`), environment `40084a0a-1663-47a6-a14b-b5db48e1866d`,
+  public address `https://livecrafts-staging.project-in-progress.com`. Set or re-set them from a dev machine with
+  `node --env-file=.env --import tsx scripts/configure-staging.mts [token-file]` (reads the admin token from
+  `data/hosted-staging.txt`, the Steel key from `~/.config/livecrafts/steel-gate.key`, OpenAI from `.env`; prints no
+  secret). `PUT /integrations/shell-sandbox` is the route; it answers whether Railway accepts the token.
+- Only on Samir's main PC (git-ignored, never on GitHub): `.env`, `data/hosted-staging.txt`, `data/secrets.json`
+  (Hostinger token), `~/.config/livecrafts/steel-gate.key`, `~/.config/livecrafts/railway-project.token`. Another
+  device can USE staging without them; to deploy or reconfigure from it, copy them over privately.
+- Railway tokens: only a person can create one (railway.com/account/tokens, workspace "Samir Durga's Projects");
+  the CLI and API refuse. The project-token page under project settings did not offer a Create button.
 
 ### B. Browser: Steel (`src/browser.ts`, `src/steel.ts`, `scripts/steel-gate.mjs`)
 - One shared Steel session (`shared-browser`) per backend process, created **on demand** (not at startup) and

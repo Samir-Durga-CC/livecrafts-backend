@@ -3,7 +3,25 @@
 Read this first when you pick up work in this repo (another agent, another session, or a person). Update it at the end of
 every session: what changed, what is verified, what is left. Keep it short and factual; details belong in commits.
 
-_Last updated: 2026-12-12 (on `staging`, see "Session 2026-12-12" below; older sections are from 2026-12-10/11)._
+_Last updated: 2026-12-13 (on `staging`, see "Staging now" just below and "Session 2026-12-12"; older sections are from 2026-12-10/11)._
+
+## Staging now (2026-12-13) — start here on any device
+
+- **URL:** https://livecrafts-staging.project-in-progress.com — deployed by GitHub Actions on every push to `staging`
+  (tests must pass). Last deployed commit: `cdac2b6` or later on `staging`.
+- **Configured on the server** (saved in its data folder, survives deploys): OpenAI key, Steel on Railway
+  (`https://steel-production-27476c4f.up.railway.app`, connected), Railway sandboxes (account token, environment
+  `40084a0a-…`), public address. Nothing on a laptop has to be running.
+- **To test OpenCode's own agent:** new chat → model picker → **OpenCode (sandbox) › gpt-5.4-mini** → ask for two
+  parallel subagents (bash + browser). Expect ~2 min before the first tool call (known, not investigated). The Browser
+  panel shows OpenCode's browser; if it stays empty, reload (two server processes, see Known limits in the
+  2026-12-13 entry below).
+- **Proof scripts** (dev machine, not the server): `npm run proof` (4 parts) — details in the 2026-12-13 entries.
+- **Secrets live only on Samir's main PC** (git-ignored): `.env`, `data/hosted-staging.txt`, `data/secrets.json`,
+  `~/.config/livecrafts/{steel-gate.key,railway-project.token}`. See `docs/architecture.md` §4.A. The Railway token
+  was shown in a chat screenshot on 2026-12-13: replace it after testing (railway.com/account/tokens, then
+  `scripts/configure-staging.mts <token-file>`).
+- **CI note:** deploys were red from `4b541c5` to `b1a2bbe` (human-cursor timing on Linux), fixed in `b1a2bbe`.
 
 ## What this project is
 
@@ -183,7 +201,8 @@ when no Chrome/Edge is installed — say so if that happens.
   browser via Steel, frames to the pane, all model calls via the relay). Known: ~2 min before the first tool call
   (not investigated); pane and relay must be in the same server process (Hostinger runs two); `--isolated` gives each
   chat its own context but the CDP relay passes every command (a chat could in theory reach another chat's pages).
-  To switch on staging: `LC_PUBLIC_URL`, `LC_RAILWAY_TOKEN` (+ `_KIND`, `LC_RAILWAY_ENVIRONMENT_ID`), OpenAI key, Steel URL+key.
+  Switched on for staging the same day (settings saved on the server, see "Staging now"); env vars
+  `LC_PUBLIC_URL`, `LC_RAILWAY_TOKEN`, `LC_RAILWAY_TOKEN_KIND`, `LC_RAILWAY_ENVIRONMENT_ID` still win if set.
 - Steel locally (end of 2026-12-12, all stopped on Samir's request; superseded by Railway):
   - Docker's disk moved to `D:\DockerDesktopWSL` (old C: copy deleted, C: ~17 GB free). Startup crashes were stale
     socket files (`Docker\run\dockerInference`, `docker-secrets-engine\engine.sock`) left by force-closing Docker:
