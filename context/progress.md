@@ -23,6 +23,25 @@ _Last updated: 2026-12-13 (on `staging`, see "Staging now" just below and "Sessi
   `scripts/configure-staging.mts <token-file>`).
 - **CI note:** deploys were red from `4b541c5` to `b1a2bbe` (human-cursor timing on Linux), fixed in `b1a2bbe`.
 
+## Session 2026-12-13 (late): design engine + Autopilot backend (on `staging`)
+
+- `src/design/`: DESIGN.md → tokens → theme.json, token/CSS linter (`tokens.ts`); 9 section primitives with typed
+  slots and motion presets on the plugin's lc-* classes (`sections.ts`); page plan validate/render/block round-trip/
+  structure (`plan.ts`); T0–T6 check pipeline, probes return violations only, images only for changed crops
+  (`checks.ts`). Test `test/design.ts` (30).
+- `src/autopilot.ts` + `src/autopilotRoutes.ts`: routines (kind, sites, daily/weekly/monthly, autonomy
+  report|ask|auto-safe, escalate), run as board tasks labelled `autopilot`, minute tick; needs-you (approvals,
+  escalations with P1–P3), daily digest (subject/text/html). Routes `/autopilot*`, `/design/*`. Test `test/autopilot.ts`.
+- **Not done (Samir's token limit ran out):**
+  1. Web screens for Autopilot (Home "needs you", Routines editor, Activity, support Queue/Ticket): designs are in
+     Stitch project "Livecrafts – Product map (12 screens)"; API above is ready.
+  2. Sending the digest by email (needs a mail provider: Hostinger Mail API token or Resend); now only built.
+  3. An agent tool `build_page_from_plan` (validate → render → save draft → runPipeline) and the plan catalog in the
+     cached prompt; real `CheckDeps` on Steel/Playwright (evaluate, odiff diff, Haiku crop judge).
+  4. Stitch: missing screens (approval email, daily digest email, per-site autonomy page); remove duplicate variants.
+  5. Research: teaching the agent golden-quality templates (evals on golden pages, few-shot from the section library).
+  Report: `D:/Hackathon/reports/Token efficient WordPress design agent.md`.
+
 ## What this project is
 
 Livecraft is a SaaS that edits customers' WordPress sites with an AI agent. Two repos:

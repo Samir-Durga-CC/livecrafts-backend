@@ -40,6 +40,7 @@ import { AUTH_PUBLIC_ROUTES, CLIENT_EXTRA_ROUTES, handleAccountRoutes } from "./
 import { handleProjectRoutes } from "./projectRoutes.js";
 import { handleDocumentRoutes } from "./documentRoutes.js";
 import { handleBoardRoutes } from "./boardRoutes.js";
+import { handleAutopilotRoutes } from "./autopilotRoutes.js";
 import { board } from "./board.js";
 import { documents, extractText } from "./documents.js";
 import { defaultProjectId, projects } from "./projects.js";
@@ -266,7 +267,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     try {
       // The model relay for OpenCode in a sandbox: its own pass check, nothing else of the API.
       if (url.pathname.startsWith(LLM_RELAY_PREFIX)) { await handleLlmRelay(req, res, url); return; }
-      const isApi = /^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"; // "/admin" itself is the page
+      const isApi = /^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"; // "/admin" itself is the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
       // Who is calling: the chat in the WordPress widget (signed per-person token, only its own site) or the app / admin.
       let caller: Caller = { via: "admin" };
@@ -377,6 +378,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       if (await handleProjectRoutes(rc)) return;
       if (await handleDocumentRoutes(rc)) return;
       if (await handleBoardRoutes(rc)) return;
+      if (await handleAutopilotRoutes(rc)) return;
 
       // ---- sites
       // ---- the workspace's Comment mode: a full-page picture of a page and where its elements are on it

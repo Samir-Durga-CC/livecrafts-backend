@@ -1,0 +1,59 @@
+import type { RouteContext } from "./adminRoutes.js";
+import { jiraOwner } from "./adminRoutes.js";
+import { isStaff } from "./auth.js";
+import { autopilot, AutopilotError, buildDigest, KINDS, needsYou } from "./autopilot.js";
+import { board } from "./board.js";
+import { catalogText, MOTION_PRESETS, SECTIONS } from "./design/sections.js";
+import { checkBlocks, renderPlan, validatePlan } from "./design/plan.js";
+import { compileThemeJson, lintCss, lintTokens, parseDesignMd, TokenError } from "./design/tokens.js";
+
+/**
+ * /autopilot (owners and developers):
+ *   GET    /autopilot                    routines, kinds, what needs a person (approvals, escalations), today's digest
+ *   POST   /autopilot/routines           create   { name?, kind, siteIds, every, day, time, autonomy, escalate, active }
+ *   PATCH  /autopilot/routines/:id       update
+ *   DELETE /autopilot/routines/:id       delete
+ *   POST   /autopilot/routines/:id/run   run now (a board task, started)
+ * /design:
+ *   GET    /design/catalog               sections and motion presets
+ *   POST   /design/tokens                { md, css? } → tokens, theme.json, lint issues
+ *   POST   /design/plan                  { plan, motionLevel? } → validation, and when valid the markup
+ */
+export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
+  const { req, res, url, route, caller, send, readJson } = c;
+  if (!/^\/(autopilot|design)(\/|$)/.test(url.pathname)) return false;
+  if (!isStaff(caller)) return send(res, 403, { error: "Autopilot is for owners and developers." }), true;
+  board.attach(c.runner, c.sites);
+  autopilot.attach();
+  const who = { id: jiraOwner(caller), name: caller.via === "account" ? caller.account.name : "Root key" };
+  const siteName = (id: string) => c.sites.get(id)?.name ?? id;
+  const m = /^\/autopilot\/routines\/([A-Za-z0-9_-]+)(\/run)?$/.exec(url.pathname);
+  try {
+    if (route === "GET /autopilot") {
+      const tasks = board.list().filter((t) => t.labels.includes("autopilot"));
+      return send(res, 200, { routines: autopilot.list(), kinds: KINDS, ...needsYou(tasks), digest: buildDigest(tasks, siteName), recent: tasks.slice(-30).reverse() }), true;
+    }
+    if (route === "POST /autopilot/routines") return send(res, 201, autopilot.create(await readJson(req))), true;
+    if (m && !m[2] && req.method === "PATCH") return send(res, 200, autopilot.update(m[1], await readJson(req))), true;
+    if (m && !m[2] && req.method === "DELETE") { autopilot.remove(m[1]); return send(res, 200, { ok: true }), true; }
+    if (m && m[2] && req.method === "POST") return send(res, 200, autopilot.run(m[1], who)), true;
+
+    if (route === "GET /design/catalog") return send(res, 200, { sections: SECTIONS.map((s) => ({ type: s.type, label: s.label, use: s.use, variants: s.variants, motions: s.motions })), presets: MOTION_PRESETS, text: catalogText() }), true;
+    if (route === "POST /design/tokens") {
+      const b = await readJson(req);
+      const tokens = parseDesignMd(String(b.md ?? ""));
+      return send(res, 200, { tokens, themeJson: compileThemeJson(tokens), issues: [...lintTokens(tokens), ...(b.css ? lintCss(String(b.css), tokens) : [])] }), true;
+    }
+    if (route === "POST /design/plan") {
+      const b = await readJson(req);
+      const v = validatePlan(b.plan, { motionLevel: b.motionLevel });
+      if (!v.ok) return send(res, 422, v), true;
+      const r = renderPlan(b.plan);
+      return send(res, 200, { ...v, ...r, blockIssues: checkBlocks(r.markup) }), true;
+    }
+  } catch (e) {
+    const status = e instanceof AutopilotError ? e.status : e instanceof TokenError ? 400 : (e as { status?: number }).status ?? 500;
+    return send(res, status, { error: (e as Error).message }), true;
+  }
+  return send(res, 404, { error: "Not found." }), true;
+}
