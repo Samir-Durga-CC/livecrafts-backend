@@ -918,6 +918,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         const providers = await providerStatus();
         // Ready to pick right now: every model of every provider that can answer, as "provider:model".
         const choices = providers.filter((p) => p.ready).flatMap((p) => p.models.map((model) => ({ id: `${p.id}:${model}`, provider: p.id, providerName: p.name, model })));
+        // OpenCode's own agent in a sandbox (subagents, shell, files, browser), when Railway sandboxes are set up.
+        if (shellSandboxProvider() && /^https:\/\//.test(secrets.shellSandboxSettings().publicUrl ?? "")) {
+          for (const p of providers.filter((x) => x.ready && (x.id === "openai" || x.id === "anthropic"))) {
+            for (const model of p.models.slice(0, 3)) choices.push({ id: `opencode:${p.id}/${model}`, provider: "opencode" as ProviderId, providerName: "OpenCode (sandbox)", model: `${model}` });
+          }
+        }
         return send(res, 200, { defaultModel: secrets.defaultModel(), providers, choices });
       }
       if (route === "POST /integrations/hostinger/test") return send(res, 200, await checkHostinger());
