@@ -5,7 +5,7 @@
  * public address the request came in on, so a backend elsewhere (Hostinger) can connect.
  *
  *   STEEL_GATE_KEY=... node scripts/steel-gate.mjs        (or the key in ~/.config/livecrafts/steel-gate.key)
- *   env: STEEL_UPSTREAM (default http://127.0.0.1:3000), STEEL_GATE_PORT (default 3100)
+ *   env: STEEL_UPSTREAM (default http://127.0.0.1:3000), STEEL_GATE_PORT (default 3100), STEEL_GATE_HOST (default 127.0.0.1)
  */
 import http from "node:http";
 import net from "node:net";
@@ -33,6 +33,8 @@ const publicHost = (req) => String(req.headers["x-forwarded-host"] || req.header
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 const server = http.createServer((req, res) => {
+  // For a host's health check (Railway): says only that the gate runs, reaches nothing behind it.
+  if (req.method === "GET" && req.url === "/healthz") { res.writeHead(200, { "content-type": "text/plain" }); return res.end("ok"); }
   if (!allowed(req)) { log("refused", req.method, new URL(req.url, "http://x").pathname); res.writeHead(401, { "content-type": "application/json" }); return res.end('{"error":"A valid Steel-Api-Key is required."}'); }
   const headers = { ...req.headers, host: UP.host, "accept-encoding": "identity" };
   delete headers["steel-api-key"];
@@ -74,4 +76,6 @@ server.on("upgrade", (req, sock, head) => {
   up.on("error", close); sock.on("error", close);
 });
 
-server.listen(PORT, "127.0.0.1", () => log(`steel gate on http://127.0.0.1:${PORT} -> ${UP.href}`));
+// 127.0.0.1 on a laptop (ngrok connects locally); a container host sets STEEL_GATE_HOST=0.0.0.0 so its proxy can reach it.
+const BIND = process.env.STEEL_GATE_HOST || "127.0.0.1";
+server.listen(PORT, BIND, () => log(`steel gate on http://${BIND}:${PORT} -> ${UP.href}`));

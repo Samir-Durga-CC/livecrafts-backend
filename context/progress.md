@@ -157,7 +157,20 @@ when no Chrome/Edge is installed — say so if that happens.
 - **Same-site awareness**: `JobRunner.othersOnSite` / `othersNote` (other busy chats on the site, their step and
   changes, added to the run's context) and `checkOverlap` (an `overlap` event in both chats when they change the same
   key). Test: `test/opencode.ts` §8. Limit: a chat in the other server process is not written to, only warned from its side.
-- Steel locally: NOT started yet. Docker's disk (11.5 GB) is still on C: and Docker Desktop did not start.
+- **2026-12-13: Steel moved to Railway** (Samir: local Docker not reliable). Live and verified end to end, see
+  `docs/architecture.md` §4.B. Staging still needs the URL + key pasted in Settings › Browser, hosting, speed.
+  Next candidate: the OpenCode sandbox (§4.C) on Railway sandboxes (`railway sandbox`: ephemeral, isolated network,
+  idle timeout, templates) instead of a Docker container on the laptop.
+- Steel locally (end of 2026-12-12, all stopped on Samir's request; superseded by Railway):
+  - Docker's disk moved to `D:\DockerDesktopWSL` (old C: copy deleted, C: ~17 GB free). Startup crashes were stale
+    socket files (`Docker\run\dockerInference`, `docker-secrets-engine\engine.sock`) left by force-closing Docker:
+    rename those folders aside if it happens again; quit Docker with `docker desktop stop`, never kill it.
+  - Steel image (only tag `latest`, 2026-12-11) ships an EMPTY `entrypoint.sh`; `steel-local.ps1` now starts Xvfb +
+    `node build/index.js` itself (`ac793b1`). Gate moved to port 3110 (3100 is taken by another dev server on [::]).
+    Through ngrok: no key 401, key 200 - verified.
+  - Blocker: Chromium in the image segfaults (even `--version`) on WSL kernel 5.15. WSL updated to 3.0.5 / kernel
+    6.18.58 at the end of the session; NOT yet retested. Next: start Docker, `docker exec livecraft-steel chromium
+    --version`, then POST `/v1/sessions`; if it still crashes, use Steel Cloud.
 
 ## Gotchas
 

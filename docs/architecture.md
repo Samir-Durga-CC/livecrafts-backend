@@ -91,8 +91,15 @@
   `powershell -ExecutionPolicy Bypass -File scripts\steel-local.ps1` (`-Stop` to stop). It prints the URL to paste.
   Docker's disk must not be on a full C: drive (the Steel image is ~1.5 GB): Docker Desktop › Settings › Resources ›
   Advanced › Disk image location.
-- Later: the same image on Railway (a service from `ghcr.io/steel-dev/steel-browser-api`, port 3000) with the gate in
-  front of it, so no laptop and no ngrok. Not built yet.
+- **Railway (live since 2026-12-13, the default now):** project `livecrafts`, service `steel`,
+  `https://steel-production-27476c4f.up.railway.app`. One container (`deploy/steel/Dockerfile` + `start.sh`): Xvfb,
+  Steel on 127.0.0.1:3000 (never exposed), and `steel-gate.mjs` on Railway's `$PORT` (`STEEL_GATE_HOST=0.0.0.0`).
+  Variables: `STEEL_GATE_KEY` (same key as `~/.config/livecrafts/steel-gate.key`), `RAILWAY_DOCKERFILE_PATH`.
+  `GET /healthz` is the only path without the key. Redeploy: `railway up --service steel --ci` from the repo root.
+  The base image is pinned by digest: Steel's only tag is `latest`, and the 2026-12-11 build ships an empty
+  `entrypoint.sh`, so `start.sh` starts Steel itself. Verified: session create, CDP over wss through the gate, page
+  load, screenshot, release.
+- Local Docker is a fallback only: on Samir's machine Chromium in this image segfaulted under WSL kernel 5.15.
 - The person sees ONE cursor: the app draws it over the live picture (`BrowserPane` / `LiveBrowserPane`). The page
   itself only gets the target highlight and the click ripple (`CURSOR_OVERLAY_SCRIPT`); Playwright's `showActions`
   pointer is not used, it painted a second cursor into the frames.
