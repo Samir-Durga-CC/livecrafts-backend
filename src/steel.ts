@@ -185,6 +185,12 @@ export async function ensureSteelSession(
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
+    // An HTML page instead of Steel's JSON: something else answered (a dead ngrok address, a host's error page).
+    if (/^\s*</.test(errText)) {
+      let host = cfg.apiUrl;
+      try { host = new URL(cfg.apiUrl).host; } catch { /* keep as is */ }
+      throw new Error(`Steel at ${host} is not answering (${res.status}): the address may be out of date (an ngrok address changes on every restart). Check the Steel URL in Settings › Browser, hosting, speed.`);
+    }
     throw new Error(`Steel session create failed (${res.status}): ${errText.slice(0, 200)}`);
   }
   const data = (await res.json()) as any;

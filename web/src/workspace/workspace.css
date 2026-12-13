@@ -111,7 +111,8 @@
 /* the assistant's cursor: a real arrow that glides to the next control, presses it (ripple) and says what it does */
 .bp-cursor {
   position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; opacity: 0;
-  transition: transform 520ms cubic-bezier(.22, .9, .3, 1), opacity 200ms var(--ease-out);
+  /* Moved frame by frame along a curve (BrowserPane, cursorPath.ts), so only the fade is a transition. */
+  transition: opacity 200ms var(--ease-out);
 }
 .bp-cursor.on { opacity: 1; }
 .bp-cursor svg { display: block; margin: -2px 0 0 -2px; filter: drop-shadow(0 2px 3px rgb(0 0 0 / .35)); }

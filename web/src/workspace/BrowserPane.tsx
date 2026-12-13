@@ -2,7 +2,8 @@ import { notify } from "../notify";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CompositionEvent, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { ApiError, api, type BrowserStatus, type BrowserTab, type BrowserTabInfo } from "../api";
 import { Icon } from "../icons";
-import { EmptyState, Skeleton, Tip, cx, toast } from "../components/ui";
+import { EmptyState, Skeleton, Tip, cx, reduceMotion, toast } from "../components/ui";
+import { curve, type Pt } from "./cursorPath";
 
 /**
  * The assistant's own browser, live: the chat's wp-admin tab (and its preview tab) as the backend's browser shows it.
@@ -14,7 +15,8 @@ import { EmptyState, Skeleton, Tip, cx, toast } from "../components/ui";
 type Link = "connecting" | "live" | "lost" | "gone";
 type Run = "starting" | "ready" | "working" | "idle" | "closed" | "signed-out";
 interface Screen { active: BrowserTab; tabs: BrowserTab[]; list: BrowserTabInfo[]; device: string; width: number; height: number }
-interface Act { kind: string; x: number; y: number; w: number; h: number; label: string; tab: BrowserTab; n: number }
+/** px/py: where the pointer lands (a natural spot inside the target); dur: how long the backend's mouse takes to get there. */
+interface Act { kind: string; x: number; y: number; w: number; h: number; label: string; tab: BrowserTab; n: number; px?: number; py?: number; dur?: number }
 type Out =
   | { type: "control"; on: boolean }
   | { type: "tab"; tab: BrowserTab }
@@ -161,7 +163,11 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
             if (m.note === "deleted") { stop = true; setLink("gone"); ws?.close(); }
           } else setOpen(true);
           break;
-        case "act": setAct({ kind: m.kind, x: m.x, y: m.y, w: m.w, h: m.h, label: String(m.label ?? ""), tab: m.tab, n: performance.now() }); break;
+        case "act": setAct({
+          kind: m.kind, x: m.x, y: m.y, w: m.w, h: m.h, label: String(m.label ?? ""), tab: m.tab, n: performance.now(),
+          px: typeof m.px === "number" ? m.px : undefined, py: typeof m.py === "number" ? m.py : undefined,
+          dur: typeof m.dur === "number" ? Math.max(0, Math.min(2000, m.dur)) : undefined,
+        }); break;
       }
     };
     const connect = async () => {
@@ -226,8 +232,33 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
   }, [act]);
   const here = act && act.tab === screen.active && !mine ? act : null;
   const clickish = !!here && ["click", "dblclick", "save", "check", "select"].includes(here.kind);
-  const cx0 = here ? clamp(here.x + here.w / 2, 6, screen.width - 6) * fit : 0;
-  const cy0 = here ? clamp(here.y + here.h / 2, 6, screen.height - 6) * fit : 0;
+  // Where the pointer lands: the spot the backend's mouse goes to (px/py), else the target's middle.
+  const cx0 = here ? clamp(here.px ?? here.x + here.w / 2, 6, screen.width - 6) * fit : 0;
+  const cy0 = here ? clamp(here.py ?? here.y + here.h / 2, 6, screen.height - 6) * fit : 0;
+
+  // The cursor travels there along a curve, for as long as the real mouse takes (frame by frame, outside React).
+  const cursorEl = useRef<HTMLDivElement>(null);
+  const cursorAt = useRef<Pt | null>(null);
+  useEffect(() => {
+    const el = cursorEl.current;
+    if (!el) return;
+    const to = { x: cx0 || dw / 2, y: cy0 || dh / 2 };
+    const put = (p: Pt) => { el.style.transform = `translate(${p.x}px, ${p.y}px)`; cursorAt.current = p; };
+    const from = cursorAt.current;
+    const ms = here?.dur ?? 520;
+    if (!from || !here || ms <= 0 || reduceMotion() || Math.hypot(to.x - from.x, to.y - from.y) < 2) { put(to); return; }
+    const path = curve(from, to, (here.n % 1000) / 1000);
+    const start = performance.now();
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = (now - start) / ms;
+      put(t >= 1 ? to : path(t));
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+    // here.n changes with every action, even one aimed at the same spot.
+  }, [cx0, cy0, dw, dh, here?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const ringBox = here ? {
     left: clamp(here.x, 0, screen.width) * fit - 3, top: clamp(here.y, 0, screen.height) * fit - 3,
     width: (clamp(here.x + here.w, 0, screen.width) - clamp(here.x, 0, screen.width)) * fit + 6,
@@ -411,7 +442,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
           )}
           {ringBox && <div className={cx("bp-ring", ring && "on")} style={ringBox} />}
           {here && clickish && <span key={here.n} className="bp-ripple" style={{ left: cx0, top: cy0 }} aria-hidden="true" />}
-          <div className={cx("bp-cursor", (here || (busy && act)) && !mine && "on", cx0 > dw - 190 && "flip")} style={{ transform: `translate(${cx0 || dw / 2}px, ${cy0 || dh / 2}px)` }} aria-hidden="true">
+          <div ref={cursorEl} className={cx("bp-cursor", (here || (busy && act)) && !mine && "on", cx0 > dw - 190 && "flip")} aria-hidden="true">
             <svg width="20" height="24" viewBox="0 0 18 22"><path d="M2 1.6v17.1l4.5-4.3 3.1 6.5 3-1.4-3.1-6.4h6.3z" fill="#16181b" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg>
             {here?.label && <span className={cx("bp-label", label && "on")}>Livecrafts · {here.label}</span>}
           </div>

@@ -164,6 +164,13 @@ when no Chrome/Edge is installed — say so if that happens.
   against the real API (create, exec, heartbeat, destroy, list, checkpoint image, boot from it in ~5 s; nothing left
   running). Next: phase 2 (sandbox agent + tunnel, SDK 1.19.6 → 2.x). Needs from Samir: a model API key and a Railway
   project token (Railway › project livecrafts › Settings › Tokens) for the backend.
+- **2026-12-13 (later):** human-like cursor (`src/humanCursor.ts`: curved eased path, overshoot, natural click spot,
+  press time; the pane draws the same curve, `web/src/workspace/cursorPath.ts`), tabs in `wp_admin_open`
+  (`tab: "new"` / `t3`, max 6), clear error when the Steel address answers with HTML (dead ngrok).
+  `npm run proof` (`scripts/proof.ts`): real subagents (OpenAI), two chats on Railway Steel, two Railway sandboxes;
+  all checks passed. Staging still needs the Railway Steel URL + key pasted in Settings (it pointed at a dead ngrok).
+  **Samir's direction (2026-12-13): subagents, parallel work, sandbox and browser control must use OpenCode's
+  built-ins (task tool, bash/edit, MCP browser), not our own code.** Replan phases 2-4 around that.
 - Steel locally (end of 2026-12-12, all stopped on Samir's request; superseded by Railway):
   - Docker's disk moved to `D:\DockerDesktopWSL` (old C: copy deleted, C: ~17 GB free). Startup crashes were stale
     socket files (`Docker\run\dockerInference`, `docker-secrets-engine\engine.sock`) left by force-closing Docker:

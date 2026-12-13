@@ -59,8 +59,9 @@ export function wpAdminTools(o: WpAdminToolOptions) {
       inputSchema: z.object({
         path: z.string().max(400).optional().describe("A wp-admin screen relative to /wp-admin/"),
         url: z.string().max(600).optional().describe("A page of this site, opened in the preview tab"),
-        tab: z.enum(["admin", "preview"]).optional().describe("Which tab (default: admin for a path, preview for a url)"),
-        device: z.enum(["desktop", "tablet", "mobile"]).optional().describe("Preview tab: the screen size (default desktop)"),
+        tab: z.string().regex(/^(admin|preview|new|t\d{1,3})$/).optional()
+          .describe("Which tab: admin, preview, \"new\" (opens another tab, up to 6), or an open tab's id from `tabs` (t3). Default: admin for a path, preview for a url. Use separate tabs to keep several screens open, e.g. the editor in one and the page in another"),
+        device: z.enum(["desktop", "tablet", "mobile"]).optional().describe("Page tabs: the screen size (default desktop)"),
         discard: z.boolean().optional().describe("Leave a screen with unsaved changes without saving them (they are lost)"),
         look: z.boolean().optional().describe("Also return a picture of the screen. Use it to judge a layout, not to find buttons: the listing has them"),
       }),

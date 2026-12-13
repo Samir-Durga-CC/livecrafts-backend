@@ -8,6 +8,7 @@ import { BridgeError, type Bridge } from "./bridge.js";
 import { files } from "./files.js";
 import { newId } from "./store.js";
 import type { Site } from "./types.js";
+import { aimPoint, humanMove, moveDuration, pressMs, type Pt } from "./humanCursor.js";
 
 /**
  * The assistant's own browser in wp-admin, one per chat.
@@ -28,7 +29,9 @@ export type WpTab = string;
 export interface TabInfo { id: WpTab; title: string; url: string }
 export type ActKind = "click" | "dblclick" | "hover" | "type" | "press" | "select" | "check" | "scroll" | "drag" | "paste" | "upload" | "save" | "open";
 export type WpEvent =
-  | { type: "act"; kind: ActKind; x: number; y: number; w: number; h: number; label: string; tab: WpTab }
+  | { type: "act"; kind: ActKind; x: number; y: number; w: number; h: number; label: string; tab: WpTab;
+      /** Where the pointer lands and how long it takes to get there (ms): the pane draws the same move. */
+      px?: number; py?: number; dur?: number }
   | { type: "url"; url: string; title: string; tab: WpTab }
   | { type: "tab"; active: WpTab; tabs: WpTab[]; list: TabInfo[]; device: Device; width: number; height: number }
   | { type: "control"; by: "assistant" | "person" }
@@ -89,6 +92,10 @@ interface Session {
 
 /** Milliseconds the cursor rests on a target before the action, so the person sees it. Tests set 0. */
 const pointerMs = () => Number(process.env.LC_WPADMIN_POINTER_MS ?? 260);
+/** Most tabs one chat's browser keeps open at once (each is a page in the shared browser). */
+const MAX_TABS = 6;
+/** Where each page's mouse is, so the next move starts from there (the assistant's moves and the person's). */
+const lastPointer = new WeakMap<Page, Pt>();
 const IDLE_MS = 15 * 60_000;
 const HELD_MS = 2 * 60 * 60_000;
 const MAX_LINES = 220;
@@ -159,15 +166,22 @@ class WpAdminManager {
    * preview tab. Signs in first when this chat has no browser yet.
    */
   async open(jobId: string, site: Site, a: { bridge: Bridge; actor: string; path?: string; url?: string; tab?: WpTab; device?: Device; discard?: boolean; look?: boolean }) {
-    const tab: WpTab = a.tab ?? (a.url && !a.path ? "preview" : "admin");
+    let tab: WpTab = a.tab ?? (a.url && !a.path ? "preview" : "admin");
     const target = this.target(site, a.path, a.url);
     const fresh = !this.sessions.has(jobId);
     const s = await this.session(jobId, site);
     return this.queued(s, async () => {
       let note: string | undefined;
+      // Tabs like a person's browser: "new" opens another one; t3, t4 ... are tabs opened earlier (listed in `tabs`).
+      if (tab === "new") {
+        if (this.tabs(s).length >= MAX_TABS) return { ok: false, error: `${MAX_TABS} tabs are open. Reuse one (tab: ${this.tabs(s).join(", ")}).`, tabs: this.tabList(s) };
+        tab = `t${++s.seq}`;
+      } else if (tab !== "admin" && tab !== "preview" && !s.pages[tab]) {
+        return { ok: false, error: `There is no tab "${tab}". Open tabs: ${this.tabs(s).join(", ") || "none"}; or tab: "new".`, tabs: this.tabList(s) };
+      }
       if (fresh) note = await this.signIn(s, a.bridge, a.actor, tab === "admin" ? target : `${this.base(s)}/wp-admin/`);
       const page = await this.pageFor(s, tab);
-      if (tab === "preview") await this.setDevice(s, a.device ?? "desktop");
+      if (tab !== "admin" && (a.device || tab === "preview")) await this.setDevice(s, a.device ?? "desktop");
       this.switchTo(s, tab);
       this.emitAct(s, "open", null, `Opening ${shortPath(target, s.site.url)}`);
       if (!(fresh && tab === "admin" && sameAddress(page.url(), target))) {
@@ -196,7 +210,7 @@ class WpAdminManager {
         }
       }
       const snap = await this.snapshot(s, true);
-      return { ok: true, tab, device: tab === "preview" ? s.device : "desktop", ...snap, ...this.notes(s), ...(a.look ? await this.look(s) : {}), note };
+      return { ok: true, tab, tabs: this.tabList(s), device: tab === "admin" ? "desktop" : s.device, ...snap, ...this.notes(s), ...(a.look ? await this.look(s) : {}), note };
     });
   }
 
@@ -370,6 +384,7 @@ class WpAdminManager {
     const clickCount = Math.max(1, Math.min(3, Number(m.count) || 1));
     try {
       if (m.type === "mouse") {
+        lastPointer.set(page, { x, y });
         if (m.action === "move") await page.mouse.move(x, y);
         else if (m.action === "down") { await page.mouse.move(x, y); await page.mouse.down({ button, clickCount }); }
         else if (m.action === "up") { await page.mouse.move(x, y); await page.mouse.up({ button, clickCount }); }
@@ -763,19 +778,47 @@ class WpAdminManager {
     }, SAVE_CLASS);
   }
 
-  /** Tell the pane where the next action lands (it moves the cursor there), and give the person a moment to see it. */
-  private async point(s: Session, el: ElementHandle<Element>, kind: ActKind, label: string) {
+  /**
+   * Move to the element like a person (humanCursor.ts): the pane is told where the pointer lands and how long the move
+   * takes, and the real mouse travels a curved path to a natural spot inside the element, so hover styles react on the
+   * way. Returns that spot, for the click to land exactly there.
+   */
+  private async point(s: Session, el: ElementHandle<Element>, kind: ActKind, label: string): Promise<{ at: Pt; box: { x: number; y: number; width: number; height: number } } | null> {
     await el.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
     const box = await el.boundingBox().catch(() => null);
-    this.emitAct(s, kind, box, label);
     const ms = pointerMs();
-    if (ms > 0) await sleep(ms);
+    const page = this.activePage(s);
+    if (!box || box.width < 1 || box.height < 1) {
+      this.emitAct(s, kind, box, label);
+      if (ms > 0) await sleep(ms);
+      return null;
+    }
+    const size = this.size(s, s.active);
+    const from = lastPointer.get(page) ?? { x: size.width / 2, y: size.height / 2 };
+    const at = aimPoint(box);
+    const dur = moveDuration(from, at, ms);
+    this.emitAct(s, kind, box, label, at, dur);
+    await humanMove(page.mouse, from, at, dur).catch(() => {});
+    lastPointer.set(page, at);
+    return { at, box };
   }
 
-  private emitAct(s: Session, kind: ActKind, box: { x: number; y: number; width: number; height: number } | null, label: string) {
+  /** Click options that land on the spot point() moved to, with a person's press time. */
+  private clickAt(p: { at: Pt; box: { x: number; y: number } } | null) {
+    return {
+      timeout: 8000,
+      ...(p ? { position: { x: p.at.x - p.box.x, y: p.at.y - p.box.y } } : {}),
+      ...(pointerMs() > 0 ? { delay: pressMs() } : {}),
+    };
+  }
+
+  private emitAct(s: Session, kind: ActKind, box: { x: number; y: number; width: number; height: number } | null, label: string, at?: Pt, dur?: number) {
     const size = this.size(s, s.active);
     const b = box ?? { x: size.width / 2, y: size.height / 2, width: 0, height: 0 };
-    this.emit(s, { type: "act", kind, x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), label: label.slice(0, 80), tab: s.active });
+    this.emit(s, {
+      type: "act", kind, x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), label: label.slice(0, 80), tab: s.active,
+      ...(at ? { px: Math.round(at.x), py: Math.round(at.y) } : {}), dur: dur ?? pointerMs(),
+    });
   }
 
   /** The element a step acts on, with its tab brought to the front. */
@@ -793,10 +836,11 @@ class WpAdminManager {
         const { el, info: i } = await this.element(s, a.ref!);
         if (a.do !== "hover" && saveLike(i)) throw new Error(`"${i.name || a.ref}" saves to the site. Press it with wp_admin_save (ref ${a.ref}): it asks the person when it has to.`);
         const verb = a.do === "hover" ? "Pointing at" : "Clicking";
-        await this.point(s, el, a.do, `${verb} ${i.name || i.role}`);
-        if (a.do === "click") await el.click({ timeout: 8000 });
-        else if (a.do === "dblclick") await el.dblclick({ timeout: 8000 });
-        else await el.hover({ timeout: 8000 });
+        const at = await this.point(s, el, a.do, `${verb} ${i.name || i.role}`);
+        const opts = this.clickAt(at);
+        if (a.do === "click") await el.click(opts);
+        else if (a.do === "dblclick") await el.dblclick(opts);
+        else await el.hover({ timeout: 8000, ...(opts.position ? { position: opts.position } : {}) });
         return `${a.do === "hover" ? "pointed at" : a.do === "dblclick" ? "double-clicked" : "clicked"} ${i.name || a.ref}`;
       }
       case "type": {
@@ -810,8 +854,7 @@ class WpAdminManager {
           if (t.info.password) throw new Error("That is a password field. Never type passwords: ask the person to press Take control and type it.");
           if (!t.info.editable) throw new Error(`${a.ref} is not a text field. Click it, or type into a field.`);
           name = t.info.name || a.ref;
-          await this.point(s, t.el, "type", `Typing in ${name}`);
-          await t.el.click({ timeout: 8000 });
+          await t.el.click(this.clickAt(await this.point(s, t.el, "type", `Typing in ${name}`)));
           if (a.clear) {
             const empty = await t.el.evaluate((e: Element) => (e.tagName === "INPUT" || e.tagName === "TEXTAREA") ? !(e as HTMLInputElement).value : !(e.textContent || "").length);
             if (!empty) {
