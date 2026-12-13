@@ -17,13 +17,13 @@ const put = async (p: string, body: unknown) => {
 const tokenFile = process.argv[2];
 if (tokenFile) {
   const token = fs.readFileSync(tokenFile, "utf8").trim();
-  const r = await put("/integrations/shell-sandbox", { railwayToken: token, railwayTokenKind: "project", railwayEnvironmentId: "40084a0a-1663-47a6-a14b-b5db48e1866d", publicUrl: base });
+  const r = await put("/integrations/shell-sandbox", { railwayToken: token, railwayTokenKind: process.argv[3] === "project" ? "project" : "account", railwayEnvironmentId: "40084a0a-1663-47a6-a14b-b5db48e1866d", publicUrl: base });
   console.log(`Railway sandboxes: ${r.j.ok ? "OK, staging can start sandboxes" : `NOT working: ${r.j.error ?? r.status}`}`);
 } else {
   const s = await put("/integrations/steel", { apiUrl: "https://steel-production-27476c4f.up.railway.app", apiKey: fs.readFileSync(path.join(os.homedir(), ".config/livecrafts/steel-gate.key"), "utf8").trim() });
   console.log(`Steel: ${s.j.steel?.connected ? "connected" : `not connected (${s.status} ${s.j.steel?.error ?? s.j.error ?? ""})`}`);
   const o = await put("/integrations/models/openai", { apiKey: process.env.OPENAI_API_KEY });
   console.log(`OpenAI key: ${o.status === 200 ? "saved" : `failed (${o.status} ${o.j.error ?? ""})`}`);
-  const p = await put("/integrations/shell-sandbox", { publicUrl: base, railwayEnvironmentId: "40084a0a-1663-47a6-a14b-b5db48e1866d", railwayTokenKind: "project" });
+  const p = await put("/integrations/shell-sandbox", { publicUrl: base, railwayEnvironmentId: "40084a0a-1663-47a6-a14b-b5db48e1866d" });
   console.log(`Public address: ${p.j.publicUrl ?? `not set (${p.status} - deploy not live yet?)`}`);
 }
