@@ -63,10 +63,14 @@ interface Mouse { move(x: number, y: number): Promise<unknown> }
 export async function humanMove(mouse: Mouse, from: Pt, to: Pt, ms: number, rand: () => number = Math.random): Promise<void> {
   const path = humanPath(from, to, rand);
   if (ms <= 0 || path.length === 1) { await mouse.move(to.x, to.y); return; }
+  // Each step waits until its own moment (start + i * gap): timers round a fractional delay down (Linux), so summing
+  // per-step sleeps would finish the move early.
   const gap = ms / path.length;
-  for (const p of path) {
-    await mouse.move(p.x, p.y);
-    await new Promise((r) => setTimeout(r, gap));
+  const t0 = Date.now();
+  for (let i = 0; i < path.length; i++) {
+    await mouse.move(path[i].x, path[i].y);
+    const wait = t0 + (i + 1) * gap - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, Math.ceil(wait)));
   }
 }
 
