@@ -65,6 +65,8 @@ export interface ShellSandboxSettings {
   /** "project" (Project-Access-Token) or "account" (Bearer). */
   railwayTokenKind?: "project" | "account";
   railwayEnvironmentId?: string;
+  /** The backend's own https address, which a sandbox calls back to (LC_PUBLIC_URL wins). */
+  publicUrl?: string;
 }
 
 interface Secrets {
@@ -193,6 +195,7 @@ export const secrets = {
       railwayToken: process.env.LC_RAILWAY_TOKEN || saved.railwayToken,
       railwayTokenKind: kind === "project" || kind === "account" ? kind : saved.railwayTokenKind,
       railwayEnvironmentId: process.env.LC_RAILWAY_ENVIRONMENT_ID || saved.railwayEnvironmentId,
+      publicUrl: process.env.LC_PUBLIC_URL || saved.publicUrl,
     };
   },
   setShellSandboxSettings(v: ShellSandboxSettings) {

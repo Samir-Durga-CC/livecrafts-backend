@@ -770,7 +770,7 @@ export class JobRunner {
         // OpenCode as a real coding agent, in a sandbox of its own (sandboxHost.ts): when Railway sandboxes are set up
         // and the backend has a public address the sandbox can call back to. Otherwise the locked-down local mode.
         const sandboxes = this.openCodeHost ? null : shellSandboxProvider();
-        const publicUrl = (process.env.LC_PUBLIC_URL ?? "").trim();
+        const publicUrl = (secrets.shellSandboxSettings().publicUrl ?? "").trim();
         const inSandbox = !!sandboxes && /^https:\/\//.test(publicUrl);
         const pass = inSandbox ? signSandboxPass({ jobId: job.id, siteId: site.id }) : "";
         const toolCalls = new Map<string, string>();

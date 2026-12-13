@@ -66,6 +66,7 @@ import { passFrom } from "./opencode/sandboxAuth.js";
 import { handleLlmRelay, LLM_RELAY_PREFIX } from "./opencode/llmRelay.js";
 import { relayCdp, watchSandboxBrowser } from "./opencode/cdpRelay.js";
 import { ensureSteelSession } from "./steel.js";
+import { shellSandboxProvider } from "./shellSandbox/index.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
 import { defaultSpeedRuns, needsLocalRun, runSummary, runView, sameHost, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 
@@ -802,6 +803,22 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         // New settings: look for a browser again now, and say whether one starts.
         const browser = steel.connected ? await checkBrowser() : browserState();
         return send(res, 200, { ok: true, steel: { ...steel, browser, browserError: browserError() || undefined }, config: { ...steelConfig(), apiKey: undefined } });
+      }
+      if (route === "PUT /integrations/shell-sandbox") {
+        // Railway sandboxes for OpenCode chats (src/opencode/sandboxHost.ts). The token is never sent back.
+        const b = await readJson(req);
+        const str = (v: unknown) => (v === undefined ? undefined : String(v).trim());
+        secrets.setShellSandboxSettings({
+          ...(b.railwayToken !== undefined ? { railwayToken: str(b.railwayToken) } : {}),
+          ...(b.railwayTokenKind === "project" || b.railwayTokenKind === "account" ? { railwayTokenKind: b.railwayTokenKind } : {}),
+          ...(b.railwayEnvironmentId !== undefined ? { railwayEnvironmentId: str(b.railwayEnvironmentId) } : {}),
+          ...(b.publicUrl !== undefined ? { publicUrl: str(b.publicUrl)?.replace(/\/+$/, "") } : {}),
+        });
+        const p = shellSandboxProvider();
+        let check: { ok: boolean; error?: string } = { ok: false, error: "not configured" };
+        if (p) check = await p.listActive().then(() => ({ ok: true }), (e) => ({ ok: false, error: (e as Error).message.slice(0, 200) }));
+        const s = secrets.shellSandboxSettings();
+        return send(res, 200, { ok: check.ok, error: check.error, configured: !!p, publicUrl: s.publicUrl ?? null, tokenKind: s.railwayTokenKind ?? null });
       }
       if (route === "POST /integrations/steel/test") {
         const steel = await steelHealth();
