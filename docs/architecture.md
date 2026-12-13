@@ -104,6 +104,56 @@
   itself only gets the target highlight and the click ripple (`CURSOR_OVERLAY_SCRIPT`); Playwright's `showActions`
   pointer is not used, it painted a second cursor into the frames.
 
+### C2. Sandbox on Railway sandboxes — PLAN (2026-12-13, replaces the Docker host in C below; C's rules still hold)
+
+Probed 2026-12-13 (sandbox created, checked, destroyed):
+- Firecracker VM, Ubuntu 26.04, kernel 6.18, 2 vCPU / 1 GB, 29 GB disk, root. Has node, npm, python3, git, curl,
+  docker, **opencode v2.5.1**. Missing: php, wp-cli, ImageMagick, cwebp/avifenc, ffmpeg (→ template).
+- Network: default `ISOLATED` = public egress only (reached staging `/health` in ~1 s; `steel.railway.internal` not
+  reachable). Public domains on a sandbox require `PRIVATE` (joins the project network, sees Steel) → **not used**.
+- GraphQL API (Railway token): `sandboxCreate` (template | image | checkpoint, variables, resources, idle timeout),
+  `sandboxExec` (synchronous, `timeoutSec`, returns stdout/stderr/exit), `sandboxHeartbeat`, `sandboxDestroy`,
+  `sandboxes`, `sandboxTemplateBuild`, checkpoints. Idle timeout on this plan: 1-5 min → heartbeat while a chat runs.
+- Marked experimental by Railway: keep it behind one interface (`SandboxProvider`) so E2B/Daytona/Fly can replace it.
+
+Shape:
+
+```text
+ Hostinger backend                                   Railway sandbox (one per chat, ISOLATED)
+ ─────────────────                                   ───────────────────────────────────────
+ JobRunner ── runOpenCode(startHost = sandboxHost)    sandbox-agent.mjs (user lc, started by sandboxExec nohup)
+   │  OpenCode client, fetch() over the tunnel ───────▶  └─ opencode serve 127.0.0.1 (pinned = our SDK version)
+   │                                                        cwd /work/<site>; bash/read/edit/write ON here only
+   ◀── wss /sandbox  (the agent dials OUT, one-time token; HTTP + SSE both ways over this one socket)
+   │       ├─ MCP  /mcp/:site?jobId  (livecraft_* tools, same gate)      ← OpenCode → 127.0.0.1:4100 → tunnel
+   │       └─ model proxy /sandbox/model/:provider (backend adds the key) ← OpenCode provider baseURL → tunnel
+   └─ permission.asked (bash, edit) → JobRunner gate → approval card / auto rules
+```
+
+Rules (on top of C):
+- **No secrets in the sandbox.** Model keys stay in the backend: OpenCode's provider `baseURL` points at the tunnel and
+  the backend adds the key (also: per-chat token and spend cap). MCP uses a per-job token, never the internal token.
+  The sandbox has a shell and reads untrusted web pages: assume anything inside it can leak.
+- One sandbox per chat request; destroyed when the request ends; heartbeat while it runs; hard cap on lifetime
+  (30 min) and on concurrent sandboxes (3); a reaper destroys orphans at backend start (`sandboxes(active: true)`).
+- OpenCode's `permission.asked` for bash/edit goes to `JobRunner.gateToolCall` (today it is always "reject").
+- Nothing persists in the sandbox: results leave only through livecraft_* tools (media upload, plugin endpoints).
+
+Phases:
+1. **Railway client + template**: `src/sandbox/railway.ts` (create/exec/heartbeat/destroy/list), secrets
+   `railwayToken` + environment id, template `livecrafts-sandbox-vN` (php-cli, wp-cli, imagemagick, webp, libavif,
+   ffmpeg, jq, user `lc`, `/work`, opencode pinned). Test: `test/sandbox-railway.ts` against a fake GraphQL server.
+2. **Tunnel**: `tools/sandbox-agent.mjs` + `src/sandbox/hub.ts` (`/sandbox` WebSocket, streaming `fetch` for the
+   OpenCode client, reverse proxy for MCP + model) → `sandboxOpenCodeHost: StartOpenCodeHost`. Upgrade
+   `@opencode-ai/sdk` to the sandbox's OpenCode major (2.x) and re-check event names. Test with a fake agent.
+3. **Safety**: sandbox-mode OpenCode config (built-ins on, cwd /work), permission bridge to the gate, model proxy with
+   spend cap, per-job MCP token, lifetime/concurrency caps, reaper. Tests: no key in the sandbox env/config; bash asks.
+4. **UI + first run**: Settings › Browser, hosting, speed › Sandbox (token, status, "Build template"); Activity pane
+   row (sandbox, commands, time); `opencode:` models in the picker. First real task: convert a sandbox site's images
+   to AVIF/WebP.
+
+Needs from Samir before phase 2 runs for real: a model API key (Anthropic or OpenAI) in the backend; a Railway token.
+
 ### C. Sandbox for shell work — PLAN, NOT BUILT (decision: Samir, 2026-12-11)
 - **Use the OpenCode harness, not custom exec code.** A custom `exec` over the connector was started and deliberately
   removed. The sandbox = OpenCode itself running inside a Docker container, with OpenCode's own `bash`, `read`,
