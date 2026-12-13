@@ -140,9 +140,17 @@ Rules (on top of C):
 - Nothing persists in the sandbox: results leave only through livecraft_* tools (media upload, plugin endpoints).
 
 Phases:
-1. **Railway client + template**: `src/sandbox/railway.ts` (create/exec/heartbeat/destroy/list), secrets
-   `railwayToken` + environment id, template `livecrafts-sandbox-vN` (php-cli, wp-cli, imagemagick, webp, libavif,
-   ffmpeg, jq, user `lc`, `/work`, opencode pinned). Test: `test/sandbox-railway.ts` against a fake GraphQL server.
+1. ✅ **Railway client + image** (2026-12-13): `src/shellSandbox/` (not `src/sandbox.ts`, which makes WordPress
+   sandbox sites). `provider.ts` = the `ShellSandboxProvider` interface; `railway.ts` = create (always ISOLATED) /
+   get / waitRunning / exec / heartbeat / destroy / listActive / ensureTemplate; `template.ts` = `SHELL_TEMPLATE`
+   (php 8.5, wp-cli 3, ImageMagick 7, cwebp, avifenc, ffmpeg 8, jq, user `lc`, `/work`, node + opencode 2.5.1 copied
+   to /usr/local/bin) and `RUN_AS_LC` (runuser + `env -i`: the base image's /etc/environment points PATH and
+   XDG_CACHE_HOME at /root for every user). Settings: `secrets.shellSandboxSettings()` (`LC_RAILWAY_TOKEN`,
+   `LC_RAILWAY_TOKEN_KIND` project|account, `LC_RAILWAY_ENVIRONMENT_ID` win over saved). Test: `test/shell-sandbox.ts`.
+   - **Images are checkpoints, not Railway templates**: `sandboxTemplateBuild` failed for every recipe (even
+     `echo hello`) on 2026-12-13. `ensureTemplate` runs the steps in a plain sandbox and saves a checkpoint named
+     `templateKey(recipe)` = name + hash of the steps. Real run: prepared in 145 s once; a sandbox boots from it in ~5 s.
+     Saved: `livecrafts-shell-v1-1eadf2687f1c` in project `livecrafts`, environment production.
 2. **Tunnel**: `tools/sandbox-agent.mjs` + `src/sandbox/hub.ts` (`/sandbox` WebSocket, streaming `fetch` for the
    OpenCode client, reverse proxy for MCP + model) → `sandboxOpenCodeHost: StartOpenCodeHost`. Upgrade
    `@opencode-ai/sdk` to the sandbox's OpenCode major (2.x) and re-check event names. Test with a fake agent.

@@ -59,8 +59,17 @@ export interface SteelSettings {
   solveCaptcha?: boolean;
 }
 
+/** Where shell sandboxes run (docs/architecture.md §4.C2). Railway today. */
+export interface ShellSandboxSettings {
+  railwayToken?: string;
+  /** "project" (Project-Access-Token) or "account" (Bearer). */
+  railwayTokenKind?: "project" | "account";
+  railwayEnvironmentId?: string;
+}
+
 interface Secrets {
   hostingerToken?: string;
+  shellSandbox?: ShellSandboxSettings;
   pagespeedKey?: string;
   connectorTokenHash?: string;
   fullAccess?: boolean;
@@ -174,6 +183,24 @@ export const secrets = {
     s.figma.trialUsed[key] = used + 1;
     write(s);
     return { allowed: true, used: used + 1, limit };
+  },
+
+  /** Environment variables win over saved values (LC_RAILWAY_TOKEN, LC_RAILWAY_TOKEN_KIND, LC_RAILWAY_ENVIRONMENT_ID). */
+  shellSandboxSettings(): ShellSandboxSettings {
+    const saved = read().shellSandbox ?? {};
+    const kind = process.env.LC_RAILWAY_TOKEN_KIND;
+    return {
+      railwayToken: process.env.LC_RAILWAY_TOKEN || saved.railwayToken,
+      railwayTokenKind: kind === "project" || kind === "account" ? kind : saved.railwayTokenKind,
+      railwayEnvironmentId: process.env.LC_RAILWAY_ENVIRONMENT_ID || saved.railwayEnvironmentId,
+    };
+  },
+  setShellSandboxSettings(v: ShellSandboxSettings) {
+    const s = read();
+    const next: ShellSandboxSettings = { ...s.shellSandbox, ...v };
+    for (const k of Object.keys(next) as (keyof ShellSandboxSettings)[]) if (!next[k]) delete next[k];
+    if (Object.keys(next).length) s.shellSandbox = next; else delete s.shellSandbox;
+    write(s);
   },
 
   steelSettings(): SteelSettings { return read().steel ?? {}; },

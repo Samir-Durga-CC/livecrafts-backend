@@ -159,8 +159,11 @@ when no Chrome/Edge is installed — say so if that happens.
   key). Test: `test/opencode.ts` §8. Limit: a chat in the other server process is not written to, only warned from its side.
 - **2026-12-13: Steel moved to Railway** (Samir: local Docker not reliable). Live and verified end to end, see
   `docs/architecture.md` §4.B. Staging still needs the URL + key pasted in Settings › Browser, hosting, speed.
-  Next candidate: the OpenCode sandbox (§4.C) on Railway sandboxes (`railway sandbox`: ephemeral, isolated network,
-  idle timeout, templates) instead of a Docker container on the laptop.
+- **2026-12-13: OpenCode sandbox on Railway sandboxes** — plan in `docs/architecture.md` §4.C2. **Phase 1 done**:
+  `src/shellSandbox/` (Railway client, image recipe, settings), `test/shell-sandbox.ts` (35, in `npm test`), checked
+  against the real API (create, exec, heartbeat, destroy, list, checkpoint image, boot from it in ~5 s; nothing left
+  running). Next: phase 2 (sandbox agent + tunnel, SDK 1.19.6 → 2.x). Needs from Samir: a model API key and a Railway
+  project token (Railway › project livecrafts › Settings › Tokens) for the backend.
 - Steel locally (end of 2026-12-12, all stopped on Samir's request; superseded by Railway):
   - Docker's disk moved to `D:\DockerDesktopWSL` (old C: copy deleted, C: ~17 GB free). Startup crashes were stale
     socket files (`Docker\run\dockerInference`, `docker-secrets-engine\engine.sock`) left by force-closing Docker:
