@@ -56,12 +56,16 @@ import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
 import { steelConfig, steelHealth } from "./steel.js";
 import { latestPluginRelease, latestPluginZip } from "./sandbox.js";
-import { browserError, browserState, checkBrowser, markBrowser, scrub, wpAdmin } from "./wpadmin.js";
+import { browserError, browserState, checkBrowser, markBrowser, scrub, wpAdmin, type WpMessage } from "./wpadmin.js";
 import { snapshotPage } from "./browser.js";
 import { fitFromDesign } from "./library/templates.js";
 import { speak, siteWordsFromMap, transcribe, voiceInfo } from "./voice.js";
 import { Dictation, DICTATE_RATE, dictateModel } from "./dictation.js";
 import { voiceSession } from "./sessions.js";
+import { passFrom } from "./opencode/sandboxAuth.js";
+import { handleLlmRelay, LLM_RELAY_PREFIX } from "./opencode/llmRelay.js";
+import { relayCdp, watchSandboxBrowser } from "./opencode/cdpRelay.js";
+import { ensureSteelSession } from "./steel.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
 import { defaultSpeedRuns, needsLocalRun, runSummary, runView, sameHost, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 
@@ -259,6 +263,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     const url = new URL(req.url ?? "/", "http://x");
     const route = `${req.method} ${url.pathname}`;
     try {
+      // The model relay for OpenCode in a sandbox: its own pass check, nothing else of the API.
+      if (url.pathname.startsWith(LLM_RELAY_PREFIX)) { await handleLlmRelay(req, res, url); return; }
       const isApi = /^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"; // "/admin" itself is the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
       // Who is calling: the chat in the WordPress widget (signed per-person token, only its own site) or the app / admin.
@@ -266,7 +272,13 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       const internalHdr = String(req.headers["x-livecrafts-internal"] ?? "");
       const internalBuf = Buffer.from(internalHdr);
       const expectedBuf = Buffer.from(internalMcpToken);
-      const isInternalMcp = internalHdr.length > 0 && internalBuf.length === expectedBuf.length && nodeCrypto.timingSafeEqual(internalBuf, expectedBuf);
+      let isInternalMcp = internalHdr.length > 0 && internalBuf.length === expectedBuf.length && nodeCrypto.timingSafeEqual(internalBuf, expectedBuf);
+      // OpenCode in a sandbox: its chat pass opens this chat's MCP endpoint and nothing else.
+      if (!isInternalMcp && req.headers["x-livecrafts-sandbox"]) {
+        const pass = passFrom(req.headers);
+        if (!pass || url.pathname !== `/mcp/${pass.siteId}` || url.searchParams.get("jobId") !== pass.jobId) return send(res, 401, { error: "This chat pass does not open this address." });
+        isInternalMcp = true;
+      }
       const widgetToken = String(req.headers["x-livecrafts-widget"] ?? "");
       if (isInternalMcp) {
         caller = { via: "admin" };
@@ -1220,12 +1232,23 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   // is not its own, so two of them on one server would refuse each other's connections.
   const wss = new WebSocketServer({ noServer: true });
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const cdpWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 * 1024, perMessageDeflate: false });
   server.on("upgrade", (req, socket, head) => {
     const u = new URL(req.url ?? "/", "http://x");
     const p = u.pathname;
     if (p === "/connector") return connector.handleUpgrade(req, socket, head);
     if (p === "/voice/stream") return wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
     if (p === "/browser/stream") return browserWss.handleUpgrade(req, socket, head, (ws) => browserWss.emit("connection", ws, req));
+    if (p === "/sandbox/cdp") {
+      // OpenCode's browser (Playwright MCP in a chat's sandbox) → the shared Chromium on Steel, key added here.
+      const pass = passFrom(req.headers, u);
+      if (!pass || !runner.get(pass.jobId)) { socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); return socket.destroy(); }
+      void ensureSteelSession("shared-browser", { width: 1280, height: 800, timeoutMs: 6 * 60 * 60_000 }).then((st) => {
+        if (!st) { socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n"); return socket.destroy(); }
+        cdpWss.handleUpgrade(req, socket, head, (ws) => relayCdp(ws, pass.jobId, st.wsUrl));
+      }, () => { socket.write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); socket.destroy(); });
+      return;
+    }
     const bm = p.match(/^\/jobs\/([\w-]+)\/browser$/);
     if (bm) {
       // The ticket (one use, 30 seconds) came from POST /jobs/:id/browser/ticket, which checked who is asking.
@@ -1255,14 +1278,17 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   const watchBrowser = (ws: WebSocket, jobId: string, control: boolean) => {
     let off: (() => void) | null = null;
     let closed = false;
-    ws.on("close", () => { closed = true; off?.(); });
-    void wpAdmin.watch(jobId, (m) => {
+    const toPane = (m: WpMessage) => {
       if (ws.readyState !== WebSocket.OPEN) return;
       if (m.type === "frame") {
         if (ws.bufferedAmount > 1_500_000) return; // a slow connection skips frames instead of falling behind
         ws.send(m.data, { binary: true });
       } else ws.send(JSON.stringify(m));
-    }).then((stop) => { if (closed) stop(); else off = stop; });
+    };
+    // OpenCode's browser in a sandbox chat (cdpRelay.ts) shows in the same pane.
+    const offSandbox = watchSandboxBrowser(jobId, toPane);
+    ws.on("close", () => { closed = true; off?.(); offSandbox(); });
+    void wpAdmin.watch(jobId, toPane).then((stop) => { if (closed) stop(); else off = stop; });
     // One at a time, in the order they came: a key's down and up, or a click's press and release, must not overtake
     // each other. Pointer moves that pile up behind a slow step are dropped (only the newest one matters).
     let chain: Promise<unknown> = Promise.resolve();

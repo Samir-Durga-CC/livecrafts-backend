@@ -24,7 +24,7 @@ export interface RailwayConfig {
   fetch?: typeof fetch;
 }
 
-const SANDBOX_FIELDS = "id status region createdAt idleTimeoutMinutes failureReason";
+const SANDBOX_FIELDS = "id status region createdAt idleTimeoutMinutes failureReason domains { domain port }";
 
 export class RailwayError extends Error {
   constructor(message: string, readonly status?: number) { super(message); this.name = "RailwayError"; }
@@ -68,7 +68,8 @@ export class RailwaySandboxes implements ShellSandboxProvider {
   private env() { return this.cfg.environmentId; }
 
   async create(o: CreateOptions): Promise<ShellSandbox> {
-    const input: Record<string, unknown> = { environmentId: this.env(), networkIsolation: "ISOLATED" };
+    const input: Record<string, unknown> = { environmentId: this.env(), networkIsolation: o.publicPort ? "PRIVATE" : "ISOLATED" };
+    if (o.publicPort) input.publicDomains = [{ port: o.publicPort }];
     if (o.template) input.template = { name: templateKey(o.template) };
     if (o.variables && Object.keys(o.variables).length) input.variables = o.variables;
     if (o.idleTimeoutMinutes != null) input.idleTimeoutMinutes = o.idleTimeoutMinutes;
@@ -176,5 +177,6 @@ function toSandbox(n: any): ShellSandbox {
     id: String(n?.id ?? ""), status: String(n?.status ?? "FAILED") as ShellSandboxStatus,
     region: n?.region ?? undefined, createdAt: n?.createdAt ?? undefined,
     idleTimeoutMinutes: n?.idleTimeoutMinutes ?? null, failureReason: n?.failureReason ?? null,
+    domains: Array.isArray(n?.domains) ? n.domains.map((d: any) => ({ port: Number(d.port), url: `https://${d.domain}` })) : [],
   };
 }

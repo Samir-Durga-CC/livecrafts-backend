@@ -18,6 +18,8 @@ export interface ShellSandbox {
   idleTimeoutMinutes?: number | null;
   /** Why it failed (only when status is FAILED). */
   failureReason?: string | null;
+  /** Public HTTPS addresses, by the sandbox port they reach (only when created with publicPort). */
+  domains?: { port: number; url: string }[];
 }
 
 export interface ExecResult {
@@ -50,6 +52,12 @@ export interface CreateOptions {
   idleTimeoutMinutes?: number;
   cpu?: number;
   memoryGB?: number;
+  /**
+   * Give this sandbox port a public HTTPS address (the backend reaches OpenCode's server there; it needs a password).
+   * On Railway this requires the PRIVATE network: the sandbox can then also reach the project's services, which is
+   * acceptable only because the one service there (Steel) answers nothing without its key.
+   */
+  publicPort?: number;
 }
 
 export interface ShellSandboxProvider {

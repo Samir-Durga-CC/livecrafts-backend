@@ -26,6 +26,10 @@ import { compactMessages, measure } from "./chatContext.js";
 const SYSTEM_CHARS_ESTIMATE = 48_000;
 import { decideToolCall } from "./toolGate.js";
 import { runOpenCode, type StartOpenCodeHost } from "./opencode/engine.js";
+import { parseOpenCodeModel } from "./opencode/config.js";
+import { sandboxOpenCodeConfig, sandboxOpenCodeHost } from "./opencode/sandboxHost.js";
+import { signSandboxPass } from "./opencode/sandboxAuth.js";
+import { SANDBOX_PATHS, shellSandboxProvider } from "./shellSandbox/index.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
 import { wpAdmin } from "./wpadmin.js";
 import { cleanPlan, healthLines } from "./workspace.js";
@@ -763,12 +767,32 @@ export class JobRunner {
           return `## ${String(m.role).toUpperCase()}\n${c}`;
         }).join("\n\n");
         let step = 0;
+        // OpenCode as a real coding agent, in a sandbox of its own (sandboxHost.ts): when Railway sandboxes are set up
+        // and the backend has a public address the sandbox can call back to. Otherwise the locked-down local mode.
+        const sandboxes = this.openCodeHost ? null : shellSandboxProvider();
+        const publicUrl = (process.env.LC_PUBLIC_URL ?? "").trim();
+        const inSandbox = !!sandboxes && /^https:\/\//.test(publicUrl);
+        const pass = inSandbox ? signSandboxPass({ jobId: job.id, siteId: site.id }) : "";
+        const toolCalls = new Map<string, string>();
         const oc = await runOpenCode({
-          model: requestedModel, system: sys, prompt: hist, title: `${site.name}: ${lastRequestText(job).slice(0, 60)}`,
+          ...(inSandbox ? {
+            config: sandboxOpenCodeConfig({ model: parseOpenCodeModel(requestedModel), publicUrl, siteId: site.id, jobId: job.id, pass }),
+            directory: SANDBOX_PATHS.work,
+            startHost: sandboxOpenCodeHost({ provider: sandboxes!, onLog: (level, message) => this.emit(job, "bg_log", { level, message }) }),
+            onTool: (t) => {
+              const name = t.agent ? `${t.tool} (${t.agent})` : t.tool;
+              if (t.phase === "start") { toolCalls.set(t.callID, name); this.emit(job, "tool_start", { tool: name, input: t.input }); }
+              else this.emit(job, "tool_end", { tool: toolCalls.get(t.callID) ?? name, ok: !!t.ok, error: t.error, ui: t.output ? { summary: t.output.slice(0, 400) } : undefined });
+            },
+          } : {}),
+          model: requestedModel, prompt: hist,
+          system: inSandbox ? sys + "\n\nYOUR MACHINE: you work on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet). Use your own tools there: bash, read/edit/write files, webfetch. " +
+            "For independent pieces of work, start subagents with the task tool - they run in parallel. Your browser is the steel_browser_* tools (a real Chromium; the person watches it live): use it to look at sites and check your work. " +
+            "Changes to the customer's WordPress site still go through the livecraft_* tools (they keep the history and ask the person when needed)." : sys, title: `${site.name}: ${lastRequestText(job).slice(0, 60)}`,
           mcpUrl: `${this.localServerUrl}/mcp/${site.id}?jobId=${encodeURIComponent(job.id)}`,
           mcpHeaders: this.internalMcpToken ? { "X-Livecrafts-Internal": this.internalMcpToken } : {},
           providerKeys: { anthropic: secrets.providerKey("anthropic"), openai: secrets.providerKey("openai"), openrouter: secrets.providerKey("openrouter"), google: secrets.providerKey("google"), groq: secrets.providerKey("groq") },
-          abortSignal, startHost: this.openCodeHost,
+          abortSignal, ...(inSandbox ? {} : { startHost: this.openCodeHost }),
           onTextDelta: (d) => this.broadcast(job, "text_delta", { text: d }),
           onLog: (level, message) => this.emit(job, "bg_log", { level, message }),
           // OpenCode's own task list (its todowrite tool) is this chat's task list card.

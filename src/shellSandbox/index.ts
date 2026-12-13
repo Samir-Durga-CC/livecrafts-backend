@@ -4,7 +4,7 @@ import { RailwaySandboxes } from "./railway.js";
 
 export * from "./provider.js";
 export { RailwaySandboxes, RailwayError, RAILWAY_API } from "./railway.js";
-export { SHELL_TEMPLATE, OPENCODE_VERSION, RUN_AS_LC } from "./template.js";
+export { SHELL_TEMPLATE, OPENCODE_VERSION, PLAYWRIGHT_MCP_VERSION, RUN_AS_LC, SANDBOX_PATHS } from "./template.js";
 
 /** The configured sandbox host, or null when none is set up (then nothing may use a shell sandbox). */
 export function shellSandboxProvider(opts: { fetch?: typeof fetch } = {}): ShellSandboxProvider | null {

@@ -171,6 +171,19 @@ when no Chrome/Edge is installed — say so if that happens.
   all checks passed. Staging still needs the Railway Steel URL + key pasted in Settings (it pointed at a dead ngrok).
   **Samir's direction (2026-12-13): subagents, parallel work, sandbox and browser control must use OpenCode's
   built-ins (task tool, bash/edit, MCP browser), not our own code.** Replan phases 2-4 around that.
+- **2026-12-13: OpenCode's own agent in a sandbox (built).** An `opencode:<provider>/<model>` chat runs OpenCode in a
+  Railway sandbox per request when `shellSandboxProvider()` is configured AND `LC_PUBLIC_URL` is an https address the
+  sandbox can call back to (else the old locked-down local mode). Files: `src/opencode/sandboxHost.ts` (start sandbox,
+  `opencode serve` with a password, config with its own tools on), `llmRelay.ts` (`/sandbox/llm/<provider>/...`, the
+  backend's key added), `cdpRelay.ts` (`/sandbox/cdp`: Playwright MCP → shared Steel Chromium, live frames + pointer to
+  the Browser pane), `sandboxAuth.ts` (signed chat pass, `data/sandbox-signing.key`, opens only that chat's MCP,
+  relay and browser). Engine maps OpenCode's own tool calls (also inside `task` subagents) to `tool_start/tool_end`.
+  Image `livecrafts-shell-v2` (OpenCode 1.19.6 = our SDK, `@playwright/mcp` 0.0.87). MCP name `steel` → tools
+  `steel_browser_*`. Proof: `npm run proof -- opencode` (ngrok tunnel; 9/9 passed: 2 parallel task subagents, bash,
+  browser via Steel, frames to the pane, all model calls via the relay). Known: ~2 min before the first tool call
+  (not investigated); pane and relay must be in the same server process (Hostinger runs two); `--isolated` gives each
+  chat its own context but the CDP relay passes every command (a chat could in theory reach another chat's pages).
+  To switch on staging: `LC_PUBLIC_URL`, `LC_RAILWAY_TOKEN` (+ `_KIND`, `LC_RAILWAY_ENVIRONMENT_ID`), OpenAI key, Steel URL+key.
 - Steel locally (end of 2026-12-12, all stopped on Samir's request; superseded by Railway):
   - Docker's disk moved to `D:\DockerDesktopWSL` (old C: copy deleted, C: ~17 GB free). Startup crashes were stale
     socket files (`Docker\run\dockerInference`, `docker-secrets-engine\engine.sock`) left by force-closing Docker:

@@ -41,12 +41,21 @@ export interface OpenCodeRun {
   mcpHeaders: Record<string, string>;
   providerKeys?: Record<string, string>;
   subagents?: boolean;
+  /** Use this OpenCode config instead of the locked-down one (OpenCode in a sandbox: its own tools on). */
+  config?: Config;
+  /** OpenCode's working folder; default: a new empty temp folder on this machine. */
+  directory?: string;
   abortSignal: AbortSignal;
   startHost?: StartOpenCodeHost;
   onTextDelta?: (text: string) => void;
   onLog?: (level: "info" | "warn" | "error", message: string) => void;
   /** OpenCode's todo list changed (its todowrite tool): the whole list, as OpenCode has it. */
   onPlan?: (items: { content: string; status: string }[]) => void;
+  /**
+   * One of OpenCode's OWN tools (bash, edit, task, browser_*, ...) started or finished, in the main session or in a
+   * subagent (`agent` names it). Livecraft tools are not reported here: our MCP endpoint records them itself.
+   */
+  onTool?: (t: { phase: "start" | "end"; callID: string; tool: string; input: unknown; ok?: boolean; error?: string; output?: string; agent?: string }) => void;
   /** Once per finished model message: its tokens. */
   onUsage?: (u: { input: number; output: number; cacheRead: number; cacheWrite: number; model: string }) => void;
 }
@@ -55,9 +64,10 @@ export interface OpenCodeResult { text: string; sessionID: string; usage: { inpu
 
 export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
   const model = parseOpenCodeModel(r.model);
-  const config = openCodeConfig({ model, mcpUrl: r.mcpUrl, mcpHeaders: r.mcpHeaders, providerKeys: r.providerKeys, subagents: r.subagents });
+  const config = r.config ?? openCodeConfig({ model, mcpUrl: r.mcpUrl, mcpHeaders: r.mcpHeaders, providerKeys: r.providerKeys, subagents: r.subagents });
   // An empty folder: OpenCode treats its working folder as "the project". Ours has nothing in it to read or change.
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lc-opencode-"));
+  const ownDir = !r.directory;
+  const directory = r.directory ?? fs.mkdtempSync(path.join(os.tmpdir(), "lc-opencode-"));
   const stop = new AbortController();
   const signal = AbortSignal.any([r.abortSignal, stop.signal]);
   let host: OpenCodeHost | null = null;
@@ -87,13 +97,16 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
     if (r.abortSignal.aborted) onAbort();
     else r.abortSignal.addEventListener("abort", onAbort, { once: true });
     await client.session.promptAsync({ sessionID, system: r.system, model, parts: [{ type: "text", text: r.prompt }] }, { throwOnError: true } as any);
-    r.onLog?.("info", `OpenCode session ${sessionID} started (${model.providerID}/${model.modelID}, tools: ${MCP_NAME} only)`);
+    r.onLog?.("info", `OpenCode session ${sessionID} started (${model.providerID}/${model.modelID}, tools: ${r.config ? "its own + " : ""}${MCP_NAME}${r.config ? " + browser" : " only"})`);
 
     const role = new Map<string, string>();                 // messageID → user | assistant
     const textParts = new Map<string, { messageID: string; text: string; synthetic?: boolean }>();
     const partKind = new Map<string, string>();             // partID → text | tool | ...
     const usage = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number; model: string }>();
     let lastAssistant = "";
+    // Subagents (OpenCode's task tool) work in child sessions: their tool calls belong to this chat too.
+    const children = new Map<string, string>(); // child sessionID -> its title
+    const toolState = new Map<string, string>();   // callID -> last status reported
 
     for (;;) {
       if (r.abortSignal.aborted) throw r.abortSignal.reason ?? new Error("Stopped");
@@ -105,6 +118,31 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
         continue;
       }
       const p = e.properties ?? {};
+      if (process.env.LC_OPENCODE_EVENT_LOG) fs.appendFileSync(process.env.LC_OPENCODE_EVENT_LOG, JSON.stringify(e).slice(0, 600) + "\n");
+      if (e.type === "session.created" || e.type === "session.updated") {
+        const info = p.info ?? {};
+        if (info.parentID && (info.parentID === sessionID || children.has(info.parentID)) && !children.has(info.id)) children.set(info.id, String(info.title ?? "subagent"));
+        continue;
+      }
+      // A tool part's later updates carry only properties.sessionID (not part.sessionID): read it from there.
+      const partSid = p.part?.sessionID ?? p.sessionID;
+      if (e.type === "message.part.updated" && p.part?.type === "tool" && (partSid === sessionID || children.has(partSid))) {
+        const part = p.part, st = part.state ?? {};
+        const tool = String(part.tool ?? "");
+        const prev = toolState.get(part.callID);
+        const agent = partSid === sessionID ? undefined : children.get(partSid);
+        // The task tool names its child session as soon as it runs.
+        const child = st.metadata?.sessionId;
+        if (tool === "task" && typeof child === "string" && !children.has(child)) children.set(child, String(st.title ?? st.input?.description ?? "subagent"));
+        if (!tool.startsWith(`${MCP_NAME}_`) && !/^todo(write|read)$/.test(tool)) {
+          if ((!prev || prev === "pending") && (st.status === "running" || st.status === "completed" || st.status === "error")) r.onTool?.({ phase: "start", callID: part.callID, tool, input: st.input, agent });
+          if ((st.status === "completed" || st.status === "error") && prev !== "completed" && prev !== "error") {
+            r.onTool?.({ phase: "end", callID: part.callID, tool, input: st.input, ok: st.status === "completed", error: st.error ? String(st.error).slice(0, 500) : undefined, output: typeof st.output === "string" ? st.output.slice(0, 2000) : undefined, agent });
+          }
+        }
+        if (st.status) toolState.set(part.callID, st.status);
+        if (partSid !== sessionID) continue;
+      }
       if (p.sessionID && p.sessionID !== sessionID) continue;
       if (e.type === "message.updated") {
         const info = p.info ?? {};
@@ -145,6 +183,6 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
     if (aborting) await Promise.race([aborting, new Promise((res) => setTimeout(res, 2_000))]);
     stop.abort();
     try { host?.close(); } catch { /* already gone */ }
-    fs.rmSync(directory, { recursive: true, force: true });
+    if (ownDir) fs.rmSync(directory, { recursive: true, force: true });
   }
 }
