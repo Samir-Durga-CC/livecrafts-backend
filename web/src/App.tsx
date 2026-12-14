@@ -384,8 +384,15 @@ export default function App() {
   /** Delete a chat from the history. What it changed on the site stays (drafts and published changes are separate). */
   const deleteChat = async (id: string) => {
     const j = jobs.find((x) => x.id === id);
-    if (j && (j.status === "running" || j.status === "queued")) { toast("Stop this chat first, then delete it."); return; }
-    const ok = await confirmAction({ title: "Delete this chat?", description: "The conversation is removed from your history. Changes it made to the site stay, and so do its drafts in Review changes.", confirmLabel: "Delete chat", destructive: true });
+    const running = !!(j && (j.status === "running" || j.status === "queued"));
+    const ok = await confirmAction({
+      title: running ? "Stop and delete this chat?" : "Delete this chat?",
+      description: running
+        ? "This chat is currently running. Deleting it will stop the active run and remove it from your history."
+        : "The conversation is removed from your history. Changes it made to the site stay, and so do its drafts in Review changes.",
+      confirmLabel: running ? "Stop & delete" : "Delete chat",
+      destructive: true,
+    });
     if (!ok) return;
     try {
       await api.deleteJob(id);

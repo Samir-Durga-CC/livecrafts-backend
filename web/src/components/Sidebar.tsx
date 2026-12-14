@@ -49,8 +49,8 @@ function Session({ j, jobId, titles, pinned, onSelectJob, onTogglePin, onDeleteJ
       </Tip>
       <button type="button" className={`pin-btn ${pinned.includes(j.id) ? "on" : ""}`} aria-label={pinned.includes(j.id) ? "Unpin" : "Pin"} aria-pressed={pinned.includes(j.id)} onClick={() => onTogglePin(j.id)}><Icon.Pin size={14} /></button>
       {onDeleteJob && (
-        <button type="button" className="pin-btn del-btn" aria-label={`Delete ${titleOf(j, titles)}`} disabled={j.status === "running" || j.status === "queued"}
-          title={j.status === "running" || j.status === "queued" ? "Stop it first" : "Delete chat"} onClick={() => onDeleteJob(j.id)}><Icon.Trash size={14} /></button>
+        <button type="button" className="pin-btn del-btn" aria-label={`Delete ${titleOf(j, titles)}`}
+          title="Delete chat" onClick={() => onDeleteJob(j.id)}><Icon.Trash size={14} /></button>
       )}
     </div>
   );

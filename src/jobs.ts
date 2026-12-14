@@ -551,10 +551,19 @@ export class JobRunner {
     return { ...after, compacted: true, before: before.tokens };
   }
 
-  /** Delete a chat (not while it is working). Changes already made on the site stay. */
+  /** Delete a chat (stops it first if currently running or queued). Changes already made on the site stay. */
   delete(jobId: string) {
     const job = this.mustGet(jobId);
-    if (this.active.has(jobId) || job.status === "running" || job.status === "queued") throw new Error("This chat is still working. Wait until it finishes.");
+    const c = this.control.get(jobId);
+    if (c) {
+      c.stop = true;
+      c.abort.abort(new Error("Deleted by the person"));
+      this.control.delete(jobId);
+    }
+    this.stopRequested.delete(jobId);
+    this.again.delete(jobId);
+    this.active.delete(jobId);
+    this.live.delete(jobId);
     this.jobs.delete(jobId);
     this.listeners.delete(jobId);
     void wpAdmin.close(jobId, true);
