@@ -25,7 +25,10 @@ export interface ConnectorHello {
   machine: string;
   platform: string;
   version: string;
-  agents: { claude?: { installed: boolean; version?: string; loggedIn: boolean; authMethod?: string; error?: string; fix?: string } };
+  agents: {
+    claude?: { installed: boolean; version?: string; loggedIn: boolean; authMethod?: string; error?: string; fix?: string };
+    codex?: { installed: boolean; version?: string; loggedIn: boolean; error?: string; fix?: string };
+  };
   browser?: { available: boolean; path?: string };
 }
 
@@ -60,6 +63,7 @@ function lineReader(onEvent: (ev: any) => void) {
 /** Only what the UI shows is kept from the hello, and every field is cut to size: it comes from outside. */
 function cleanHello(h: any): ConnectorHello {
   const c = h?.agents?.claude;
+  const x = h?.agents?.codex;
   const b = h?.browser;
   return {
     machine: str(h?.machine, 80) ?? "unknown computer",
@@ -69,6 +73,10 @@ function cleanHello(h: any): ConnectorHello {
       claude: c ? {
         installed: !!c.installed, loggedIn: !!c.loggedIn, version: str(c.version, 60), authMethod: str(c.authMethod, 40),
         error: str(c.error, 300), fix: str(c.fix, 300),
+      } : undefined,
+      codex: x ? {
+        installed: !!x.installed, loggedIn: !!x.loggedIn, version: str(x.version, 60),
+        error: str(x.error, 300), fix: str(x.fix, 300),
       } : undefined,
     },
     browser: b ? { available: !!b.available, path: str(b.path, 200) } : undefined,
@@ -201,8 +209,8 @@ class Connector {
       o.abortSignal?.addEventListener("abort", p.onAbort, { once: true });
       this.pending.set(id, p);
       ws.send(JSON.stringify({
-        type: "run", id, agent: "claude", timeoutMs: o.timeoutMs,
-        job: { model: job.model, system: job.system, stdin: job.stdin, stream: job.stream, effort: job.effort ?? "" },
+        type: "run", id, agent: job.agent ?? "claude", timeoutMs: o.timeoutMs,
+        job: { agent: job.agent ?? "claude", model: job.model, system: job.system, stdin: job.stdin, stream: job.stream, effort: job.effort ?? "" },
       }));
     });
   }
@@ -222,6 +230,21 @@ class Connector {
     };
   }
 
+  /** The Codex CLI's status as the connected computer reported it, or null when no computer is connected. */
+  codexStatus(): CliStatus | null {
+    if (!this.connected()) return null;
+    const x = this.hello!.agents.codex;
+    const ready = !!x?.installed && !!x?.loggedIn;
+    return {
+      installed: !!x?.installed, version: x?.version, loggedIn: !!x?.loggedIn, ready,
+      bin: `your computer (${this.hello!.machine})`,
+      ...(ready ? {} : {
+        error: x?.error ?? (x?.installed ? "The Codex CLI on your computer is not signed in." : "The Codex CLI is not installed on your computer."),
+        fix: x?.fix ?? (x?.installed ? 'Run "codex login" on your computer, then restart the connector.' : 'Install Codex CLI ("npm install -g @openai/codex") on your computer, then restart the connector.'),
+      }),
+    };
+  }
+
   /** For the Integrations screen. */
   info() {
     return {
@@ -230,6 +253,7 @@ class Connector {
       since: this.connected() ? new Date(this.since).toISOString() : undefined,
       machine: this.hello?.machine, platform: this.hello?.platform, version: this.hello?.version,
       claude: this.hello?.agents.claude,
+      codex: this.hello?.agents.codex,
       running: this.pending.size,
     };
   }

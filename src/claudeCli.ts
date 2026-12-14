@@ -140,7 +140,7 @@ type Block = { type: "text"; text: string } | { type: "image"; source: { type: "
  * whole transcript into the cache - measured: a 56k-token step read 0 tokens from the cache, the same step split
  * read 56k. The instruction that used to close the transcript is at the end of the system prompt instead.
  */
-function render(o: LanguageModelV4CallOptions, max: number) {
+export function render(o: LanguageModelV4CallOptions, max: number) {
   const system: string[] = [];
   const blocks: Block[] = [{ type: "text", text: [
     "<transcript>",
@@ -387,7 +387,7 @@ const scratch = () => {
  * computer through the connector (connector.ts), which builds the SAME flags itself: the backend never sends a
  * command line to someone's computer, only these fields.
  */
-export interface CliJob { model: string; system: string; stdin: string; stream: boolean; effort?: string }
+export interface CliJob { agent?: "claude" | "codex"; model: string; system: string; stdin: string; stream: boolean; effort?: string }
 
 /** The command line for a job whose system prompt is in `systemFile`. Keep in step with tools/connector.mjs. */
 export function jobArgs(job: CliJob, systemFile: string): string[] {
@@ -513,7 +513,7 @@ async function runLocal(bin: Bin, job: CliJob, o: RunOpts, onEvent?: (ev: any) =
 }
 
 /** stdin for the CLI: one stream-json message, its content the transcript's blocks (see render). */
-function stdinFor(blocks: Block[]): string {
+export function stdinFor(blocks: Block[]): string {
   return `${JSON.stringify({ type: "user", message: { role: "user", content: blocks } })}\n`;
 }
 

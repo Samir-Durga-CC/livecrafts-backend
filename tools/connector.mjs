@@ -100,6 +100,24 @@ async function claudeStatus() {
   return s;
 }
 
+let codexBin = null;
+async function codexStatus() {
+  const s = { installed: false, loggedIn: false };
+  codexBin = null;
+  const list = process.platform === "win32"
+    ? [asBin("codex.exe"), asBin("codex"), asBin("codex.cmd")]
+    : [asBin("codex"), asBin(path.join(os.homedir(), ".local", "bin", "codex")), asBin("/usr/local/bin/codex")];
+  for (const b of list) {
+    const v = await exec(b, ["--version"]);
+    if (v.code === 0 && /\d+\.\d+/.test(v.out)) { codexBin = b; s.installed = true; s.version = v.out.trim().split("\n").pop().slice(0, 60); break; }
+  }
+  if (!codexBin) { s.error = "Codex CLI was not found on this computer."; s.fix = 'Install with "npm install -g @openai/codex", then restart the connector.'; return s; }
+  const a = await exec(codexBin, ["login", "status"]);
+  s.loggedIn = a.code === 0;
+  if (!s.loggedIn) { s.error = "Codex CLI is installed but not signed in."; s.fix = 'Run "codex login" on this computer, then restart the connector.'; }
+  return s;
+}
+
 /** The command line - built HERE from plain fields, never taken from the backend. Same flags as jobArgs(). */
 function argsFor(job, systemFile) {
   return [
@@ -125,24 +143,38 @@ let ws = null, hello = null, backoff = 1000, stopping = false;
 
 function send(o) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o)); }
 
+function codexArgsFor(job) {
+  const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only"];
+  if (job.model && job.model !== "default") args.push("-m", job.model);
+  args.push("-");
+  return args;
+}
+
 function runJob(id, job, timeoutMs) {
+  const agent = job?.agent === "codex" ? "codex" : "claude";
   const bad = typeof job?.model !== "string" || !/^[A-Za-z0-9._:[\]-]{1,60}$/.test(job.model) ? "model"
     : !EFFORTS.has(job.effort ?? "") ? "effort"
     : typeof job.system !== "string" || typeof job.stdin !== "string" ? "content" : "";
   if (bad) return send({ type: "exit", id, code: null, error: `The connector refused this step (bad ${bad}).` });
-  if (!bin || !hello?.agents.claude?.loggedIn) return send({ type: "exit", id, code: null, error: hello?.agents.claude?.error ?? "Claude Code is not ready on this computer." });
+  if (agent === "codex") {
+    if (!codexBin || !hello?.agents.codex?.loggedIn) return send({ type: "exit", id, code: null, error: hello?.agents.codex?.error ?? "Codex CLI is not ready on this computer." });
+  } else {
+    if (!bin || !hello?.agents.claude?.loggedIn) return send({ type: "exit", id, code: null, error: hello?.agents.claude?.error ?? "Claude Code is not ready on this computer." });
+  }
   if (running.size >= MAX_PARALLEL) return send({ type: "exit", id, code: null, error: `This computer is already running ${MAX_PARALLEL} steps - try again in a moment.` });
 
-  const systemFile = path.join(scratch, `sys-${crypto.randomBytes(6).toString("hex")}.txt`);
-  fs.writeFileSync(systemFile, job.system, "utf8");
+  const systemFile = agent === "claude" ? path.join(scratch, `sys-${crypto.randomBytes(6).toString("hex")}.txt`) : "";
+  if (systemFile) fs.writeFileSync(systemFile, job.system, "utf8");
+  const target = agent === "codex" ? codexBin : bin;
+  const cliArgs = agent === "codex" ? codexArgsFor(job) : argsFor(job, systemFile);
   let child;
-  try { child = spawn(bin.cmd, [...bin.prefix, ...argsFor(job, systemFile)], { cwd: scratch, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() }); }
-  catch (e) { fs.rmSync(systemFile, { force: true }); return send({ type: "exit", id, code: null, error: String(e.message) }); }
+  try { child = spawn(target.cmd, [...target.prefix, ...cliArgs], { cwd: scratch, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() }); }
+  catch (e) { if (systemFile) fs.rmSync(systemFile, { force: true }); return send({ type: "exit", id, code: null, error: String(e.message) }); }
 
   const started = Date.now();
   const limit = setTimeout(() => { try { child.kill(); } catch {} }, Math.min(Math.max(Number(timeoutMs) || 240_000, 10_000), 15 * 60_000) + 5_000);
   running.set(id, child);
-  log(`step ${id.slice(-6)}: claude ${job.model}${job.effort ? " (" + job.effort + ")" : ""} ...`);
+  log(`step ${id.slice(-6)}: ${agent} ${job.model}${job.effort ? " (" + job.effort + ")" : ""} ...`);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", (d) => send({ type: "out", id, data: d }));
@@ -151,14 +183,14 @@ function runJob(id, job, timeoutMs) {
     if (!running.has(id)) return;
     running.delete(id);
     clearTimeout(limit);
-    fs.rmSync(systemFile, { force: true });
+    if (systemFile) fs.rmSync(systemFile, { force: true });
     log(`step ${id.slice(-6)}: ${code === 0 ? "done" : "ended (" + (error ?? "exit " + code) + ")"} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
     send({ type: "exit", id, code, ...(error ? { error } : {}) });
   };
   child.on("error", (e) => done(null, String(e.message)));
   child.on("close", (code) => done(code));
   child.stdin.on("error", () => {});
-  child.stdin.end(job.stdin);
+  child.stdin.end(agent === "codex" && job.system ? `<system>\n${job.system}\n</system>\n\n${job.stdin}` : job.stdin);
 }
 
   // Remote browser binary discovery for CDP relay when the backend itself (e.g. Hostinger) has no Chrome.
@@ -514,11 +546,13 @@ function runJob(id, job, timeoutMs) {
       machine: os.hostname(),
       platform: process.platform,
       version: VERSION,
-      agents: { claude: await claudeStatus() },
+      agents: { claude: await claudeStatus(), codex: await codexStatus() },
       browser: { available: !!browserPath, ...(browserPath ? { path: path.basename(browserPath) } : {}) },
     };
     const c = hello.agents.claude;
+    const x = hello.agents.codex;
     log(c.installed ? `Claude Code ${c.version}${c.loggedIn ? ` - signed in (${c.authMethod ?? "subscription"})` : " - NOT signed in"}` : "Claude Code NOT found");
+    log(x.installed ? `Codex CLI ${x.version}${x.loggedIn ? " - signed in" : " - NOT signed in"}` : "Codex CLI NOT found");
     if (browserPath) log(`Browser found (${browserPath}) - available for remote wp-admin/page checks.`);
     if (c.fix) log("-> " + c.fix);
 

@@ -7,7 +7,7 @@ import { config } from "./config.js";
  * An environment variable always wins over the file, so production can inject secrets without touching disk.
  * Before real customers: move this to an encrypted store / secret manager.
  */
-export type ProviderId = "openai" | "anthropic" | "claudecli" | "openrouter" | "groq" | "custom" | "gateway" | "google";
+export type ProviderId = "openai" | "anthropic" | "claudecli" | "codexcli" | "openrouter" | "groq" | "custom" | "gateway" | "google";
 interface ProviderSecret { apiKey?: string; baseUrl?: string; /** Extra model names the person added for this provider (beyond the built-in examples). */ models?: string[] }
 /** A person's Jira Cloud connection (jira.ts): kept here, on the backend only, never sent back to a browser. */
 interface JiraSecret { siteUrl: string; email: string; token: string; accountName?: string; connectedAt?: string }
@@ -95,8 +95,9 @@ function write(s: Secrets) { fs.mkdirSync(config.dataDir, { recursive: true }); 
 /** The environment variable each provider's key comes from (it wins over a key saved in the app). */
 export const PROVIDER_ENV: Record<ProviderId, string> = {
   openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", openrouter: "OPENROUTER_API_KEY",
-  // The local Claude CLI signs in itself ("claude auth login"), so it has no key here.
+  // The local CLIs sign in themselves ("claude auth login" / "codex login"), so they have no key here.
   claudecli: "LC_CLAUDE_CLI_UNUSED",
+  codexcli: "LC_CODEX_CLI_UNUSED",
   groq: "GROQ_API_KEY", custom: "LC_CUSTOM_API_KEY", gateway: "AI_GATEWAY_API_KEY",
   // Google AI Studio: used for image generation AND image-to-image editing (images.ts).
   google: "GEMINI_API_KEY",

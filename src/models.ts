@@ -6,6 +6,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createGateway } from "ai";
 import { secrets, type ProviderId } from "./secrets.js";
 import { CLAUDE_CLI_MODELS, claudeCliModel, claudeCliStatus, type CliStatus } from "./claudeCli.js";
+import { CODEX_CLI_MODELS, codexCliModel, codexCliStatus } from "./codexCli.js";
 
 /**
  * One place that turns "provider:model" into a model the agent can use, with the provider's key.
@@ -17,6 +18,7 @@ export const PROVIDERS: { id: ProviderId; name: string; needsBaseUrl?: boolean; 
   { id: "openai", name: "OpenAI", examples: ["gpt-5.5", "gpt-5.4-mini"], keyHelp: "platform.openai.com → API keys" },
   { id: "anthropic", name: "Anthropic (Claude)", examples: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"], keyHelp: "console.anthropic.com → API keys" },
   { id: "claudecli", name: "Claude CLI (your Claude subscription)", needsNoKey: true, examples: CLAUDE_CLI_MODELS, keyHelp: 'No API key: Claude Code answers, signed in with "claude auth login" - on your own computer through the connector, or on the backend machine.' },
+  { id: "codexcli", name: "Codex CLI (your ChatGPT subscription)", needsNoKey: true, examples: CODEX_CLI_MODELS, keyHelp: 'No API key: OpenAI Codex CLI answers, signed in with "codex login" - on your own computer through the connector, or on the backend machine.' },
   { id: "openrouter", name: "OpenRouter", examples: ["anthropic/claude-sonnet-5.5", "openai/gpt-5.5", "google/gemini-3-pro"], keyHelp: "openrouter.ai → Keys" },
   { id: "groq", name: "Groq", examples: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"], keyHelp: "console.groq.com → API Keys" },
   { id: "google", name: "Google (Gemini)", examples: ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-pro"], keyHelp: "aistudio.google.com → Get API key. The same key also generates and EDITS images (image-to-image)." },
@@ -42,7 +44,7 @@ export const specToString = (m: ModelSpec) => `${m.provider}:${m.model}`;
 
 function need(p: ProviderId): string {
   const key = secrets.providerKey(p);
-  if (!key && p !== "custom" && p !== "claudecli") throw new Error(`No API key for ${PROVIDERS.find((x) => x.id === p)?.name ?? p}. Add it in Integrations → AI models.`);
+  if (!key && p !== "custom" && p !== "claudecli" && p !== "codexcli") throw new Error(`No API key for ${PROVIDERS.find((x) => x.id === p)?.name ?? p}. Add it in Integrations → AI models.`);
   return key;
 }
 
@@ -54,6 +56,7 @@ export function resolveModel(spec: string): LanguageModel {
     case "anthropic": return createAnthropic({ apiKey: need("anthropic") })(model);
     // The local CLI: no key, no network call from here - it runs `claude --print` in the background.
     case "claudecli": return claudeCliModel(model) as unknown as LanguageModel;
+    case "codexcli": return codexCliModel(model) as unknown as LanguageModel;
     case "groq": return createGroq({ apiKey: need("groq") })(model);
     case "openrouter":
       return createOpenAICompatible({ name: "openrouter", baseURL: "https://openrouter.ai/api/v1", apiKey: need("openrouter"), headers: { "X-Title": "Livecrafts" } })(model);
@@ -76,19 +79,25 @@ export function resolveModel(spec: string): LanguageModel {
  * the person has to do about it (`fix`) - so the UI never has to special-case one provider's wording.
  */
 export async function providerStatus() {
-  const cli = await claudeCliStatus().catch((e): CliStatus => ({ installed: false, loggedIn: false, ready: false, error: String((e as Error).message) }));
+  const [cli, codex] = await Promise.all([
+    claudeCliStatus().catch((e): CliStatus => ({ installed: false, loggedIn: false, ready: false, error: String((e as Error).message) })),
+    codexCliStatus().catch((e): CliStatus => ({ installed: false, loggedIn: false, ready: false, error: String((e as Error).message) })),
+  ]);
 
   return PROVIDERS.map((p) => {
     const key = secrets.providerKey(p.id);
     const baseUrl = secrets.providerBaseUrl(p.id);
-    // Each provider has its own idea of "configured": the CLI signs itself in, the custom one needs an address.
-    const ready = p.id === "claudecli" ? cli.ready : p.id === "custom" ? !!baseUrl : !!key;
+    const cliStat = p.id === "claudecli" ? cli : p.id === "codexcli" ? codex : null;
+    // Each provider has its own idea of "configured": the CLIs sign in themselves, the custom one needs an address.
+    const ready = cliStat ? cliStat.ready : p.id === "custom" ? !!baseUrl : !!key;
     const reason = ready ? undefined
       : p.id === "claudecli" ? (cli.error ?? "The Claude CLI cannot answer on this machine.")
+      : p.id === "codexcli" ? (codex.error ?? "The Codex CLI cannot answer on this machine.")
       : p.id === "custom" && !baseUrl ? "This provider has no server address yet."
       : "No API key yet.";
     const fix = ready ? undefined
       : p.id === "claudecli" ? (cli.fix ?? 'Run "claude auth login" on the backend machine.')
+      : p.id === "codexcli" ? (codex.fix ?? 'Run "codex login" on the backend machine.')
       : `Add it in Integrations → AI models (${p.keyHelp}).`;
 
     return {
@@ -101,9 +110,9 @@ export async function providerStatus() {
       fix,
       /** The built-in examples plus every model name the person added for this provider. */
       models: [...new Set([...p.examples, ...secrets.providerModels(p.id)])],
-      keySource: p.id === "claudecli" ? (cli.ready ? "cli" : "none") : secrets.providerSource(p.id),
+      keySource: cliStat ? (cliStat.ready ? "cli" : "none") : secrets.providerSource(p.id),
       baseUrl: p.needsBaseUrl ? baseUrl : undefined,
-      ...(p.id === "claudecli" ? { cli } : {}),
+      ...(cliStat ? { cli: cliStat } : {}),
     };
   });
 }
@@ -142,7 +151,7 @@ export async function testModel(spec: string): Promise<{ ok: boolean; reply?: st
   } catch (e) {
     const msg = String((e as Error).message ?? e);
     // The Claude CLI already explains itself in words the person can act on - do not flatten it into "bad key".
-    if (parseModelSpec(spec).provider === "claudecli") return { ok: false, error: msg.slice(0, 300), ms: Date.now() - t };
+    if (parseModelSpec(spec).provider === "claudecli" || parseModelSpec(spec).provider === "codexcli") return { ok: false, error: msg.slice(0, 300), ms: Date.now() - t };
     const friendly = /401|invalid.*key|unauthorized|authentication/i.test(msg) ? "The provider rejected the API key."
       : /404|not.?found|does not exist|model_not_found/i.test(msg) ? "The provider does not know this model name."
       : /429|rate|quota|credit|billing/i.test(msg) ? "The provider refused for rate-limit, quota or billing reasons." : msg.slice(0, 300);
