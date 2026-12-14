@@ -92,7 +92,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
     if (!siteIds.length) return;
     setBusy(true);
     try {
-      const payload = { name: name.trim() || kinds[kind]?.label, kind, siteIds, every, day, time, autonomy, escalate };
+      const payload = { name: name.trim() || kinds[kind]?.label, kind, siteIds, every, day, time, tzOffset: new Date().getTimezoneOffset(), autonomy, escalate };
       if (initial) {
         await api.updateRoutine(initial.id, payload);
         toast.success("Routine updated");

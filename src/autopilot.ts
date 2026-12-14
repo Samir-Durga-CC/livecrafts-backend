@@ -28,8 +28,10 @@ export interface Routine {
   every: Every;
   /** weekly: 0 (Sun) – 6; monthly: 1 – 28. */
   day: number;
-  /** "09:00", server local time. */
+  /** "09:00", in tzOffset (or server local time if omitted). */
   time: string;
+  /** Browser Date.getTimezoneOffset() in minutes (e.g. -330 for IST); undefined = server local. */
+  tzOffset?: number;
   autonomy: Autonomy;
   escalate: boolean;
   active: boolean;
@@ -41,7 +43,7 @@ export interface Routine {
 
 export const KINDS: Record<RoutineKind, { label: string; brief: string; safe: string[] }> = {
   "health-fix": { label: "Health check + fix", safe: ["image optimisation", "page cache", "lazy loading"],
-    brief: "Run a health check of the site: errors, speed, broken links, forms, SSL, outdated plugins. Fix what you can and verify each fix." },
+    brief: "1) Run a health check of the site (errors, speed, broken links, forms, SSL, outdated plugins) and list all fix suggestions. 2) Fix every issue within your capability and verify each fix. 3) Re-run the health check afterwards to confirm the site is clean before finishing. 4) If anything is beyond your capability or unsafe, stop on that item and state what failed, what you tried, and what needs support." },
   "plugin-updates": { label: "Plugin updates", safe: ["minor and patch plugin updates"],
     brief: "Update plugins one at a time, smallest updates first. After each update check the pages and forms; if anything breaks, roll that update back and note the plugin and version." },
   speed: { label: "Speed check", safe: ["image optimisation", "page cache", "deferring scripts"],
@@ -63,8 +65,18 @@ export const autonomyBrief = (a: Autonomy, kind: RoutineKind): string =>
 export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" ? "request" : "every");
 
 /* ------------------------------------------------------------------ schedule */
-export function nextRun(r: Pick<Routine, "every" | "day" | "time">, from = new Date()): Date {
+export function nextRun(r: Pick<Routine, "every" | "day" | "time" | "tzOffset">, from = new Date()): Date {
   const [hh, mm] = /^(\d{1,2}):(\d{2})$/.test(r.time) ? r.time.split(":").map(Number) : [9, 0];
+  if (typeof r.tzOffset === "number" && Number.isFinite(r.tzOffset)) {
+    const shiftMs = r.tzOffset * 60_000;
+    const localFrom = new Date(from.getTime() - shiftMs);
+    const d = new Date(localFrom); d.setUTCHours(hh, mm, 0, 0);
+    if (r.every === "daily") { if (d <= localFrom) d.setUTCDate(d.getUTCDate() + 1); return new Date(d.getTime() + shiftMs); }
+    if (r.every === "weekly") { const add = (r.day - d.getUTCDay() + 7) % 7; d.setUTCDate(d.getUTCDate() + add); if (d <= localFrom) d.setUTCDate(d.getUTCDate() + 7); return new Date(d.getTime() + shiftMs); }
+    d.setUTCDate(Math.min(28, Math.max(1, r.day)));
+    if (d <= localFrom) { d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(Math.min(28, Math.max(1, r.day))); }
+    return new Date(d.getTime() + shiftMs);
+  }
   const d = new Date(from); d.setSeconds(0, 0); d.setHours(hh, mm);
   if (r.every === "daily") { if (d <= from) d.setDate(d.getDate() + 1); return d; }
   if (r.every === "weekly") { const add = (r.day - d.getDay() + 7) % 7; d.setDate(d.getDate() + add); if (d <= from) d.setDate(d.getDate() + 7); return d; }
@@ -92,10 +104,11 @@ export class Autopilot {
     const siteIds = Array.isArray(b.siteIds) ? [...new Set(b.siteIds.map(String))] as string[] : base?.siteIds ?? [];
     if (!siteIds.length) throw new AutopilotError(400, "Pick at least one site.");
     const time = typeof b.time === "string" && /^\d{1,2}:\d{2}$/.test(b.time) ? b.time : base?.time ?? "09:00";
+    const tzOffset = typeof b.tzOffset === "number" && Number.isFinite(b.tzOffset) ? Math.round(b.tzOffset) : base?.tzOffset;
     const day = Number.isInteger(b.day) ? Number(b.day) : base?.day ?? (every === "monthly" ? 1 : 1);
     return {
       name: String(b.name ?? base?.name ?? KINDS[kind].label).trim().slice(0, 80) || KINDS[kind].label,
-      kind, siteIds, every, day, time, autonomy,
+      kind, siteIds, every, day, time, ...(tzOffset !== undefined ? { tzOffset } : {}), autonomy,
       escalate: typeof b.escalate === "boolean" ? b.escalate : base?.escalate ?? true,
       active: typeof b.active === "boolean" ? b.active : base?.active ?? true,
       lastRunAt: base?.lastRunAt, lastTaskId: base?.lastTaskId,
@@ -123,7 +136,7 @@ export class Autopilot {
     const t = board.create({
       title: `${r.name} (${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`,
       detail: `${k.brief}\n\n${autonomyBrief(r.autonomy, r.kind)}\n\nEnd with a short report: what you checked, what you fixed (verified or not), what needs a person.`,
-      priority: "medium", labels: ["autopilot", r.kind], approvalMode: approvalModeOf(r.autonomy), siteIds: r.siteIds,
+      priority: "medium", labels: ["autopilot", r.kind, ...(r.escalate ? ["escalate"] : [])], approvalMode: approvalModeOf(r.autonomy), siteIds: r.siteIds,
     }, who);
     const started = board.start(t.id, who);
     this.store.put({ ...r, lastRunAt: iso(), lastTaskId: t.id, nextRunAt: nextRun(r).toISOString(), updatedAt: iso() });

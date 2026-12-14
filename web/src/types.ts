@@ -317,7 +317,7 @@ export type Autonomy = "report" | "ask" | "auto-safe";
 export type RoutineEvery = "daily" | "weekly" | "monthly";
 export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft";
 export interface Routine {
-  id: string; name: string; kind: RoutineKind; siteIds: string[]; every: RoutineEvery; day: number; time: string;
+  id: string; name: string; kind: RoutineKind; siteIds: string[]; every: RoutineEvery; day: number; time: string; tzOffset?: number;
   autonomy: Autonomy; escalate: boolean; active: boolean; lastRunAt?: string; lastTaskId?: string; nextRunAt: string;
   createdAt: string; updatedAt: string;
 }

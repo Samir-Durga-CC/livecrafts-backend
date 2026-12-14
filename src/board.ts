@@ -374,9 +374,16 @@ export class Board {
   }
 
   private jiraRound(t: BoardTask) {
-    if (!t.jira || !t.round) return;
+    if (!t.round) return;
     const round = t.round;
     const inRound = t.runs.filter((r) => r.state !== "todo");
+    if (!t.jira) {
+      if (!round.notedEnd && t.labels.includes("autopilot") && t.labels.includes("escalate") && inRound.length && inRound.every((r) => FINAL.includes(r.state)) && inRound.some((r) => r.state === "failed")) {
+        round.notedEnd = true; this.store.put(t);
+        void this.jiraEscalate(t.id);
+      }
+      return;
+    }
     if (!round.notedStart && inRound.some((r) => r.startedAt && r.startedAt >= round.startedAt)) {
       round.notedStart = true; this.store.put(t);
       void this.jiraStart(t.id);
@@ -384,6 +391,29 @@ export class Board {
     if (round.notedStart && !round.notedEnd && inRound.length && inRound.every((r) => FINAL.includes(r.state))) {
       round.notedEnd = true; this.store.put(t);
       void this.jiraEnd(t.id);
+    }
+  }
+
+  private async jiraEscalate(id: string) {
+    const t = this.store.get(id);
+    if (!t || t.jira) return;
+    const client = this.jiraFor(t);
+    if (!client) return;
+    try {
+      const projects = await client.projects();
+      const projectKey = projects[0]?.key;
+      if (!projectKey) return;
+      const failedRuns = t.runs.filter((r) => r.state === "failed");
+      const summary = `${t.title} — ${failedRuns.map((r) => this.siteName(r.siteId)).join(", ")}`.slice(0, 240);
+      const description = formatJiraWorklog(t, (sid) => this.siteName(sid));
+      const hasP1 = failedRuns.some((r) => /checkout|payment|500|down|security|vulnerab/i.test(`${t.title} ${r.error ?? ""}`));
+      const created = await client.create(projectKey, {
+        summary, description, issueType: "Task", priority: hasP1 ? "Highest" : "High", labels: ["livecrafts", "autopilot", "escalation"],
+      });
+      this.setJira(id, { key: created.key, url: created.url, summary, status: "To Do", syncedAt: iso() });
+      log("info", "autopilot escalated to Jira", { task: t.key, issue: created.key });
+    } catch (e) {
+      log("warn", "autopilot Jira escalation failed", { task: t.key, error: (e as Error).message });
     }
   }
 

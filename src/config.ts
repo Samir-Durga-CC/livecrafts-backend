@@ -18,7 +18,7 @@ export const config = {
   /** Steps for a chat that works in the assistant's own wp-admin browser: building a page by hand takes many clicks. */
   maxStepsBrowser: Number(process.env.LC_MAX_STEPS_BROWSER ?? 80),
   /** The task board: how many of its sessions may work at the same time, across all sites (one per site at most). */
-  boardParallel: Math.max(1, Math.min(20, Number(process.env.LC_BOARD_PARALLEL ?? 3) || 3)),
+  boardParallel: Math.max(1, Math.min(20, Number(process.env.LC_BOARD_PARALLEL ?? 6) || 6)),
   jobTimeoutMs: Number(process.env.LC_JOB_TIMEOUT_MS ?? 5 * 60_000),
   /** The same limit for a chat that may use the wp-admin browser (a whole page, clicked together, takes minutes). */
   jobTimeoutBrowserMs: Number(process.env.LC_JOB_TIMEOUT_BROWSER_MS ?? 20 * 60_000),
