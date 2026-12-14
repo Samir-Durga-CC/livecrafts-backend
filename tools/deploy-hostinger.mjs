@@ -29,6 +29,21 @@ const arg = (name, fallback = "") => {
 };
 const die = (msg) => { console.error(msg); process.exit(1); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function retryFetch(url, init, attempts = 4) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try { return await fetch(url, init); }
+    catch (e) {
+      lastErr = e;
+      if (i + 1 < attempts) {
+        const wait = 3_000 * (i + 1);
+        console.warn(`  upload fetch failed (${e.code || e.message}), retrying in ${wait / 1000}s...`);
+        await sleep(wait);
+      }
+    }
+  }
+  throw lastErr;
+}
 
 const domain = arg("domain", process.env.LC_DEPLOY_DOMAIN);
 const token = process.env.HOSTINGER_API_TOKEN;
@@ -72,9 +87,9 @@ const up = { url: creds.url ?? creds.data?.url, auth: creds.auth_key ?? creds.da
 if (!up.url || !up.auth || !up.rest) die("Hostinger did not return upload credentials.");
 const target = `${up.url}/${encodeURIComponent(name)}?override=true`;
 const tus = { "X-Auth": up.auth, "X-Auth-Rest": up.rest, "Tus-Resumable": "1.0.0" };
-const create = await fetch(target, { method: "POST", headers: { ...tus, "Upload-Length": String(bytes.length), "Upload-Offset": "0" } });
+const create = await retryFetch(target, { method: "POST", headers: { ...tus, "Upload-Length": String(bytes.length), "Upload-Offset": "0" } });
 if (create.status !== 201) die(`Could not start the upload (HTTP ${create.status}): ${(await create.text()).slice(0, 200)}`);
-const send = await fetch(target, { method: "PATCH", headers: { ...tus, "Content-Type": "application/offset+octet-stream", "Upload-Offset": "0" }, body: bytes });
+const send = await retryFetch(target, { method: "PATCH", headers: { ...tus, "Content-Type": "application/offset+octet-stream", "Upload-Offset": "0" }, body: bytes });
 if (send.status !== 204) die(`Could not upload the archive (HTTP ${send.status}): ${(await send.text()).slice(0, 200)}`);
 console.log("  uploaded " + name);
 
