@@ -403,7 +403,7 @@ body.ws-dragging iframe { pointer-events: none; }
 .pv2-empty p { margin: 0 0 6px; max-width: 360px; font-size: 13px; line-height: 1.55; text-wrap: pretty; }
 .pv2-empty .viewfinder { width: 48px; height: 48px; display: grid; place-items: center; color: var(--fg-3); }
 
-.cm { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; }
+.cm { height: 100%; width: 100%; min-height: 0; display: flex; flex-direction: column; }
 .cm-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 12px; border-bottom: 1px solid var(--line); background: var(--primary-soft); color: var(--fg); font-size: 13px; }
 .cm-bar > svg { color: var(--primary); }
 .cm-scroll { flex: 1; min-height: 0; overflow: auto; padding: 12px; }

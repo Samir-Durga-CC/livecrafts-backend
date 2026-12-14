@@ -12,7 +12,7 @@ import type {
 import { parseReply, brokenNote, render, stdinFor, type CliJob, type CliStatus, type Run, type RunOpts } from "./claudeCli.js";
 import { connector } from "./connector.js";
 
-export const CODEX_CLI_MODELS = ["default", "gpt-5.4", "gpt-5.4-mini", "o3"];
+export const CODEX_CLI_MODELS = ["default", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "o3"];
 
 const id = (p: string) => `${p}${crypto.randomBytes(8).toString("hex")}`;
 
