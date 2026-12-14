@@ -30,14 +30,47 @@ function execOnce(cmd: string, args: string[], timeoutMs = 10_000): Promise<Run>
 }
 
 export function codexArgs(model: string): string[] {
-  const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only"];
+  const args = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-c", 'approval_policy="never"'];
   if (model && model !== "default") args.push("-m", model);
   args.push("-");
   return args;
 }
 
+const MAX_CODEX_PROMPT_CHARS = 900_000;
+
+/**
+ * Format transcript blocks for `codex exec` stdin: strips raw base64 image blobs (which blow past Codex's 1,048,576-char
+ * input limit) and trims oldest middle context if still oversized.
+ */
+export function codexStdin(blocks: any[]): string {
+  const compact = blocks.map((b) => {
+    if (b?.type === "image" && b?.source?.type === "base64") {
+      return { type: "text", text: "[Image attached — see tool output or description]" };
+    }
+    return b;
+  });
+  let out = `${JSON.stringify({ type: "user", message: { role: "user", content: compact } })}\n`;
+  if (out.length > MAX_CODEX_PROMPT_CHARS) {
+    // Keep the last blocks (most recent turns & tool results) within budget.
+    const kept: any[] = [];
+    let len = 80;
+    for (let i = compact.length - 1; i >= 0; i--) {
+      const s = JSON.stringify(compact[i]);
+      if (len + s.length + 2 > MAX_CODEX_PROMPT_CHARS) break;
+      kept.unshift(compact[i]);
+      len += s.length + 1;
+    }
+    out = `${JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: "[Earlier context trimmed to fit Codex input limit]" }, ...kept] } })}\n`;
+  }
+  return out;
+}
+
 export function codexPrompt(job: Pick<CliJob, "system" | "stdin">): string {
-  return job.system ? `<system>\n${job.system}\n</system>\n\n${job.stdin}` : job.stdin;
+  const full = job.system ? `<system>\n${job.system}\n</system>\n\n${job.stdin}` : job.stdin;
+  if (full.length <= MAX_CODEX_PROMPT_CHARS) return full;
+  const sys = job.system ? `<system>\n${job.system.slice(0, 120_000)}\n</system>\n\n` : "";
+  const budget = Math.max(10_000, MAX_CODEX_PROMPT_CHARS - sys.length);
+  return sys + job.stdin.slice(-budget);
 }
 
 function runLocalCodex(bin: string, job: CliJob, o: RunOpts, onEvent?: (ev: any) => void): Promise<Run> {
@@ -162,7 +195,7 @@ export function codexCliModel(modelId: string, settings: { bin?: string; timeout
 
   const prepare = (o: LanguageModelV4CallOptions) => {
     const r = render(o, maxTool);
-    const job: CliJob = { agent: "codex", model: modelId, system: r.system, stdin: stdinFor(r.blocks), stream: true };
+    const job: CliJob = { agent: "codex", model: modelId, system: r.system, stdin: codexStdin(r.blocks), stream: true };
     return { ...r, job };
   };
 
