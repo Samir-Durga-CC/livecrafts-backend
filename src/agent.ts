@@ -340,27 +340,28 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
   const skills = opts.skills !== undefined ? opts.skills : new Skills();
   const styles = opts.houseStyles !== undefined ? opts.houseStyles : defaultHouseStyles;
   return (site: Site, job?: JobContext): AgentBundle => {
+    const hasSite = !!(site.id && site.url);
     const bridge = new Bridge(site, job?.actorToken);
     const hg = opts.hostinger !== undefined ? opts.hostinger : secrets.hostingerToken() ? defaultHostinger : null;
     // Theme files: the Livecrafts plugin (exact + PHP) first, the Hostinger account as fallback for static files.
-    const remote = opts.remoteFiles ? opts.remoteFiles(site, bridge) : combineRemotes(pluginFiles(bridge), hg && site.hosting ? hg.filesFor(site) : null);
+    const remote = !hasSite ? null : opts.remoteFiles ? opts.remoteFiles(site, bridge) : combineRemotes(pluginFiles(bridge), hg && site.hosting ? hg.filesFor(site) : null);
     const isOwner = !job?.account?.role || job.account.role === "owner";
     const effFull = secrets.fullAccess();
     const ownerFullAccess = isOwner && effFull;
     const ownerCli = isOwner && (config.allowCli || effFull);
     const themeWrites = config.allowThemeWrites || effFull;
-    const siteFiles = remote ? new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, fetchImpl: opts.fetchImpl, ref: () => job?.ref ?? "", fullAccess: ownerFullAccess }) : null;
-    const tok = () => previewToken(site, bridge);
+    const siteFiles = hasSite && remote ? new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, fetchImpl: opts.fetchImpl, ref: () => job?.ref ?? "", fullAccess: ownerFullAccess }) : null;
+    const tok = () => hasSite ? previewToken(site, bridge) : Promise.reject(new Error("No site connected."));
     const at = (a: any) => ({ ...a, url: a.url || job?.pageUrl });
     // Draft view: the person's own browser when the widget is open (they see the drafts), else the server's browser with
     // a preview token. Live view: always the server's browser as a logged-out visitor.
-    const browser = opts.browser !== undefined ? opts.browser : {
+    const browser = !hasSite ? null : opts.browser !== undefined ? opts.browser : {
       inspect: async (a: any) => a.view === "live" ? inspectElement(site.url, at(a)) : viaEyes(site.id, "inspect", at(a), async () => inspectElement(site.url, at(a), { preview: await tok() })),
       screenshot: async (a: any) => a.view === "live" ? screenshotPage(site.url, at(a)) : viaEyes(site.id, "screenshot", at(a), async () => screenshotPage(site.url, at(a), { preview: await tok() })),
       design: async (a: any) => viaEyes(site.id, "design", at(a), async () => analyzeDesign(site.url, at(a), { preview: await tok() })),
       read: async (a: any) => a.view === "live" ? readPage(site.url, at(a)) : viaEyes(site.id, "read", at(a), async () => readPage(site.url, at(a), { preview: await tok() })),
     };
-    const verifier = opts.verifier !== undefined ? opts.verifier : config.verifyChanges ? new Verifier({
+    const verifier = !hasSite ? null : opts.verifier !== undefined ? opts.verifier : config.verifyChanges ? new Verifier({
       siteUrl: site.url,
       previewToken: tok,
       liveText: async (url) => {
@@ -386,7 +387,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
       };
     }
     // The assistant's own wp-admin browser: a draft save follows the mode, anything that goes live always asks.
-    const wp = !!(job?.wpAdmin && job.jobId && browserState() !== false && opts.wpAdmin !== false);
+    const wp = !!(hasSite && job?.wpAdmin && job.jobId && browserState() !== false && opts.wpAdmin !== false);
     if (wp) approval.wp_admin_save = wpAdminSaveApproval(writeStatus);
     // A ticket is created, commented on or moved AS the person, in their team's Jira: it asks like a site change does.
     if (job?.jira) for (const name of JIRA_WRITE_TOOLS) approval[name] = writeStatus;
@@ -397,13 +398,16 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     const modelId = job?.model || job?.persona?.model || (job?.voice && config.voiceModel) || secrets.defaultModel();
     const agent = new ToolLoopAgent({
       model: opts.model ?? resolveModel(modelId),
-      instructions: systemPrompt(site, {
+      instructions: hasSite ? systemPrompt(site, {
         files: !!siteFiles, themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, browser: !!browser, hostinger: !!hg, skills: skills?.catalogue(styles?.settings().disabledSkills ?? []) ?? "", mode, wpAdmin: wp,
         houseStyle: styles ? houseStylePrompt(styles.forSite(site.id)) : "",
         build: site.build ? buildModePrompt({ reference: site.build.reference, sandbox: !!site.build.sandboxId }) : "",
         persona: job?.persona, account: job?.account, project: job?.project,
         jira: job?.jira ? { projectKey: job.jira.projectKey, site: job.jira.connection.siteUrl } : undefined, siteContext: job?.siteContext, pageUrl: job?.pageUrl,
-      }),
+      }) : `You are Livecrafts, helping the person design and build a brand-new WordPress website from scratch (no WordPress site is connected to this session yet).
+- Inspect any uploaded screenshots with view_image and any reference URLs with study_reference / screenshot_url / fetch_url first.
+- Follow the CLONE OR NEW WEBSITE WORKFLOW: ask the person (with ask_person) whether they want to build/clone in an isolated sandbox first (preview -> Hostinger deploy) or directly install a new WordPress setup on their Hostinger server (or connect an existing site).
+- Never claim a live WordPress change was written until a site/sandbox is actually connected and verified.`,
       tools: oneBrowser({ ...makeTools(bridge, files, {
         siteFiles, allowThemeWrites: themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, houseStyles: styles, connectedUrls: opts.connectedUrls, buildTools: !!site.build, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
         pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", previewToken: () => tok().catch(() => undefined), fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
@@ -432,7 +436,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
          * already warm. Without a key that routing is per-request chance; with one, a site's turns queue behind
          * their own warm prefix. The site id and nothing else: it must be identical across requests to work.
          */
-        openai: { store: false, promptCacheKey: `lc-${site.id}`, ...(job?.voice ? { reasoningEffort: "low" } : {}) },
+        openai: { store: false, promptCacheKey: `lc-${site.id || "no-site"}`, ...(job?.voice ? { reasoningEffort: "low" } : {}) },
         ...(job?.voice ? { openrouter: { reasoning: { effort: "low" } }, gateway: { reasoningEffort: "low" } } : {}),
       },
       // Step limit (cost safety) + the Stop button. Building a page by hand in wp-admin takes many more steps.

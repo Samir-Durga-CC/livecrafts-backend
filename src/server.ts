@@ -91,7 +91,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       return null;
     } catch (e) { return (e as Error).message; }
   };
-  const publicJob = (j: Job) => ({ id: j.id, siteId: j.siteId, projectId: j.projectId ?? defaultProjectId(j.siteId), prompt: j.prompt, title: j.title, status: j.status, pending: j.pending, result: j.result, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, lastEventSeq: j.events.at(-1)?.seq ?? 0, changes: j.changes ?? [],
+  const publicJob = (j: Job) => ({ id: j.id, siteId: j.siteId, projectId: j.projectId ?? (j.siteId ? defaultProjectId(j.siteId) : ""), prompt: j.prompt, title: j.title, status: j.status, pending: j.pending, result: j.result, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, lastEventSeq: j.events.at(-1)?.seq ?? 0, changes: j.changes ?? [],
     approvalMode: j.approvalMode ?? "every", model: j.model ?? null, layoutPicker: j.layoutPicker !== false, requestSeq: j.requestSeq ?? 1, pageUrl: j.pageUrl ?? null, actor: j.actor ?? null, usage: j.usage ?? null,
     plan: j.plan && j.plan.requestId === (j.requestSeq ?? 1) ? j.plan : null, runStartedAt: j.runStartedAt ?? null, activity: activityOf(j) });
   /** What a busy chat is doing this moment (the newest tool still running), for the background list. */
@@ -1267,17 +1267,19 @@ window.addEventListener('message',function(e){
       if (route === "GET /jobs") return send(res, 200, runner.summaries("public", publicJob).filter((j) => canUseSite(caller, j.siteId)));
       if (route === "POST /jobs") {
         const b = await readJson(req);
-        if (!b.siteId || !b.prompt) return send(res, 400, { error: "siteId and prompt are required." });
-        if (!canUseSite(caller, String(b.siteId))) return send(res, 404, { error: "Unknown site." });
+        const siteId = typeof b.siteId === "string" ? b.siteId : "";
+        if (!b.prompt) return send(res, 400, { error: "prompt is required." });
+        if (siteId && !canUseSite(caller, siteId)) return send(res, 404, { error: "Unknown site." });
+        if (!siteId && caller.via === "widget") return send(res, 400, { error: "siteId is required." });
         const limit = caller.via === "account" ? overLimit(caller.account) : null;
         if (limit) return send(res, 429, { error: limit });
         // A session started in a project: the project must be on the same site, and not archived.
-        if (b.projectId) {
+        if (b.projectId && siteId) {
           const p = projects.get(String(b.projectId));
-          if (!p || p.siteId !== String(b.siteId)) return send(res, 400, { error: "That project is not on this site." });
+          if (!p || p.siteId !== siteId) return send(res, 400, { error: "That project is not on this site." });
           if (p.archived) return send(res, 409, { error: "That project is archived. Restore it to start a session in it." });
         }
-        return send(res, 201, publicJob(runner.create(String(b.siteId), String(b.prompt), contextFor(b), fileIdsOf(b), requestOpts(b, caller))));
+        return send(res, 201, publicJob(runner.create(siteId, String(b.prompt), contextFor(b), fileIdsOf(b), requestOpts(b, caller))));
       }
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/messages$/);
       if (m && req.method === "POST") { // follow-up message in the same conversation

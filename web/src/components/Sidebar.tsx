@@ -97,6 +97,7 @@ export function Sidebar(p: SidebarProps) {
     return m;
   }, [p.jobs]);
   const pinnedJobs = p.jobs.filter((j) => p.pinned.includes(j.id) && (!q || matches(j)));
+  const noSiteJobs = p.jobs.filter((j) => !j.siteId && (!q || matches(j)));
   const acc = p.me?.account ?? null;
   // A client sees the chat on their own sites, nothing that holds keys or other people's work.
   const client = acc?.role === "client";
@@ -132,7 +133,7 @@ export function Sidebar(p: SidebarProps) {
     </Menu>
   );
   const newSession = (
-    <button type="button" className="newchat" disabled={!p.projectId} onClick={p.onNewChat} aria-label={folded ? "New session" : undefined}>
+    <button type="button" className="newchat" onClick={p.onNewChat} aria-label={folded ? "New session" : undefined}>
       <Icon.Plus size={16} /><span className="nav-text">New session</span>
     </button>
   );
@@ -169,6 +170,12 @@ export function Sidebar(p: SidebarProps) {
           <div className="group">
             <div className="group-head static"><Icon.Pin size={12} /><span>Pinned</span></div>
             {pinnedJobs.map((j) => <Session key={j.id} j={j} {...p} />)}
+          </div>
+        )}
+        {noSiteJobs.length > 0 && (
+          <div className="group">
+            <div className="group-head static"><Icon.Sparkle size={12} /><span>New websites</span></div>
+            {noSiteJobs.map((j) => <Session key={`nosite-${j.id}`} j={j} {...p} />)}
           </div>
         )}
         {p.projects.length === 0 && <div className="empty-hist">{client ? "No project yet. Ask your team to give you a site." : "Connect a site to make your first project."}</div>}

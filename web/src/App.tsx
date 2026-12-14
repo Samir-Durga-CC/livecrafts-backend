@@ -56,7 +56,7 @@ function Mark() {
 export default function App() {
   const [health, setHealth] = useState<{ model: string; authRequired: boolean; fullAccess?: boolean; themeWrites?: boolean; allowCli?: boolean; fullAccessSource?: "env" | "saved" | "default" } | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
-  const [siteId, setSiteId] = useState<string>(params.get("site") ?? localStorage.getItem("lc_site") ?? "");
+  const [siteId, setSiteId] = useState<string>(params.get("site") ?? "");
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [jobId, setJobId] = useState<string>(params.get("job") ?? "");
   const [events, setEvents] = useState<JobEvent[]>([]);
@@ -140,7 +140,7 @@ export default function App() {
   useEffect(() => {
     api.health().then((h) => { setHealth(h); if (h.authRequired && !getToken()) setSignIn(""); }).catch((e) => setProblem("Cannot reach the backend: " + e.message));
     api.me().then(setMe).catch(() => {});
-    api.sites().then((s) => { setSites(s); setSiteId((cur) => (s.some((x) => x.id === cur) ? cur : s[0]?.id ?? "")); }).catch(guard);
+    api.sites().then((s) => { setSites(s); setSiteId((cur) => (cur && s.some((x) => x.id === cur) ? cur : "")); }).catch(guard);
     refreshJobs(); refreshProjects();
     const t = setInterval(() => { refreshJobs(); refreshProjects(); }, 5000);
     return () => clearInterval(t);
@@ -328,13 +328,12 @@ export default function App() {
 
   async function send(prompt: string, fileIds: string[]) {
     setProblem("");
-    if (!siteId) { setDialog("site"); return; }
     const text = commentsMessage(comments, prompt);
     try {
       const args = { prompt: text, fileIds, pageUrl: ctx.pageUrl, selectedTarget: ctx.selectedTarget, approvalMode: mode, ...(layoutPickerOn() ? {} : { layoutPicker: false }), ...(pick ? { model: pick } : {}) };
       if (jobId && paused) await api.message(jobId, { ...args, kind: pauseKind });
       else if (jobId && (status === "completed" || status === "failed" || status === "interrupted")) await api.message(jobId, args);
-      else { const j = await api.createJob(siteId, { ...args, projectId: project?.siteId === siteId ? projectId : undefined }); setJobId(j.id); }
+      else { const j = await api.createJob(siteId || "", { ...args, projectId: siteId && project?.siteId === siteId ? projectId : undefined }); setJobId(j.id); }
       if (comments.length) { setComments([]); setCommenting(false); }
       if (layout === "browser" || layout === "focus") toast("Sent. The answer is in the chat.", { action: { label: "Open chat", onAction: () => setLayout("split") } });
       refreshJobs();
@@ -402,8 +401,8 @@ export default function App() {
       toast("Chat deleted.");
     } catch (e) { toast((e as Error).message); }
   };
-  const newChat = () => { setJobId(""); setView("work"); if (project?.approvalMode) setMode(project.approvalMode); if (narrow) { setDrawer(false); setMobilePane(false); } };
-  const selectSite = (id: string) => { const p = projects.find((x) => x.siteId === id && x.isDefault); if (p) openProject(p.id); else { setSiteId(id); setJobId(""); } setView("work"); };
+  const newChat = () => { setJobId(""); setSiteId(""); setProjectId(""); setView("work"); if (narrow) { setDrawer(false); setMobilePane(false); } };
+  const selectSite = (id: string) => { if (!id) { setSiteId(""); setProjectId(""); setJobId(""); setView("work"); return; } const p = projects.find((x) => x.siteId === id && x.isDefault); if (p) openProject(p.id); else { setSiteId(id); setJobId(""); } setView("work"); };
   const swap = () => setSwapped((s) => { prefsWs.setSwapped(!s); return !s; });
   const resetSizes = () => { setChatW(0); prefsWs.setChatWidth(0); say("Pane sizes reset"); };
   const browserOnly = layout === "browser" || layout === "focus";
@@ -464,12 +463,12 @@ export default function App() {
   ) : undefined;
 
   const composer = (compact: boolean) => (
-    <Composer compact={compact} disabled={!siteId || ((working || waiting) && !jobId)} model={model} context={ctx} draft={draft}
+    <Composer compact={compact} disabled={(working || waiting) && !jobId} model={model} context={ctx} draft={draft}
       onStop={working && jobId ? stop : undefined} stopping={stopping}
       onAsk={(working || waiting) && jobId ? askOnTheSide : undefined}
       chips={commentChips} canSendExtra={comments.length > 0}
       notice={paused && <PausedBar kind={pauseKind} onKind={setPauseKind} onContinue={() => void cont()} />}
-      placeholder={waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Working. Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Describe what to change on the selected element(s)…" : site ? `Ask for any change on ${site.name}` : "Connect a site first"}
+      placeholder={waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Working. Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Describe what to change on the selected element(s)…" : site ? `Ask for any change on ${site.name}` : "Describe the new website, or attach a screenshot / reference URL…"}
       onClearContext={(k) => setCtx((c) => ({ ...c, [k]: undefined }))} onSend={send}
       dictate={{ siteId: siteId || undefined, pageUrl: ctx.pageUrl }}
       addItems={[
@@ -488,8 +487,8 @@ export default function App() {
       {!site ? (
         <>
           <span className="viewfinder"><Mark /></span>
-          <h1>Connect a site to start</h1>
-          <p className="muted">Install the Livecrafts plugin on WordPress, then connect your site.</p>
+          <h1>Build a new website from scratch</h1>
+          <p className="muted">Describe what you want, paste a reference URL, or attach a screenshot below — or connect an existing WordPress site.</p>
           <QuickStartCard onConnect={() => setDialog("site")} />
         </>
       ) : (
@@ -587,14 +586,13 @@ export default function App() {
         <Menu open={menu === "site"} onOpenChange={(o) => setMenu(o ? "site" : "")}>
           <MenuTrigger className="ws-site" aria-label="Choose a site"><b>{site?.name ?? "No site"}</b>{host && <span className="ws-site-host mono">{host}</span>}<Icon.ChevronDown size={14} /></MenuTrigger>
           <MenuContent side="bottom" align="start" sideOffset={6} className="site-menu">
-            {sites.length > 0 && (
-              <MenuGroup>
-                <MenuGroupLabel>Sites</MenuGroupLabel>
-                <MenuRadioGroup value={siteId} onValueChange={(v) => { setMenu(""); selectSite(String(v)); }}>
-                  {sites.map((s) => <MenuRadioItem key={s.id} value={s.id}><Icon.Globe size={15} /><span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</small></span><MenuItemIndicator><Icon.Check size={14} /></MenuItemIndicator></MenuRadioItem>)}
-                </MenuRadioGroup>
-              </MenuGroup>
-            )}
+            <MenuGroup>
+              <MenuGroupLabel>Mode &amp; Sites</MenuGroupLabel>
+              <MenuRadioGroup value={siteId} onValueChange={(v) => { setMenu(""); selectSite(String(v)); }}>
+                <MenuRadioItem value=""><Icon.Sparkle size={15} /><span className="grow"><b>No site</b><small>Build a new website from scratch</small></span><MenuItemIndicator><Icon.Check size={14} /></MenuItemIndicator></MenuRadioItem>
+                {sites.map((s) => <MenuRadioItem key={s.id} value={s.id}><Icon.Globe size={15} /><span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</small></span><MenuItemIndicator><Icon.Check size={14} /></MenuItemIndicator></MenuRadioItem>)}
+              </MenuRadioGroup>
+            </MenuGroup>
             <MenuSeparator />
             <MenuItem onSelect={() => setDialog("site")}><Icon.Plus size={15} />Connect a site</MenuItem>
             <MenuItem onSelect={() => setDialog("sites")}><Icon.Settings size={15} />Manage sites</MenuItem>

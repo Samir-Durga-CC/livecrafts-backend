@@ -139,7 +139,7 @@ export class JobRunner {
   }
 
   create(siteId: string, prompt: string, context?: string, fileIds: string[] = [], opts: RequestOptions = {}): Job {
-    if (!this.sites.get(siteId)) throw new Error("Unknown site.");
+    if (siteId && !this.sites.get(siteId)) throw new Error("Unknown site.");
     const now = new Date().toISOString();
     const text = context ? `${context}\n\n${prompt}` : prompt;
     const job: Job = { id: newId("job"), siteId, prompt, status: "queued", messages: [userMessage(text, fileIds)], pending: [], events: [], changes: [], createdAt: now, updatedAt: now,
@@ -742,8 +742,9 @@ export class JobRunner {
   private async run(jobId: string) {
     const job = this.mustGet(jobId);
     this.live.set(jobId, job);
-    const site = this.sites.get(job.siteId);
-    if (!site) { job.error = "Site was deleted."; this.setStatus(job, "failed", { error: job.error }); return; }
+    const storedSite = job.siteId ? this.sites.get(job.siteId) : undefined;
+    if (job.siteId && !storedSite) { job.error = "Site was deleted."; this.setStatus(job, "failed", { error: job.error }); return; }
+    const site: Site = storedSite ?? { id: "", name: "New website", url: "", username: "", appPassword: "", createdAt: job.createdAt };
 
     const ctl = { abort: new AbortController(), stop: this.stopRequested.delete(jobId), toolsRunning: 0 };
     this.control.set(jobId, ctl);
@@ -754,17 +755,17 @@ export class JobRunner {
     let mcpBundle: McpToolBundle | null = null;
     job.runStartedAt = new Date().toISOString();
     this.setStatus(job, "running");
-    this.emit(job, "bg_log", { level: "info", message: `Session started on ${site.name}` });
+    this.emit(job, "bg_log", { level: "info", message: storedSite ? `Session started on ${site.name}` : "Session started (new website / no site)" });
     try {
       const mode = job.approvalMode ?? (secrets.fullAccess() ? "auto" : "every");
-      const persona = await assistantSettings(site);
-      const cache: SiteCache | null = voiceSession(job.siteId, job.pageUrl);
+      const persona = storedSite ? await assistantSettings(site) : null;
+      const cache: SiteCache | null = storedSite ? voiceSession(job.siteId, job.pageUrl) : null;
       const acc = job.accountId ? accounts.get(job.accountId) : undefined;
-      const project = projects.get(job.projectId ?? defaultProjectId(job.siteId));
+      const project = job.siteId ? projects.get(job.projectId ?? defaultProjectId(job.siteId)) : undefined;
       const jiraWho = job.accountId ?? (job.actor ? "" : "_root");
       const jiraConn = project?.jira?.projectKey && jiraWho ? secrets.jira(jiraWho) : null;
       const abortSignal = AbortSignal.any([AbortSignal.timeout(config.jobTimeoutMs), ctl.abort.signal]);
-      mcpBundle = await connectEnabledMcpTools({ site, abortSignal }).catch(() => null);
+      mcpBundle = await connectEnabledMcpTools({ ...(storedSite ? { site } : {}), abortSignal }).catch(() => null);
       if (mcpBundle?.connected.length) {
         this.emit(job, "bg_log", {
           level: "info",
