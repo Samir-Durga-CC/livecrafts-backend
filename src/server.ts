@@ -363,7 +363,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
             "Content-Type": "application/zip",
             "Content-Length": zip.length,
             "Cache-Control": "no-store",
-            "Content-Disposition": `attachment; filename="livecrafts.zip"`,
+            "Content-Disposition": `attachment; filename="livecrafts-${rel.version}.zip"`,
             "X-Livecrafts-Plugin-Version": rel.version,
           });
           return res.end(zip);

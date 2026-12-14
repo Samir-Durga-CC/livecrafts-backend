@@ -53,7 +53,7 @@ export class Bridge {
     return `${this.site.url}/?${q.toString()}`;
   }
 
-  async request<T = any>(method: "GET" | "POST" | "DELETE", route: string, opts: { query?: Query; json?: unknown; body?: Buffer; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<T> {
+  async request<T = any>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", route: string, opts: { query?: Query; json?: unknown; body?: Buffer; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<T> {
     const attempts = method === "GET" ? 3 : 1; // never auto-retry a write
     let plain = false;
     for (let i = 0; i < attempts; i++) {

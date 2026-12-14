@@ -746,7 +746,7 @@ export class JobRunner {
       const jiraWho = job.accountId ?? (job.actor ? "" : "_root");
       const jiraConn = project?.jira?.projectKey && jiraWho ? secrets.jira(jiraWho) : null;
       const abortSignal = AbortSignal.any([AbortSignal.timeout(config.jobTimeoutMs), ctl.abort.signal]);
-      mcpBundle = await connectEnabledMcpTools({ abortSignal }).catch(() => null);
+      mcpBundle = await connectEnabledMcpTools({ site, abortSignal }).catch(() => null);
       if (mcpBundle?.connected.length) {
         this.emit(job, "bg_log", {
           level: "info",

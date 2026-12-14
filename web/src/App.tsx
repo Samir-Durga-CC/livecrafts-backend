@@ -561,7 +561,6 @@ export default function App() {
       onClick: () => { markRead("chat"); setView("work"); setLayout("chat"); setDrawer(false); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ws-chat .composer textarea")?.focus()); } },
     { key: "health", label: "Health", icon: <Icon.Gauge size={17} />, on: view === "work" && showPane && tab === "health", badge: suggestions.length, onClick: () => { setDrawer(false); showTab("health"); } },
     { key: "preview", label: "Site", icon: <Icon.Eye size={17} />, on: view === "work" && showPane && tab === "preview", onClick: () => { setDrawer(false); showTab("preview"); } },
-    { key: "tasks", label: "Tasks", icon: <Icon.Board size={17} />, href: "/tasks" },
   ];
   const sidebar = (
     <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}

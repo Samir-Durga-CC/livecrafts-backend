@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { Icon } from "../icons";
-import { Segmented, Switch, toast, useMediaQuery, useTheme, type ThemePref } from "../components/ui";
+import { Segmented, Switch, Tip, confirmAction, toast, useMediaQuery, useTheme, type ThemePref } from "../components/ui";
 import { api, type PluginRelease } from "../api";
 import { ConnectionsSection } from "../components/Connections";
 import { BrowserHostingSection, DesignSection, FullAccessBanner, McpSection, VoiceSection } from "../components/Dialogs";
@@ -121,7 +121,18 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
             {sites.length === 0 ? <p className="hp-note">No sites yet. Connect one with the Livecrafts plugin installed.</p> : (
               <ul className="st-sites">
                 {sites.map((s) => (
-                  <li key={s.id}><Icon.Globe size={15} /><span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "")}</small></span>{s.hosting ? <span className="badge badge-success">Hosting linked</span> : <span className="badge badge-outline">No hosting</span>}</li>
+                  <li key={s.id}>
+                    <Icon.Globe size={15} />
+                    <span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "")}</small></span>
+                    {s.hosting ? <span className="badge badge-success">Hosting linked</span> : <span className="badge badge-outline">No hosting</span>}
+                    <Tip content={`Disconnect ${s.name}`}>
+                      <button type="button" className="btn ghost sm" onClick={async () => {
+                        if (!(await confirmAction({ title: `Disconnect ${s.name}?`, description: `The assistant can no longer change ${s.url.replace(/^https?:\/\//, "")}. Nothing on the site itself is changed, and you can connect it again any time.`, confirmLabel: "Disconnect", destructive: true }))) return;
+                        try { await api.deleteSite(s.id); toast.success(`${s.name} disconnected`); onSites(); }
+                        catch (e) { toast.error((e as Error).message); }
+                      }}>Disconnect</button>
+                    </Tip>
+                  </li>
                 ))}
               </ul>
             )}
@@ -151,7 +162,6 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
         <TabsPanel value="screens" className="st-panel">
           <Section title="Every screen">
             <div className="st-links">
-              <Link href="/tasks" icon={<Icon.Board size={16} />} title="Tasks" text="Many tasks on many sites, in a queue, synced with Jira." />
               {!client && <Link href="/model-usage" icon={<Icon.Gauge size={16} />} title="Model usage" text="Tokens and cost by model, site and day." />}
               {!client && <Link href="/templates" icon={<Icon.Layout size={16} />} title="Templates" text="The section library and how sites use it." />}
               {!client && <Link href="/section-usage" icon={<Icon.Grid size={16} />} title="Section usage" text="Which sections went where." />}
@@ -181,31 +191,32 @@ function PluginSection() {
     catch (e) { toast.error((e as Error).message); }
     finally { setBusy(false); }
   };
+  const zipName = rel?.version ? `livecrafts-${rel.version}.zip` : "livecrafts.zip";
   return (
     <Section title="WordPress plugin">
       <Row label={rel ? `Livecrafts ${rel.version}` : err ? "Livecrafts plugin" : "Checking the newest version…"}
         hint={err ? `The update feed did not answer: ${err}` : rel
-          ? `Newest on the ${rel.channel} channel${rel.lastUpdated ? `, released ${rel.lastUpdated.slice(0, 10)}` : ""}. Needs WordPress ${rel.requires}+ and PHP ${rel.requiresPhp}+. Install it in WordPress: Plugins › Add New › Upload, or drag livecrafts.zip directly.`
+          ? `Newest on the ${rel.channel} channel${rel.lastUpdated ? `, released ${rel.lastUpdated.slice(0, 10)}` : ""}. Needs WordPress ${rel.requires}+ and PHP ${rel.requiresPhp}+. Click Download, then drag ${zipName} from your Downloads bar onto WordPress: Plugins › Add New › Upload.`
           : "The zip to install on a site."}>
         <div className="qs-actions">
           <button type="button" className="btn sm" onClick={() => void download()} disabled={busy || (!rel && !err)} data-pending={busy || undefined}>
-            <Icon.Download size={14} />{busy ? "Downloading…" : "Download livecrafts.zip"}
+            <Icon.Download size={14} />{busy ? "Downloading…" : `Download ${zipName}`}
           </button>
           <a
             href={zipUrl || "#"}
-            download="livecrafts.zip"
+            download={zipName}
             draggable={!!zipUrl}
             onDragStart={(e) => {
               if (!zipUrl) return;
               e.dataTransfer.effectAllowed = "copy";
-              e.dataTransfer.setData("DownloadURL", `application/zip:livecrafts.zip:${zipUrl}`);
+              e.dataTransfer.setData("DownloadURL", `application/zip:${zipName}:${zipUrl}`);
             }}
             onClick={(e) => { if (!zipUrl) { e.preventDefault(); void download(); } }}
             className={`qs-drag${zipUrl ? "" : " disabled"}`}
-            title="Drag onto desktop or WordPress Upload Plugin dropzone"
+            title="Drag onto Desktop or a folder"
           >
             <Icon.Plug size={14} />
-            <span>Drag <code>livecrafts.zip</code></span>
+            <span>Drag to Desktop</span>
           </a>
         </div>
       </Row>

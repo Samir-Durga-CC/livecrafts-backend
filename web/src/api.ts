@@ -61,12 +61,14 @@ export const api = {
   downloadPlugin: async () => {
     const res = await fetch("/integrations/plugin/download", { headers: authHeaders() });
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new ApiError(res.status, (d as any).error ?? `HTTP ${res.status}`); }
+    const ver = res.headers.get("X-Livecrafts-Plugin-Version") ?? "";
+    const fileName = ver ? `livecrafts-${ver}.zip` : "livecrafts.zip";
     const blob = await res.blob();
     const href = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement("a"), { href, download: "livecrafts.zip" });
+    const a = Object.assign(document.createElement("a"), { href, download: fileName });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(href), 10_000);
-    return res.headers.get("X-Livecrafts-Plugin-Version") ?? "";
+    return ver;
   },
 
   health: () => request<{ ok: boolean; model: string; authRequired: boolean; accounts?: boolean; fullAccess?: boolean; themeWrites?: boolean; allowCli?: boolean; fullAccessSource?: "env" | "saved" | "default" }>("GET", "/health"),

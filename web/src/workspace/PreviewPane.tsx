@@ -195,7 +195,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
             comments={pageComments} onComment={onComment} onDone={() => onCommenting(false)} />
         ) : (
           <>
-            <div className="pv2-frame" style={{ width: w, height: boxH / scale, transform: `scale(${scale})` }}>
+            <div className="pv2-frame" style={{ width: w, height: boxH / scale, transform: `translateX(-50%) scale(${scale})` }}>
               <iframe key={src} src={src} title={`${host} preview`} onLoad={() => {
                 setLoading(false);
                 if (siteId) {
@@ -290,7 +290,7 @@ function CommentLayer({ siteId, url, device, view, width, height, scale, stamp, 
       </div>
       <div className="pv2-stage" style={{ flex: 1, position: "relative" }}>
         {html ? (
-          <div className="pv2-frame" style={{ width, height, transform: `scale(${scale})` }}>
+          <div className="pv2-frame" style={{ width, height, transform: `translateX(-50%) scale(${scale})` }}>
             <iframe key={key} srcDoc={html} title="Comment on page" sandbox="allow-scripts allow-same-origin" />
           </div>
         ) : (

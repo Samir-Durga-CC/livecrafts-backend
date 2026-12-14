@@ -25,6 +25,22 @@ export interface McpPreset {
 
 export const MCP_PRESETS: McpPreset[] = [
   {
+    id: "wordpress-mcp-adapter",
+    name: "WordPress MCP Adapter",
+    transport: "http",
+    url: "https://your-site.com/wp-json/mcp/mcp-adapter-default-server",
+    headersHint: { Authorization: "Basic <BASE64_USER_APP_PASSWORD>" },
+    description: "Official WordPress 6.9+ MCP Adapter exposing Core, Elementor, ACF, WooCommerce, and plugin Abilities.",
+  },
+  {
+    id: "elementor-mcp",
+    name: "Elementor MCP",
+    transport: "http",
+    url: "https://your-site.com/wp-json/elementor/v1/mcp",
+    headersHint: { Authorization: "Basic <BASE64_USER_APP_PASSWORD>" },
+    description: "Official Elementor MCP (4.3+) for native Elementor page, widget, style, and kit edits.",
+  },
+  {
     id: "figma-mcp",
     name: "Figma MCP",
     transport: "http",
@@ -137,47 +153,82 @@ export interface McpToolBundle {
  * Connect all enabled external MCP servers for an agent run.
  * Failures on one server never block the agent — they are logged and reported in `errors`.
  */
-export async function connectEnabledMcpTools(opts: { abortSignal?: AbortSignal; timeoutMs?: number } = {}): Promise<McpToolBundle> {
+export async function connectEnabledMcpTools(opts: {
+  site?: { url: string; username: string; appPassword: string };
+  abortSignal?: AbortSignal;
+  timeoutMs?: number;
+} = {}): Promise<McpToolBundle> {
   const servers = secrets.mcpServers().filter((s) => s.enabled);
   const tools: Record<string, any> = {};
   const connected: { id: string; name: string; toolCount: number }[] = [];
   const errors: { id: string; name: string; error: string }[] = [];
   const clients: MCPClient[] = [];
 
-  if (!servers.length) {
-    return { tools, connected, errors, closeAll: async () => {} };
+  const registerClient = async (id: string, name: string, client: MCPClient) => {
+    clients.push(client);
+    const raw = await client.tools();
+    const safePrefix = id.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 24);
+    let count = 0;
+    for (const [origName, t] of Object.entries(raw)) {
+      const cleanTool = origName.replace(/[^a-zA-Z0-9_]/g, "_");
+      const toolName = `mcp_${safePrefix}_${cleanTool}`;
+      const origExec = (t as any).execute;
+      tools[toolName] = {
+        ...(t as any),
+        description: `[MCP:${name}] ${(t as any).description ?? origName}`,
+        execute: typeof origExec === "function"
+          ? async (args: any, execOpts: any) => {
+              if (opts.abortSignal?.aborted) throw new Error("Stopped by user.");
+              return await origExec(args, { ...execOpts, abortSignal: opts.abortSignal ?? execOpts?.abortSignal });
+            }
+          : origExec,
+      };
+      count++;
+    }
+    connected.push({ id, name, toolCount: count });
+  };
+
+  const siteProbes: Promise<void>[] = [];
+  if (opts.site?.url && opts.site.username && opts.site.appPassword) {
+    const base = opts.site.url.replace(/\/+$/, "");
+    const auth = "Basic " + Buffer.from(`${opts.site.username}:${opts.site.appPassword}`).toString("base64");
+    const autoEndpoints = [
+      { id: "wp_mcp", name: "WordPress MCP Adapter", url: `${base}/wp-json/mcp/mcp-adapter-default-server` },
+      { id: "elementor_mcp", name: "Elementor MCP", url: `${base}/wp-json/elementor/v1/mcp` },
+    ];
+    for (const ep of autoEndpoints) {
+      if (servers.some((s) => s.url?.replace(/\/+$/, "") === ep.url)) continue;
+      siteProbes.push((async () => {
+        try {
+          const client = await openClient({
+            id: ep.id,
+            name: ep.name,
+            enabled: true,
+            transport: "http",
+            url: ep.url,
+            headers: { Authorization: auth },
+          }, 2_500);
+          await registerClient(ep.id, ep.name, client);
+        } catch {
+          // Site does not expose this MCP endpoint — skip silently.
+        }
+      })());
+    }
   }
 
-  await Promise.all(servers.map(async (cfg) => {
-    try {
-      const client = await openClient(cfg, opts.timeoutMs ?? 6_000);
-      clients.push(client);
-      const raw = await client.tools();
-      const safePrefix = cfg.id.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 24);
-      let count = 0;
-      for (const [origName, t] of Object.entries(raw)) {
-        const cleanTool = origName.replace(/[^a-zA-Z0-9_]/g, "_");
-        const toolName = `mcp_${safePrefix}_${cleanTool}`;
-        const origExec = (t as any).execute;
-        tools[toolName] = {
-          ...(t as any),
-          description: `[MCP:${cfg.name}] ${(t as any).description ?? origName}`,
-          execute: typeof origExec === "function"
-            ? async (args: any, execOpts: any) => {
-                if (opts.abortSignal?.aborted) throw new Error("Stopped by user.");
-                return await origExec(args, { ...execOpts, abortSignal: opts.abortSignal ?? execOpts?.abortSignal });
-              }
-            : origExec,
-        };
-        count++;
+  await Promise.all([
+    ...siteProbes,
+    ...servers.map(async (cfg) => {
+      try {
+        const client = await openClient(cfg, opts.timeoutMs ?? 6_000);
+        await registerClient(cfg.id, cfg.name, client);
+      } catch (e) {
+        const msg = String((e as Error).message ?? e).slice(0, 250);
+        errors.push({ id: cfg.id, name: cfg.name, error: msg });
+        log("warn", "external mcp connection failed", { mcp: cfg.id, error: msg });
       }
-      connected.push({ id: cfg.id, name: cfg.name, toolCount: count });
-    } catch (e) {
-      const msg = String((e as Error).message ?? e).slice(0, 250);
-      errors.push({ id: cfg.id, name: cfg.name, error: msg });
-      log("warn", "external mcp connection failed", { mcp: cfg.id, error: msg });
-    }
-  }));
+    }),
+  ]);
 
   return {
     tools,

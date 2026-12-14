@@ -1207,12 +1207,20 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
       execute: async ({ name, value }) => safe(() => bridge.setOption(name, value)),
     }),
     wp_rest_read: tool({
-      description: "Call any WordPress REST API GET route internally (e.g. /wp/v2/settings, /wc/v3/products, /elementor/v1/globals, /wp-json routes).",
+      description: "Call any WordPress REST API GET route (e.g. /wp/v2/settings, /wp/v2/menus, /wp/v2/menu-items, /wp/v2/navigation, /wp/v2/global-styles, /wc/v3/products, /elementor/v1/globals).",
       inputSchema: z.object({ route: z.string().min(2).max(300), query: z.record(z.string(), z.any()).optional() }),
-      execute: async ({ route, query }) => safe(() => bridge.wpRest("GET", route, { query })),
+      execute: async ({ route, query }) => safe(async () => {
+        try { return await bridge.wpRest("GET", route, { query }); }
+        catch (e) {
+          if (e instanceof BridgeError && (e.status === 404 || e.code === "rest_no_route")) {
+            return await bridge.request("GET", route.replace(/^\/?(wp-json\/)?/, ""), { query });
+          }
+          throw e;
+        }
+      }),
     }),
     wp_rest_write: tool({
-      description: "LIVE AT ONCE: call any WordPress REST API POST/PUT/PATCH/DELETE route internally (WooCommerce, ACF, Yoast, Elementor, core settings). Needs approval.",
+      description: "LIVE AT ONCE: call any WordPress REST API POST/PUT/PATCH/DELETE route (WooCommerce, ACF, Yoast, Elementor, menus, FSE navigation, global styles, core settings). Needs approval.",
       inputSchema: z.object({
         method: z.enum(["POST", "PUT", "PATCH", "DELETE"]),
         route: z.string().min(2).max(300),
@@ -1220,7 +1228,15 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         body: z.record(z.string(), z.any()).optional(),
         reason: reasonSchema,
       }),
-      execute: async ({ method, route, query, body }) => safe(() => bridge.wpRest(method, route, { query, body })),
+      execute: async ({ method, route, query, body }) => safe(async () => {
+        try { return await bridge.wpRest(method, route, { query, body }); }
+        catch (e) {
+          if (e instanceof BridgeError && (e.status === 404 || e.code === "rest_no_route")) {
+            return await bridge.request(method, route.replace(/^\/?(wp-json\/)?/, ""), { query, json: body });
+          }
+          throw e;
+        }
+      }),
     }),
     wp_cli: tool({
       description: "LIVE AT ONCE: run a WP-CLI command on the WordPress server (when `wp` CLI and proc_open are available), e.g. 'cache flush', 'rewrite flush', 'elementor flush_css'. Needs approval.",
