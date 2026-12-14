@@ -267,7 +267,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     try {
       // The model relay for OpenCode in a sandbox: its own pass check, nothing else of the API.
       if (url.pathname.startsWith(LLM_RELAY_PREFIX)) { await handleLlmRelay(req, res, url); return; }
-      const isApi = /^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"; // "/admin" itself is the page
+      const wantsHtml = req.method === "GET" && String(req.headers.accept ?? "").includes("text/html");
+      const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
       // Who is calling: the chat in the WordPress widget (signed per-person token, only its own site) or the app / admin.
       let caller: Caller = { via: "admin" };
