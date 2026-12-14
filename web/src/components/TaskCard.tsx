@@ -35,7 +35,7 @@ function Mark({ status }: { status: PlanItemStatus }) {
  * The assistant's task list for one request: a short intro, the steps with their state, and - while it works - what
  * it is on now and for how long. Updated in place as the assistant ticks steps off (update_plan, or OpenCode's todos).
  */
-export function TaskCard({ plan, live, startedAt, activity, compact }: {
+export function TaskCard({ plan, live, startedAt, activity, compact, collapsible = true }: {
   plan: JobPlanView;
   /** The request is still being worked on: animate the current step and show the clock. */
   live: boolean;
@@ -43,24 +43,37 @@ export function TaskCard({ plan, live, startedAt, activity, compact }: {
   /** What the assistant is doing this moment (a tool label), shown in the footer. */
   activity?: string;
   compact?: boolean;
+  collapsible?: boolean;
 }) {
   useTick(live);
+  const [collapsed, setCollapsed] = useState(false);
   const items = plan.items;
   const done = items.filter((i) => i.status === "completed").length;
   const current = items.find((i) => i.status === "in_progress");
   const finished = !live || (!current && items.every((i) => i.status === "completed" || i.status === "cancelled"));
   return (
-    <section className={cx("tc", compact && "tc-compact", live && "tc-live")} aria-label="Task list">
-      {plan.intro && <p className="tc-intro">{plan.intro}</p>}
-      <ol className="tc-list">
-        {items.map((it, i) => (
-          <li key={i} className={cx("tc-item", `is-${it.status}`)}>
-            <Mark status={it.status} />
-            <span className="tc-text">{it.content}</span>
-            <span className="sr-only">{LABEL[it.status]}</span>
-          </li>
-        ))}
-      </ol>
+    <section className={cx("tc", compact && "tc-compact", live && "tc-live", collapsed && "tc-collapsed")} aria-label="Task list">
+      {!collapsed && plan.intro && (
+        <div className="tc-head">
+          <p className="tc-intro">{plan.intro}</p>
+          {collapsible && (
+            <button type="button" className="ghost-icon sm tc-toggle" aria-label="Minimize task list" title="Minimize task list" onClick={() => setCollapsed(true)}>
+              <Icon.ChevronDown size={14} />
+            </button>
+          )}
+        </div>
+      )}
+      {!collapsed && (
+        <ol className="tc-list">
+          {items.map((it, i) => (
+            <li key={i} className={cx("tc-item", `is-${it.status}`)}>
+              <Mark status={it.status} />
+              <span className="tc-text">{it.content}</span>
+              <span className="sr-only">{LABEL[it.status]}</span>
+            </li>
+          ))}
+        </ol>
+      )}
       <footer className="tc-foot">
         {live && !finished
           ? <><span className="tc-pulse" aria-hidden="true" /><span className="tc-now">{activity || current?.content || "Working"}</span></>
@@ -68,6 +81,11 @@ export function TaskCard({ plan, live, startedAt, activity, compact }: {
         <span className="grow" />
         <span className="num tc-time" title="Time since the list was made">{elapsed(startedAt)}</span>
         <span className="num tc-count">{done}/{items.length}</span>
+        {collapsible && (collapsed || !plan.intro) && (
+          <button type="button" className="ghost-icon sm tc-toggle" aria-label={collapsed ? "Expand task list" : "Minimize task list"} title={collapsed ? "Expand task list" : "Minimize task list"} onClick={() => setCollapsed((v) => !v)}>
+            {collapsed ? <Icon.ChevronUp size={14} /> : <Icon.ChevronDown size={14} />}
+          </button>
+        )}
       </footer>
     </section>
   );

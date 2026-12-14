@@ -501,6 +501,7 @@ export class JobRunner {
     const c = this.control.get(jobId);
     if (!c) {
       if (job.status === "queued") { this.stopRequested.add(jobId); this.again.delete(jobId); if (!this.active.has(jobId)) this.setStatus(job, "paused"); return job; }
+      if (job.status === "running") { this.setStatus(job, "paused", { note: "Stopped." }); return job; }
       throw new Error(`Job is ${job.status}; there is nothing to stop.`);
     }
     c.stop = true;
@@ -508,6 +509,14 @@ export class JobRunner {
     this.emit(job, "bg_log", { level: "warn", message: "Stop requested — cancelling active model/tool execution immediately." });
     c.abort.abort(new Error("Stopped by the person"));
     this.emit(job, "status", { status: job.status, stopping: true });
+    // Safety net: if a hung tool ignores abortSignal, force-transition to paused after 3s so the UI never sticks on "Stopping".
+    setTimeout(() => {
+      if (job.status === "running" && c.stop) {
+        this.control.delete(jobId);
+        this.active.delete(jobId);
+        this.setStatus(job, "paused", { note: "Stopped." });
+      }
+    }, 3_000).unref?.();
     return job;
   }
 

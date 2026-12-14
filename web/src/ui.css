@@ -387,6 +387,11 @@
 @keyframes tc-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--info) 45%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
 .tc-compact { padding: 10px 14px 8px; gap: 8px; }
 .tc-compact .tc-item { font-size: 13px; }
+.tc-head { display: flex; align-items: flex-start; gap: 8px; }
+.tc-head .tc-intro { flex: 1; margin: 0; }
+.tc-collapsed { padding: 8px 12px; }
+.tc-collapsed .tc-foot { margin-top: 0; padding-top: 0; border-top: 0; }
+.tc-toggle { flex: none; margin: -2px -4px 0 0; }
 .tc-pin { position: sticky; bottom: 8px; z-index: 2; }
 .tc-pin .tc { box-shadow: var(--shadow-pop); }
 @media (prefers-reduced-motion: reduce) { .tc-mark.doing, .tc-pulse { animation: none; } }
