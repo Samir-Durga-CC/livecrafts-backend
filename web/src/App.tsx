@@ -65,7 +65,7 @@ export default function App() {
   const [me, setMe] = useState<{ root: boolean; account: AccountInfo | null } | null>(null);
   const [signIn, setSignIn] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [projectId, setProjectId] = useState<string>(params.get("project") ?? (params.get("site") ? "" : localStorage.getItem("lc_project") ?? ""));
+  const [projectId, setProjectId] = useState<string>(params.get("project") ?? "");
   const [projectDialog, setProjectDialog] = useState<"" | "new" | string>("");
   const [docsFor, setDocsFor] = useState("");
   const [mode, setMode] = useState<ApprovalMode>(() => (localStorage.getItem("lc_mode") as ApprovalMode) || "auto");
@@ -147,9 +147,9 @@ export default function App() {
   }, [guard, refreshJobs, refreshProjects]);
 
   useEffect(() => {
-    if (!projects.length) return;
+    if (!projects.length || (!siteId && !projectId)) return;
     // A link names a site: its default project wins over the one remembered in this browser.
-    const cur = projects.find((p) => p.id === projectId) ?? projects.find((p) => p.siteId === siteId && p.isDefault) ?? projects.find((p) => p.siteId === siteId) ?? (siteId ? null : projects[0]);
+    const cur = projects.find((p) => p.id === projectId) ?? projects.find((p) => p.siteId === siteId && p.isDefault) ?? projects.find((p) => p.siteId === siteId);
     if (!cur) return;
     if (cur.id !== projectId) setProjectId(cur.id);
     if (cur.siteId !== siteId) setSiteId(cur.siteId);
