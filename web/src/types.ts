@@ -311,3 +311,28 @@ export interface BoardSite { id: string; name: string; url: string }
 export interface BoardView { tasks: BoardTask[]; sites: BoardSite[]; parallel: number; jira: { connected: boolean; siteUrl?: string } }
 export interface JiraIssueRow { key: string; summary: string; status: string; type: string; priority: string | null; assignee: string | null; labels: string[]; updated?: string; url: string; task: string | null }
 export interface NewTaskInput { title?: string; detail?: string; priority?: Priority; labels?: string[]; jiraKey?: string }
+
+/* ---------------------------------------------------------------- autopilot (backend autopilot.ts) */
+export type Autonomy = "report" | "ask" | "auto-safe";
+export type RoutineEvery = "daily" | "weekly" | "monthly";
+export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft";
+export interface Routine {
+  id: string; name: string; kind: RoutineKind; siteIds: string[]; every: RoutineEvery; day: number; time: string;
+  autonomy: Autonomy; escalate: boolean; active: boolean; lastRunAt?: string; lastTaskId?: string; nextRunAt: string;
+  createdAt: string; updatedAt: string;
+}
+export interface RoutineKindInfo { label: string; brief: string; safe: string[] }
+export interface AutopilotApproval { taskId: string; taskKey: string; title: string; siteId: string; pending: number; jobId?: string }
+export interface AutopilotEscalation {
+  taskId: string; taskKey: string; title: string; siteId: string; severity: "P1" | "P2" | "P3";
+  what: string; tried: string; nextStep: string; jobId?: string; jira?: string; since: string;
+}
+export interface AutopilotDigest { subject: string; text: string; html: string; counts: { done: number; review: number; failed: number; running: number } }
+export interface AutopilotState {
+  routines: Routine[];
+  kinds: Record<RoutineKind, RoutineKindInfo>;
+  approvals: AutopilotApproval[];
+  escalations: AutopilotEscalation[];
+  digest: AutopilotDigest;
+  recent: BoardTask[];
+}

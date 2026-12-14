@@ -103,6 +103,8 @@ export function Sidebar(p: SidebarProps) {
   const initial = (acc?.name || p.site?.username || "L").slice(0, 1).toUpperCase();
 
   const staffLinks: Array<{ label: string; href: string; icon: ReactNode }> = [
+    { label: "Automation", href: "/autopilot", icon: <Icon.Sparkle size={15} /> },
+    { label: "Support queue", href: "/support", icon: <Icon.Shield size={15} /> },
     { label: "Admin panel", href: "/admin", icon: <Icon.Gauge size={15} /> },
     { label: "Templates", href: `/templates${p.site ? `?site=${p.site.id}` : ""}`, icon: <Icon.List size={15} /> },
     { label: "Section usage", href: "/section-usage", icon: <Icon.Layout size={15} /> },

@@ -1,6 +1,6 @@
 import type { FixStatus, SpeedRun, SpeedRunSummary } from "./speed";
 import type { PluginActionResult, PluginHistoryEntry, PluginJob, PluginList } from "./plugins";
-import type { BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
+import type { AutopilotState, BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, Routine, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
 
 const TOKEN_KEY = "lc_token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY) ?? "";
@@ -85,6 +85,15 @@ export const api = {
   unlinkTaskJira: (id: string) => request<BoardTask>("DELETE", `/board/tasks/${id}/jira`),
   boardJiraIssues: (project: string, q = "") => request<{ issues: JiraIssueRow[] }>("GET", `/board/jira/issues?project=${encodeURIComponent(project)}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
   refreshBoardJira: () => request<BoardView>("POST", "/board/jira/refresh"),
+
+  // ---- autopilot (routines, escalations, digest, jira trigger)
+  autopilot: () => request<AutopilotState>("GET", "/autopilot"),
+  createRoutine: (b: Partial<Routine>) => request<Routine>("POST", "/autopilot/routines", b),
+  updateRoutine: (id: string, b: Partial<Routine>) => request<Routine>("PATCH", `/autopilot/routines/${id}`, b),
+  deleteRoutine: (id: string) => request<{ ok: boolean }>("DELETE", `/autopilot/routines/${id}`),
+  runRoutine: (id: string) => request<BoardTask>("POST", `/autopilot/routines/${id}/run`),
+  runFromJira: (b: { issueKey: string; siteIds: string[]; approvalMode?: ApprovalMode; start?: boolean }) =>
+    request<BoardTask>("POST", "/autopilot/from-jira", b),
 
   // ---- accounts
   authStatus: () => request<{ setupNeeded: boolean; rootTokenRequired: boolean }>("GET", "/auth/status"),

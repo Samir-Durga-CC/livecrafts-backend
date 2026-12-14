@@ -5,11 +5,13 @@ import { Icon } from "../../icons";
 import type { AccountInfo } from "../../types";
 import { Sheet, UiRoot, cx, useMediaQuery, useTheme, type ThemePref } from "../ui";
 
-export type NavKey = "chat" | "tasks" | "admin" | "usage" | "sections" | "templates";
+export type NavKey = "chat" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "sections" | "templates";
 type Me = { root: boolean; account: AccountInfo | null } | null;
 
 const NAV: Array<{ key: NavKey; href: string; label: string; icon: ReactNode; staff?: boolean; group?: "library" }> = [
   { key: "chat", href: "/", label: "Chat", icon: <Icon.Chat size={16} /> },
+  { key: "autopilot", href: "/autopilot", label: "Automation", icon: <Icon.Sparkle size={16} />, staff: true },
+  { key: "support", href: "/support", label: "Support", icon: <Icon.Shield size={16} />, staff: true },
   { key: "tasks", href: "/tasks", label: "Tasks", icon: <Icon.Board size={16} />, staff: true },
   { key: "admin", href: "/admin", label: "Admin", icon: <Icon.Gauge size={16} />, staff: true },
   { key: "usage", href: "/model-usage", label: "Model usage", icon: <Icon.Logs size={16} />, staff: true },

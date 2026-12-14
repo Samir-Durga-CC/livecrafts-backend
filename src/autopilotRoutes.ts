@@ -3,6 +3,8 @@ import { jiraOwner } from "./adminRoutes.js";
 import { isStaff } from "./auth.js";
 import { autopilot, AutopilotError, buildDigest, KINDS, needsYou } from "./autopilot.js";
 import { board } from "./board.js";
+import { JiraClient } from "./jira.js";
+import { secrets } from "./secrets.js";
 import { catalogText, MOTION_PRESETS, SECTIONS } from "./design/sections.js";
 import { checkBlocks, renderPlan, validatePlan } from "./design/plan.js";
 import { compileThemeJson, lintCss, lintTokens, parseDesignMd, TokenError } from "./design/tokens.js";
@@ -37,6 +39,28 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
     if (m && !m[2] && req.method === "PATCH") return send(res, 200, autopilot.update(m[1], await readJson(req))), true;
     if (m && !m[2] && req.method === "DELETE") { autopilot.remove(m[1]); return send(res, 200, { ok: true }), true; }
     if (m && m[2] && req.method === "POST") return send(res, 200, autopilot.run(m[1], who)), true;
+    if (route === "POST /autopilot/from-jira") {
+      const b = await readJson(req);
+      const issueKey = String(b.issueKey ?? "").trim().toUpperCase();
+      const siteIds = Array.isArray(b.siteIds) ? [...new Set(b.siteIds.map(String))] : [];
+      if (!issueKey) return send(res, 400, { error: "issueKey is required." }), true;
+      if (!siteIds.length) return send(res, 400, { error: "Pick at least one site." }), true;
+      const conn = secrets.jira(who.id);
+      if (!conn) return send(res, 400, { error: "Jira is not connected for this account." }), true;
+      const jira = new JiraClient(conn);
+      const issue = await jira.issue(issueKey);
+      const approvalMode = b.approvalMode === "auto" || b.approvalMode === "request" || b.approvalMode === "every" ? b.approvalMode : "every";
+      const t = board.create({
+        title: `${issue.key}: ${issue.summary}`,
+        detail: [issue.description ? `Jira description:\n${issue.description}` : "", "Log a concise summary of what you checked, changed, or why it failed."].filter(Boolean).join("\n\n"),
+        priority: (issue.priority?.toLowerCase() as "low" | "medium" | "high" | "highest") || "medium",
+        labels: ["autopilot", "jira"],
+        approvalMode,
+        siteIds,
+      }, who, { key: issue.key, url: issue.url, summary: issue.summary, status: issue.status });
+      const out = b.start === false ? t : board.start(t.id, who);
+      return send(res, 201, out), true;
+    }
 
     if (route === "GET /design/catalog") return send(res, 200, { sections: SECTIONS.map((s) => ({ type: s.type, label: s.label, use: s.use, variants: s.variants, motions: s.motions })), presets: MOTION_PRESETS, text: catalogText() }), true;
     if (route === "POST /design/tokens") {

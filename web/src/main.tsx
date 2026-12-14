@@ -7,6 +7,8 @@ import SectionUsagePage from "./SectionUsagePage";
 import UsagePage from "./UsagePage";
 import AdminPage from "./AdminPage";
 import TasksPage from "./TasksPage";
+import AutopilotPage from "./AutopilotPage";
+import SupportPage from "./SupportPage";
 import { applyTheme } from "./components/ui/theme";
 import "./theme.css";
 import "./styles.css";
@@ -32,6 +34,8 @@ createRoot(document.getElementById("root")!).render(
       : /^\/model-usage\/?$/.test(location.pathname) ? <UsagePage />
       : /^\/admin\/?$/.test(location.pathname) ? <AdminPage />
       : /^\/tasks\/?$/.test(location.pathname) ? <TasksPage />
+      : /^\/autopilot\/?$/.test(location.pathname) ? <AutopilotPage />
+      : /^\/support\/?$/.test(location.pathname) ? <SupportPage />
       : <App />}
   </StrictMode>,
 );

@@ -408,14 +408,45 @@ export class Board {
     if (!client) return;
     const inRound = t.runs.filter((r) => r.state !== "todo");
     const done = inRound.filter((r) => r.state === "done").length;
-    const line = (r: TaskRun) => `- ${this.siteName(r.siteId)}: ${r.state === "done" ? `done${r.changes ? `, ${r.changes} change${r.changes === 1 ? "" : "s"}` : ", nothing to change"}` : r.state === "failed" ? `failed - ${r.error ?? "unknown error"}` : "stopped"}`;
     try {
-      await client.comment(t.jira.key, `Livecrafts finished ${t.key}: ${done} of ${inRound.length} site${inRound.length === 1 ? "" : "s"} done.\n\n${inRound.map(line).join("\n")}`);
+      await client.comment(t.jira.key, formatJiraWorklog(t, (sid) => this.siteName(sid)));
       let status: string | undefined;
       if (done === inRound.length) { try { status = (await client.move(t.jira.key, "Done")).to; } catch { /* no "Done" step from here */ } }
       this.saveJira(id, { ...(status ? { status } : {}), error: undefined, syncedAt: iso() });
     } catch (e) { this.saveJira(id, { error: (e as Error).message }); }
   }
+}
+
+/** Concise, employee-style Jira worklog for a finished round: high-signal summary + chat id for deep debugging. */
+export function formatJiraWorklog(t: BoardTask, siteName: (id: string) => string): string {
+  const inRound = t.runs.filter((r) => r.state !== "todo");
+  const done = inRound.filter((r) => r.state === "done").length;
+  const failed = inRound.filter((r) => r.state === "failed").length;
+  const clip = (s: string, n = 180) => {
+    const clean = s.replace(/\s+/g, " ").trim();
+    return clean.length > n ? `${clean.slice(0, n - 1)}…` : clean;
+  };
+  const header = `Livecrafts ${t.key}: ${done}/${inRound.length} site${inRound.length === 1 ? "" : "s"} done` +
+    (failed ? `, ${failed} escalated` : "") + ".";
+  const lines = inRound.map((r) => {
+    const name = siteName(r.siteId);
+    const chat = r.jobId ? ` (chat: ${r.jobId})` : "";
+    if (r.state === "done") {
+      const ch = r.changes ? `${r.changes} change${r.changes === 1 ? "" : "s"}` : "no changes";
+      const note = r.result ? ` — ${clip(r.result)}` : "";
+      return `• ${name}: ✓ done (${ch})${note}${chat}`;
+    }
+    if (r.state === "failed") {
+      const sev = /checkout|payment|500|down|security|vulnerab/i.test(`${t.title} ${r.error ?? ""}`) ? "P1" : t.priority === "high" || t.priority === "highest" ? "P2" : "P3";
+      const tried = r.result ? clip(r.result, 120) : `${r.attempts ?? 1} attempt(s)`;
+      return `• ${name}: ✗ ${sev} failed — ${clip(r.error ?? "unknown error", 140)} | Tried: ${tried}${chat}`;
+    }
+    if (r.state === "review") {
+      return `• ${name}: • waiting approval (${r.pending ?? 1} pending)${chat}`;
+    }
+    return `• ${name}: ${r.state}${chat}`;
+  });
+  return `${header}\n\n${lines.join("\n")}`;
 }
 
 function promptOf(t: BoardTask) {
