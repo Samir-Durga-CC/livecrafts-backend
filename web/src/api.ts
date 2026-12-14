@@ -53,6 +53,11 @@ export const api = {
   // ---- the newest Livecrafts plugin on the update feed this backend follows (owners and developers)
   pluginRelease: () => request<PluginRelease>("GET", "/integrations/plugin"),
   /** Downloads the zip through the backend (it needs the sign-in) and hands it to the browser as livecrafts.zip. */
+  pluginZipUrl: async (): Promise<string> => {
+    const res = await fetch("/integrations/plugin/download", { headers: authHeaders() });
+    if (!res.ok) throw new Error("Failed to load livecrafts.zip");
+    return URL.createObjectURL(await res.blob());
+  },
   downloadPlugin: async () => {
     const res = await fetch("/integrations/plugin/download", { headers: authHeaders() });
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new ApiError(res.status, (d as any).error ?? `HTTP ${res.status}`); }
@@ -258,6 +263,7 @@ export const api = {
   addSection: (siteId: string, body: { id: string; post: number; place?: string; layout?: Record<string, unknown> | null }) => request<{ ok: boolean; name: string; place: string; builder: string; change: any }>("POST", `/sites/${siteId}/sections/add`, body),
   /** Comment mode: a full-page picture of a page and where its elements are on it (draft view unless view is "live"). */
   snapshot: (siteId: string, b: { url?: string; device?: "desktop" | "tablet" | "mobile"; view?: "draft" | "live" }) => request<PageSnapshot>("POST", `/sites/${siteId}/snapshot`, b),
+  previewHtml: (siteId: string, b: { url?: string; view?: "draft" | "live" }) => request<{ ok: boolean; html: string; url: string }>("POST", `/sites/${siteId}/preview-html`, b),
   plugins: (siteId: string, refresh = false) => request<PluginList>("GET", `/sites/${siteId}/plugins${refresh ? "?refresh=1" : ""}`),
   pluginHistory: (siteId: string) => request<{ history: PluginHistoryEntry[] }>("GET", `/sites/${siteId}/plugins/history`),
   pluginVersions: (siteId: string, plugin: string) => request<{ versions: string[]; note?: string }>("GET", `/sites/${siteId}/plugins/versions?plugin=${encodeURIComponent(plugin)}`),

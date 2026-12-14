@@ -649,7 +649,57 @@ export class JobRunner {
 
   private setStatus(job: Job, status: JobStatus, extra: Record<string, unknown> = {}) {
     job.status = status;
+    if (status === "completed" || !job.title) {
+      job.title = this.deriveTitle(job);
+    }
     this.emit(job, "status", { status, ...extra });
+  }
+
+  /** Derive a short, relevant, unique title from the conversation (skipping vague greetings like "hi"). */
+  private deriveTitle(job: Job): string {
+    const GREETING = /^(hi|hello|hey|yo|hiya|good\s*(morning|afternoon|evening)|thanks?|thank\s*you|ok|okay|test|testing)[\s!.,?]*$/i;
+    const clean = (raw: string) => {
+      const noComments = raw.split("Comments on elements of the page")[0] ?? raw;
+      const line = noComments
+        .replace(/\[Attached[^\]]*\]/gi, " ")
+        .replace(/\[Page[^\]]*\]/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      return line;
+    };
+    const userTexts: string[] = [];
+    for (const m of job.messages ?? []) {
+      if (m.role !== "user") continue;
+      const txt = typeof m.content === "string"
+        ? m.content
+        : Array.isArray(m.content)
+          ? m.content.filter((p: any) => p?.type === "text" && typeof p.text === "string").map((p: any) => p.text).join(" ")
+          : "";
+      const c = clean(txt);
+      if (c) userTexts.push(c);
+    }
+    if (!userTexts.length && job.prompt) {
+      const c = clean(job.prompt);
+      if (c) userTexts.push(c);
+    }
+    const substantive = userTexts.find((t) => !GREETING.test(t) && t.length > 3);
+    let base = substantive ?? "";
+    if (!base && job.result) {
+      const firstSentence = job.result.replace(/[#*`_>]+/g, " ").replace(/\s+/g, " ").trim().split(/[.!?\n]/)[0]?.trim() ?? "";
+      if (firstSentence && !GREETING.test(firstSentence)) base = firstSentence;
+    }
+    if (!base) base = userTexts[0] || "New chat";
+    // Trim to a clean 6-word / 46-char phrase.
+    const words = base.split(/\s+/).filter(Boolean);
+    let title = words.slice(0, 7).join(" ");
+    if (title.length > 48) title = title.slice(0, 47).trimEnd() + "…";
+    title = title.charAt(0).toUpperCase() + title.slice(1);
+    // Ensure uniqueness across existing jobs on the same site.
+    const existing = new Set(this.jobs.list().filter((j) => j.id !== job.id && j.siteId === job.siteId).map((j) => (j.title ?? "").toLowerCase()));
+    if (!existing.has(title.toLowerCase())) return title;
+    let n = 2;
+    while (existing.has(`${title} (${n})`.toLowerCase())) n++;
+    return `${title} (${n})`;
   }
 
   /**

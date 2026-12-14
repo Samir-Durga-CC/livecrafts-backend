@@ -553,17 +553,33 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
       <div className="transcript-inner" ref={inner}>
         {blocks.map((b, idx) => {
           switch (b.kind) {
-            case "user":
+            case "user": {
+              const marker = "Comments on elements of the page (one change per comment, in this order):\n";
+              const idx = b.item.text.indexOf(marker);
+              const mainText = idx >= 0 ? b.item.text.slice(0, idx).trim() : b.item.text;
+              const rawProps = idx >= 0 ? b.item.text.slice(idx + marker.length).trim() : "";
+              const elemLines = rawProps ? rawProps.split("\n").filter((l) => /^\d+\.\s/.test(l)) : [];
               return (
                 <div key={b.key} className="turn user">
                   {b.item.fileIds.length > 0 && <div className="attach-row">{b.item.fileIds.map((f) => <Thumb key={f} id={f} size={120} />)}</div>}
-                  <div className="u-bubble">{b.item.text}</div>
+                  <div className="u-bubble">
+                    {mainText || `${elemLines.length} element${elemLines.length === 1 ? "" : "s"} selected`}
+                    {elemLines.length > 0 && (
+                      <details className="u-elems">
+                        <summary>{elemLines.length} element{elemLines.length === 1 ? "" : "s"} attached</summary>
+                        <ul>
+                          {elemLines.map((line, i) => <li key={i}>{line}</li>)}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
                   <div className="row-actions">
                     <button title="Copy" onClick={() => onCopy(b.item.text)}><Icon.Copy size={14} /></button>
                     <button title="Edit and resend" onClick={() => onEdit(b.item.text)}><Icon.Edit size={14} /></button>
                   </div>
                 </div>
               );
+            }
             case "assistant": {
               /**
                * While it is being read aloud, the answer is shown as the voice reaches it: what has been heard in

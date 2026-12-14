@@ -58,8 +58,10 @@ export function commentsMessage(list: ElementComment[], text: string): string {
   const lines = list.map((c) => {
     const where = c.elementor ? `${c.label} (Elementor id ${c.elementor.id})` : c.label;
     const snippet = c.snippet ? ` "${c.snippet.slice(0, 80)}"` : "";
-    return `${c.n}. ${where}${snippet} - selector \`${c.selector}\` on ${c.url} (${c.device}): ${c.text}`;
+    const note = c.text.trim() ? `: ${c.text.trim()}` : "";
+    return `${c.n}. ${where}${snippet} - selector \`${c.selector}\` on ${c.url} (${c.device})${note}`;
   });
-  const pages = [...new Set(list.map((c) => c.screenshotId))];
-  return `${text.trim() ? text.trim() + "\n\n" : ""}Comments on elements of the page (one change per comment, in this order):\n${lines.join("\n")}\n(Page picture${pages.length > 1 ? "s" : ""}: ${pages.join(", ")})`;
+  const pages = [...new Set(list.map((c) => c.screenshotId).filter(Boolean))];
+  const pic = pages.length ? `\n(Page picture${pages.length > 1 ? "s" : ""}: ${pages.join(", ")})` : "";
+  return `${text.trim() ? text.trim() + "\n\n" : ""}Comments on elements of the page (one change per comment, in this order):\n${lines.join("\n")}${pic}`;
 }

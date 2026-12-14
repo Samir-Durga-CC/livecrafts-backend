@@ -190,9 +190,9 @@ export function Sidebar(p: SidebarProps) {
                   {pr.running > 0 && <span className="dot running" title={`${pr.running} running`} />}
                   {p.sites.length > 1 && !pr.isDefault && site && <small className="pj-site">{site.name}</small>}
                 </button>
-                <button className="ghost-icon sm" title={`New session in ${pr.name}`} onClick={() => p.onNewSession(pr.id)}><Icon.Plus size={14} /></button>
-                {!client && <button className="ghost-icon sm" title="Documents (AMC)" onClick={() => p.onProjectDocuments(pr.id)}><Icon.Page size={14} /></button>}
-                {!client && <button className="ghost-icon sm" title="Project settings" onClick={() => p.onProjectSettings(pr.id)}><Icon.Settings size={14} /></button>}
+                <Tip content={`New session in ${pr.name}`}><button type="button" className="ghost-icon sm" aria-label={`New session in ${pr.name}`} onClick={() => p.onNewSession(pr.id)}><Icon.Plus size={14} /></button></Tip>
+                {!client && <Tip content="Documents (AMC)"><button type="button" className="ghost-icon sm" aria-label="Documents (AMC)" onClick={() => p.onProjectDocuments(pr.id)}><Icon.Page size={14} /></button></Tip>}
+                {!client && <Tip content="Project settings"><button type="button" className="ghost-icon sm" aria-label="Project settings" onClick={() => p.onProjectSettings(pr.id)}><Icon.Settings size={14} /></button></Tip>}
               </div>
               {isOpen && (
                 <div className="pj-sessions">
@@ -209,8 +209,6 @@ export function Sidebar(p: SidebarProps) {
       {folded && <span className="grow" />}
 
       {/* Full access / safe mode and the Hostinger file link live in Settings (Access, Browser and hosting). */}
-
-      {p.onSettings && <div className="nav nav-foot">{navEntry({ key: "settings", label: "Settings", icon: <Icon.Settings size={17} />, on: p.settingsOn, onClick: p.onSettings })}</div>}
 
       <div className="user-wrap" ref={menuRef}>
         {menu && (
@@ -240,11 +238,22 @@ export function Sidebar(p: SidebarProps) {
             <div className="menu-foot">Model: {p.model}</div>
           </div>
         )}
-        <button type="button" className="user-row" onClick={() => setMenu(!menu)} aria-label={folded ? `Account: ${acc?.name ?? p.site?.username ?? "No site"}` : undefined} aria-expanded={menu}>
-          <span className="avatar-lg">{initial}</span>
-          <span className="user-meta"><strong>{acc?.name ?? p.site?.username ?? "No site"}</strong><small>{p.site ? p.site.url.replace(/^https?:\/\//, "") : "Connect a site"}</small></span>
-          <Icon.ChevronDown size={16} />
-        </button>
+        <div className="user-foot">
+          <Tip content={acc?.name ?? p.site?.username ?? "Account & sites"} side={folded ? "right" : "top"}>
+            <button type="button" className="user-row" onClick={() => setMenu(!menu)} aria-label={`Account: ${acc?.name ?? p.site?.username ?? "No site"}`} aria-expanded={menu}>
+              <span className="avatar-lg">{initial}</span>
+              <span className="user-meta"><strong>{acc?.name ?? p.site?.username ?? "No site"}</strong><small>{p.site ? p.site.url.replace(/^https?:\/\//, "") : "Connect a site"}</small></span>
+              <Icon.ChevronDown size={15} />
+            </button>
+          </Tip>
+          {p.onSettings && (
+            <Tip content="Settings" side={folded ? "right" : "top"}>
+              <button type="button" className={cx("ghost-icon", p.settingsOn && "on")} aria-label="Settings" aria-pressed={p.settingsOn} onClick={p.onSettings}>
+                <Icon.Settings size={17} />
+              </button>
+            </Tip>
+          )}
+        </div>
       </div>
     </aside>
   );

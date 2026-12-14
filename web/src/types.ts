@@ -71,7 +71,7 @@ export interface AssistantInfo { botName?: string; welcome?: string; instruction
 export interface DiffData { label: string; language: string; before: string; after: string }
 
 export interface JobSummary {
-  id: string; siteId: string; /** Always set: the site's own project when the session named none. */ projectId: string; prompt: string; status: JobStatus; pending: Pending[];
+  id: string; siteId: string; /** Always set: the site's own project when the session named none. */ projectId: string; prompt: string; title?: string; status: JobStatus; pending: Pending[];
   result?: string; error?: string; createdAt: string; updatedAt: string; lastEventSeq: number; changes?: ChangeRecord[];
   approvalMode?: ApprovalMode; model?: string | null; requestSeq?: number;
   /** false = the layout picker is off for this conversation. */

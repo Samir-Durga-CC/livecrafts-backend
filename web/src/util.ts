@@ -13,7 +13,8 @@ export const prefs = {
   setCollapsed(label: string, v: boolean) { const c = prefs.collapsed(); c[label] = v; write("lc_collapsed", c); return c; },
 };
 
-export const titleOf = (j: JobSummary, titles: Record<string, string>) => titles[j.id] ?? (j.prompt.split("\n")[0] || "New chat");
+export const titleOf = (j: JobSummary, titles: Record<string, string>) =>
+  titles[j.id] ?? j.title ?? (j.prompt.split("Comments on elements of the page")[0]?.split("\n")[0]?.trim() || "New chat");
 
 // ---------------------------------------------------------------- history grouping: Pinned / Today / Yesterday / Previous 7 days / Older
 export interface JobGroup { label: string; jobs: JobSummary[] }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { PausedBar, type PauseKind } from "./components/PausedBar";
@@ -16,11 +16,11 @@ import { Sidebar } from "./components/Sidebar";
 import { SitesDialog } from "./components/SitesDialog";
 import { RequestChanges } from "./components/RequestChanges";
 import { ModelPicker, shortLabel } from "./components/ModelPicker";
-import { LiveBrowserPane } from "./components/LiveBrowserPane";
 import { Icon } from "./icons";
 import { Badge, Modal, confirmAction, Segmented, Sheet, Tip, UiRoot, cx, setTheme as saveTheme, toast, useMediaQuery, useTheme } from "./components/ui";
 import type { SpeedRunSummary } from "./speed";
 import { NotificationBell } from "./components/NotificationBell";
+import { QuickStartCard } from "./components/QuickStartCard";
 import { ContextMeter } from "./components/ContextMeter";
 import { DeployDialog } from "./components/DeployDialog";
 import { BackgroundPanel } from "./components/BackgroundPanel";
@@ -95,7 +95,7 @@ export default function App() {
   const [sbOpen, setSbOpen] = useState(prefsWs.rail());
   const [drawer, setDrawer] = useState(false);
   const [driver, setDriver] = useState<"assistant" | "person" | null>(null);
-  const [view, setView] = useState<"work" | "settings">("work");
+  const [view, setView] = useState<"work" | "settings" | "quickstart">("work");
   const [settingsAt, setSettingsAt] = useState<SettingsSection>("general");
   const [device, setDevice] = useState<Device>(() => (localStorage.getItem("lc_device") as Device) || "desktop");
   const [commenting, setCommenting] = useState(false);
@@ -187,11 +187,14 @@ export default function App() {
       if (e.type === "status") refreshJobs();
       if (!fresh(e.ts)) return;
       if (e.type === "tool_end" && e.data.tool === "show_in_workspace" && e.data.ok) applyShow(e.data.ui);
-      else if (e.type === "browser_frame" && !browserShown) { browserShown = true; setTab("browser"); }
       else if (e.type === "tool_start" && String(e.data.tool).startsWith("wp_admin_") && !browserShown) { browserShown = true; showTab("browser"); }
       else if (e.type === "tool_end" && e.data.ok && WRITE_TOOLS.includes(String(e.data.tool)) && e.data.tool !== "wp_admin_save") {
         setTab("preview");
         if ((e.data.tool === "create_page" || e.data.tool === "create_post" || e.data.tool === "create_blog_post") && e.data.ui?.link) setNavigate({ url: String(e.data.ui.link), n: Date.now() });
+      }
+      else if (e.type === "status" && (e.data.status === "completed" || e.data.status === "failed") && browserShown) {
+        browserShown = false;
+        setTab("preview");
       }
     }, setLive);
   }, [jobId, refreshJobs, applyShow, setTab, showTab]);
@@ -441,28 +444,25 @@ export default function App() {
   const host = site?.url.replace(/^https?:\/\//, "").replace(/\/$/, "") ?? "";
   const hd = healthData.data;
 
-  const commentChips = comments.length > 0 && (
-    <div className="cmt-list" aria-label="Comments on elements">
-      <div className="cmt-head"><b>{comments.length} comment{comments.length === 1 ? "" : "s"} on the page</b><span className="grow" />
-        <button type="button" className="btn ghost sm" onClick={() => setComments([])}>Clear</button>
-        <button type="button" className="btn sm" disabled={working || waiting} onClick={() => void send("", []).catch(() => {})}>Send comments</button>
-      </div>
+  const commentChips = comments.length > 0 ? (
+    <>
       {comments.map((c) => (
-        <div key={c.n} className="cmt-item">
+        <span key={c.n} className="chip" title={c.selector}>
           <span className="cm-num num">{c.n}</span>
-          <span className="grow"><span className="cmt-text">{c.text}</span><small>{c.label}{c.elementor ? `, Elementor ${c.elementor.id}` : ""}</small></span>
-          <button type="button" className="icon-btn" aria-label={`Remove comment ${c.n}`} onClick={() => removeComment(c.n)}><Icon.Close size={13} /></button>
-        </div>
+          <span>{c.label}{c.snippet ? `: ${c.snippet.slice(0, 24)}` : ""}</span>
+          <button type="button" aria-label={`Remove element ${c.n}`} onClick={() => removeComment(c.n)}><Icon.Close size={12} /></button>
+        </span>
       ))}
-    </div>
-  );
+    </>
+  ) : undefined;
 
   const composer = (compact: boolean) => (
     <Composer compact={compact} disabled={!siteId || ((working || waiting) && !jobId)} model={model} context={ctx} draft={draft}
       onStop={working && jobId ? stop : undefined} stopping={stopping}
       onAsk={(working || waiting) && jobId ? askOnTheSide : undefined}
-      notice={<>{paused && <PausedBar kind={pauseKind} onKind={setPauseKind} onContinue={() => void cont()} />}{commentChips}</>}
-      placeholder={waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Working. Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Anything to add to your comments? (optional)" : site ? `Ask for any change on ${site.name}` : "Connect a site first"}
+      chips={commentChips} canSendExtra={comments.length > 0}
+      notice={paused && <PausedBar kind={pauseKind} onKind={setPauseKind} onContinue={() => void cont()} />}
+      placeholder={waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Working. Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Describe what to change on the selected element(s)…" : site ? `Ask for any change on ${site.name}` : "Connect a site first"}
       onClearContext={(k) => setCtx((c) => ({ ...c, [k]: undefined }))} onSend={send}
       dictate={{ siteId: siteId || undefined, pageUrl: ctx.pageUrl }}
       addItems={[
@@ -482,8 +482,8 @@ export default function App() {
         <>
           <span className="viewfinder"><Mark /></span>
           <h1>Connect a site to start</h1>
-          <p className="muted">Add a WordPress site that has the Livecrafts plugin installed.</p>
-          <button type="button" className="btn primary" onClick={() => setDialog("site")}>Connect a site</button>
+          <p className="muted">Install the Livecrafts plugin on WordPress, then connect your site.</p>
+          <QuickStartCard onConnect={() => setDialog("site")} />
         </>
       ) : (
         <div className="brief">
@@ -512,33 +512,35 @@ export default function App() {
     </div>
   );
 
+  const previewPane = (
+    <PreviewPane siteUrl={site?.url} siteId={site?.id} pageUrl={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} device={device} onDevice={setDevice}
+      comments={comments} onComment={addComment} onRemoveComment={removeComment} commenting={commenting} onCommenting={setCommenting}
+      browserOnly={browserOnly} onToggleBrowserOnly={() => setLayout(browserOnly ? "split" : "browser")}
+      onPage={(u) => setCtx((c) => (c.pageUrl === u ? c : { ...c, pageUrl: u }))} />
+  );
+
   const paneTabs = (
     <Tabs className="ws-tabs" value={tab} onValueChange={(v) => { if (isPaneTab(v)) setTab(v); }}>
       <div className="ws-tabbar">
         <TabsList className="ws-tablist" aria-label="Browser pane">
-          <TabsTab value="health"><Icon.Gauge size={15} />Health{suggestions.length > 0 && <span className="count num">{suggestions.length}</span>}</TabsTab>
-          <TabsTab value="preview"><Icon.Eye size={15} />Preview</TabsTab>
-          <TabsTab value="changes"><Icon.List size={15} />Changes{changeCount > 0 && <span className="count num">{changeCount}</span>}</TabsTab>
-          <TabsTab value="browser"><Icon.Window size={15} />Browser{browserBusy && <span className="live-dot" aria-label="working" />}</TabsTab>
-          {compare && <TabsTab value="compare"><Icon.Equal size={15} />Compare</TabsTab>}
-          {(activityCount > 0 || tab === "activity") && <TabsTab value="activity"><Icon.Logs size={15} />Activity{activityCount > 0 && <span className="count num">{activityCount}</span>}</TabsTab>}
+          <Tip content={suggestions.length > 0 ? `Site health (${suggestions.length} suggestions)` : "Site health"}><TabsTab value="health"><Icon.Gauge size={15} />Health{suggestions.length > 0 && <span className="count num">{suggestions.length}</span>}</TabsTab></Tip>
+          <Tip content="Live site preview"><TabsTab value="preview"><Icon.Eye size={15} />Preview</TabsTab></Tip>
+          <Tip content={changeCount > 0 ? `Review changes (${changeCount})` : "Review changes"}><TabsTab value="changes"><Icon.List size={15} />Changes{changeCount > 0 && <span className="count num">{changeCount}</span>}</TabsTab></Tip>
+          <Tip content="Assistant browser"><TabsTab value="browser"><Icon.Window size={15} />Browser{browserBusy && <span className="live-dot" aria-label="working" />}</TabsTab></Tip>
+          {compare && <Tip content="Compare speed runs"><TabsTab value="compare"><Icon.Equal size={15} />Compare</TabsTab></Tip>}
+          {(activityCount > 0 || tab === "activity") && <Tip content="Background activity"><TabsTab value="activity"><Icon.Logs size={15} />Activity{activityCount > 0 && <span className="count num">{activityCount}</span>}</TabsTab></Tip>}
           <TabsIndicator />
         </TabsList>
         <span className="grow" />
         <Tip content="Close the panel"><button type="button" className="icon-btn ws-pane-close" aria-label="Close the panel" onClick={() => setLayout("chat")}><Icon.Close size={16} /></button></Tip>
       </div>
       <TabsPanel value="health" className="ws-panel"><HealthPane site={site} health={healthData} onAsk={ask} busy={working || waiting} /></TabsPanel>
-      <TabsPanel value="preview" className="ws-panel">
-        <PreviewPane siteUrl={site?.url} siteId={site?.id} pageUrl={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} device={device} onDevice={setDevice}
-          comments={comments} onComment={addComment} onRemoveComment={removeComment} commenting={commenting} onCommenting={setCommenting}
-          browserOnly={browserOnly} onToggleBrowserOnly={() => setLayout(browserOnly ? "split" : "browser")}
-          onPage={(u) => setCtx((c) => (c.pageUrl === u ? c : { ...c, pageUrl: u }))} />
-      </TabsPanel>
+      <TabsPanel value="preview" className="ws-panel">{previewPane}</TabsPanel>
       <TabsPanel value="changes" className="ws-panel scroll">
         <div className="ws-pad"><RequestChanges jobId={jobId} groups={groups} busy={working} onRevert={revert} onOpen={openInPreview} /></div>
       </TabsPanel>
       <TabsPanel value="browser" className="ws-panel">
-        <AgentBrowser jobId={jobId} site={site} ctxPage={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} frames={browserFrames} working={working} waiting={waiting} onDriver={setDriver} />
+        <AgentBrowser jobId={jobId} working={working} waiting={waiting} onDriver={setDriver} idleView={previewPane} />
       </TabsPanel>
       {compare && <TabsPanel value="compare" className="ws-panel"><ComparePane data={compare} onAsk={ask} busy={working || waiting} /></TabsPanel>}
       <TabsPanel value="activity" className="ws-panel">
@@ -628,13 +630,18 @@ export default function App() {
           </MenuContent>
         </Menu>}
         <NotificationBell onOpen={openNote} />
+        <Tip content="Quick start & plugin install">
+          <button type="button" className={cx("icon-btn ws-hide-sm", view === "quickstart" && "on")} aria-label="Quick start and plugin install" aria-pressed={view === "quickstart"} onClick={() => setView(view === "quickstart" ? "work" : "quickstart")}>
+            <Icon.Plug size={17} />
+          </button>
+        </Tip>
         <Tip content={theme === "dark" ? "Light theme" : "Dark theme"}>
           <button type="button" className="icon-btn ws-hide-sm" aria-label={theme === "dark" ? "Light theme" : "Dark theme"} onClick={() => saveTheme(document.documentElement.dataset.theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark")}>
             {theme === "dark" ? <Icon.Sun size={17} /> : <Icon.Moon size={17} />}
           </button>
         </Tip>
         <Menu>
-          <MenuTrigger className="icon-btn" aria-label="Chat actions"><Icon.More size={18} /></MenuTrigger>
+          <Tip content="Chat actions"><MenuTrigger className="icon-btn" aria-label="Chat actions"><Icon.More size={18} /></MenuTrigger></Tip>
           <MenuContent side="bottom" align="end" sideOffset={6}>
             <MenuItem onSelect={newChat}><Icon.Plus size={15} />New chat</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => setPinned(prefs.togglePin(jobId))}><Icon.Pin size={15} />{pinned.includes(jobId) ? "Unpin chat" : "Pin chat"}</MenuItem>
@@ -647,12 +654,12 @@ export default function App() {
             <MenuItem onSelect={() => { setSettingsAt("general"); setView("settings"); }}><Icon.Settings size={15} />Settings</MenuItem>
           </MenuContent>
         </Menu>
-        {site && <button type="button" className="btn sm ws-deploy" aria-label="Deploy to the live site" onClick={() => setDeploying(true)}>
+        {site && <Tip content="Deploy changes to the live site"><button type="button" className="btn sm ws-deploy" aria-label="Deploy to the live site" onClick={() => setDeploying(true)}>
           <Icon.Upload size={15} /><span className="ws-hide-sm">Deploy</span>
-        </button>}
-        <button type="button" className="btn primary sm ws-review" aria-label={`Review changes${changeCount ? `, ${changeCount}` : ""}`} onClick={() => showTab("changes")}>
+        </button></Tip>}
+        <Tip content="Review draft changes"><button type="button" className="btn primary sm ws-review" aria-label={`Review changes${changeCount ? `, ${changeCount}` : ""}`} onClick={() => showTab("changes")}>
           <Icon.List size={15} className="ws-show-sm" /><span className="ws-hide-sm">Review changes</span>{changeCount > 0 && <span className="btn-count num">{changeCount}</span>}
-        </button>
+        </button></Tip>
       </header>
 
       {deploying && site && <DeployDialog siteId={site.id} siteName={site.name} onClose={() => setDeploying(false)} />}
@@ -664,7 +671,13 @@ export default function App() {
           </Sheet>
         )}
 
-        {view === "settings" ? (
+        {view === "quickstart" ? (
+          <main className="ws-settings thin-scroll">
+            <div style={{ maxWidth: 680, margin: "24px auto", padding: "0 16px" }}>
+              <QuickStartCard onConnect={() => setDialog("site")} onClose={() => setView("work")} />
+            </div>
+          </main>
+        ) : view === "settings" ? (
           <main className="ws-settings thin-scroll">
             <SettingsView key={settingsAt} initial={settingsAt} sites={sites} me={me} model={pick} onModel={choose} fallbackModel={project?.model ?? health?.model}
               approval={mode} onApproval={(m) => void changeMode(m)} layout={layout} onLayout={setLayout} onClose={() => setView("work")}
@@ -751,30 +764,15 @@ export default function App() {
 /** Agent tools whose results change what the Health tab shows. */
 const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "mark_finding", "list_plugins"]);
 
-function AgentBrowser({ jobId, site, ctxPage, reloadKey, navigate, frames, working, waiting, onDriver }: {
-  jobId: string; site?: Site; ctxPage?: string; reloadKey: number; navigate?: { url: string; n: number }; frames: BrowserFrame[]; working: boolean; waiting: boolean;
+function AgentBrowser({ jobId, working, waiting, onDriver, idleView }: {
+  jobId: string; working: boolean; waiting: boolean;
   onDriver: (d: "assistant" | "person" | null) => void;
+  idleView?: ReactNode;
 }) {
-  // One browser on screen. It is the chat's own browser (tabs, take control). Only a chat that cannot have it (no
-  // wp-admin access) and whose assistant used the older page browser shows that one instead - never both, no switch.
-  const [adminOpen, setAdminOpen] = useState(false);
-  const driver = useCallback((d: "assistant" | "person" | null) => { setAdminOpen(d !== null); onDriver(d); }, [onDriver]);
-  if (!jobId) {
-    return (
-      <div className="pv2-empty">
-        <span className="viewfinder"><Icon.Window size={22} /></span>
-        <b>The assistant’s browser</b>
-        <p>When Livecrafts works in wp-admin, you watch it here, live, and can take control at any time.</p>
-      </div>
-    );
-  }
-  const legacy = frames.length > 0 && !adminOpen;
   return (
     <div className="ab">
       <div className="ab-stage">
-        {legacy
-          ? <LiveBrowserPane jobId={jobId} siteUrl={site?.url} siteId={site?.id} pageUrl={ctxPage} reloadKey={reloadKey} navigate={navigate} frames={frames} liveSignal={frames.at(-1)?.seq ?? 0} />
-          : <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={driver} />}
+        <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={onDriver} idleView={idleView} />
       </div>
     </div>
   );

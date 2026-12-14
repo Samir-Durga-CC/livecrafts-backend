@@ -1,7 +1,7 @@
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
 import { Icon } from "../icons";
 import { SECTION_LABEL, clearNotes, desktopOn, desktopSupported, disableDesktop, enableDesktop, markRead, unreadBy, useNotes, type Note, type Section } from "../notify";
-import { cx } from "./ui";
+import { Tip, cx } from "./ui";
 
 const SECTIONS: Section[] = ["chat", "health", "changes", "browser"];
 const ago = (t: number) => {
@@ -16,9 +16,11 @@ export function NotificationBell({ onOpen }: { onOpen: (url?: string, section?: 
   const on = desktopOn();
   return (
     <Popover onOpenChange={(o) => { if (!o) markRead(); }}>
-      <PopoverTrigger className="icon-btn nb-trigger" aria-label={unread ? `Notifications, ${unread} new` : "Notifications"}>
-        <Icon.Bell size={17} />{unread > 0 && <span className="nb-count num">{unread > 9 ? "9+" : unread}</span>}
-      </PopoverTrigger>
+      <Tip content={unread ? `Notifications (${unread} new)` : "Notifications"}>
+        <PopoverTrigger className="icon-btn nb-trigger" aria-label={unread ? `Notifications, ${unread} new` : "Notifications"}>
+          <Icon.Bell size={17} />{unread > 0 && <span className="nb-count num">{unread > 9 ? "9+" : unread}</span>}
+        </PopoverTrigger>
+      </Tip>
       <PopoverContent side="bottom" align="end" sideOffset={8} className="nb-panel">
         <div className="nb-head">
           <PopoverTitle>Notifications</PopoverTitle>

@@ -109,6 +109,11 @@
 /* the user's message: an outlined bubble on the right */
 .turn.user { align-items: flex-end; gap: 6px; }
 .u-bubble { max-width: min(78%, 560px); padding: 10px 16px; border: 1px solid var(--line-strong); border-radius: 18px 18px 6px 18px; background: var(--surface); color: var(--text); white-space: pre-wrap; word-break: break-word; font-size: 15px; line-height: 1.55; }
+.u-elems { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); }
+.u-elems summary { cursor: pointer; user-select: none; font-weight: 500; color: var(--text-2); }
+.u-elems summary:hover { color: var(--text); }
+.u-elems ul { margin: 6px 0 0; padding-left: 16px; font-size: 12px; color: var(--text-2); white-space: normal; }
+.u-elems li + li { margin-top: 4px; }
 .attach-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .thumb { border-radius: 12px; object-fit: cover; border: 1px solid var(--line); background: var(--hover); display: block; }
 .thumb.ph { animation: pulse 1.2s ease-in-out infinite; }

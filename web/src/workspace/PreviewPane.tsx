@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { api, fileUrl, type PageSnapshot, type SnapElement } from "../api";
+import { api } from "../api";
 import { Icon } from "../icons";
 import { Tip, cx, toast } from "../components/ui";
 import type { Device, ElementComment } from "./layout";
@@ -20,7 +20,7 @@ const withBust = (url: string, n: number) => { try { const u = new URL(url); u.s
  * pointer; a click numbers it and asks what should change. The comments go with the next message, together.
  */
 export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, device, onDevice, comments, onComment, onRemoveComment,
-  commenting, onCommenting, browserOnly, onToggleBrowserOnly, onPage }: {
+  commenting, onCommenting, browserOnly, onToggleBrowserOnly, onPage, onOpenAdmin }: {
   siteUrl?: string; siteId?: string; pageUrl?: string; reloadKey: number; navigate?: { url: string; n: number };
   device: Device; onDevice: (d: Device) => void;
   comments: ElementComment[];
@@ -30,6 +30,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   browserOnly: boolean; onToggleBrowserOnly: () => void;
   /** The page on screen changed (for the chat's context and the Health tab). */
   onPage?: (url: string) => void;
+  onOpenAdmin?: () => void;
 }) {
   const origin = siteUrl ? siteUrl.replace(/\/+$/, "") : "";
   const [hist, setHist] = useState<{ list: string[]; at: number }>({ list: ["/"], at: 0 });
@@ -126,7 +127,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
     <>
       <MenuItem onSelect={() => { void navigator.clipboard?.writeText(full).then(() => toast("Address copied")); }}><Icon.Copy size={15} />Copy page address</MenuItem>
       <MenuItem onSelect={() => go("/")}><Icon.Home size={15} />Home page</MenuItem>
-      <MenuItem onSelect={() => window.open(origin + "/wp-admin/", "_blank", "noopener")}><Icon.External size={15} />Open wp-admin</MenuItem>
+      <MenuItem onSelect={() => { if (onOpenAdmin) onOpenAdmin(); else window.open(origin + "/wp-admin/", "_blank", "noopener"); }}><Icon.External size={15} />Open wp-admin</MenuItem>
     </>
   );
 
@@ -180,7 +181,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
           <button type="button" className={cx("strip-btn", browserOnly && "on")} aria-pressed={browserOnly} aria-label={browserOnly ? "Show the chat" : "Browser only"} onClick={onToggleBrowserOnly}><Icon.Sidebar size={16} /></button>
         </Tip>
         <Menu>
-          <MenuTrigger className="strip-btn" aria-label="More"><Icon.More size={16} /></MenuTrigger>
+          <Tip content="More options"><MenuTrigger className="strip-btn" aria-label="More"><Icon.More size={16} /></MenuTrigger></Tip>
           <MenuContent side="bottom" align="end" sideOffset={6}>{moreItems}</MenuContent>
         </Menu>
       </div>}
@@ -190,12 +191,18 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
 
       <div className="pv2-stage" ref={box}>
         {commenting && siteId ? (
-          <CommentLayer siteId={siteId} url={full} device={device} view={view} width={boxW} comments={pageComments}
-            onComment={onComment} onRemove={onRemoveComment} onDone={() => onCommenting(false)} />
+          <CommentLayer siteId={siteId} url={full} device={device} view={view} width={w} height={boxH / scale} scale={scale} stamp={stamp}
+            comments={pageComments} onComment={onComment} onDone={() => onCommenting(false)} />
         ) : (
           <>
             <div className="pv2-frame" style={{ width: w, height: boxH / scale, transform: `scale(${scale})` }}>
-              <iframe key={src} src={src} title={`${host} preview`} onLoad={() => setLoading(false)} />
+              <iframe key={src} src={src} title={`${host} preview`} onLoad={() => {
+                setLoading(false);
+                if (siteId) {
+                  const k = `${siteId}|${full}|${view}|${stamp}`;
+                  if (!htmlCache.has(k)) void api.previewHtml(siteId, { url: full, view }).then((r) => htmlCache.set(k, r.html)).catch(() => {});
+                }
+              }} />
             </div>
             {loading && <div className="pv2-loading" role="status"><span className="spin" /> Loading {host}{path === "/" ? "" : path}</div>}
           </>
@@ -205,124 +212,91 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   );
 }
 
-/** The element under a point: the smallest one that contains it (a word in a button beats the section around it). */
-function elementAt(els: SnapElement[], x: number, y: number): SnapElement | null {
-  let best: SnapElement | null = null;
-  for (const e of els) {
-    if (x < e.x || y < e.y || x > e.x + e.w || y > e.y + e.h) continue;
-    if (!best || e.w * e.h < best.w * best.h) best = e;
-  }
-  return best;
-}
+const htmlCache = new Map<string, string>();
 
-function CommentLayer({ siteId, url, device, view, width, comments, onComment, onRemove, onDone }: {
-  siteId: string; url: string; device: Device; view: "draft" | "live"; width: number; comments: ElementComment[];
-  onComment: (c: Omit<ElementComment, "n">, n?: number) => void; onRemove: (n: number) => void; onDone: () => void;
+function CommentLayer({ siteId, url, device, view, width, height, scale, stamp, comments, onComment, onDone }: {
+  siteId: string; url: string; device: Device; view: "draft" | "live"; width: number; height: number; scale: number; stamp: number;
+  comments: ElementComment[]; onComment: (c: Omit<ElementComment, "n">, n?: number) => void; onDone: () => void;
 }) {
-  const [snap, setSnap] = useState<PageSnapshot | null>(null);
-  const [img, setImg] = useState("");
+  const key = `${siteId}|${url}|${view}|${stamp}`;
+  const [html, setHtml] = useState(() => htmlCache.get(key) ?? "");
   const [err, setErr] = useState("");
-  const [hover, setHover] = useState<SnapElement | null>(null);
-  const [edit, setEdit] = useState<{ el: SnapElement; n?: number; text: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    const cached = htmlCache.get(key);
+    if (cached && attempt === 0) { setHtml(cached); setErr(""); return; }
     let off = false;
-    setSnap(null); setImg(""); setErr(""); setEdit(null);
-    api.snapshot(siteId, { url, device, view })
-      .then(async (s) => { if (off) return; setSnap(s); setImg(await fileUrl(s.screenshotId)); })
+    setErr("");
+    api.previewHtml(siteId, { url, view })
+      .then((r) => {
+        if (off) return;
+        htmlCache.set(key, r.html);
+        setHtml(r.html);
+      })
       .catch((e) => { if (!off) setErr((e as Error).message); });
     return () => { off = true; };
-  }, [siteId, url, device, view, attempt]);
+  }, [key, siteId, url, view, attempt]);
+
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !edit) onDone(); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onDone(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [edit, onDone]);
+  }, [onDone]);
 
-  const scale = snap ? Math.min(1, Math.max(0.2, (width - 24) / snap.width)) : 1;
-  const pos = (e: React.MouseEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
-  };
-  const byN = useMemo(() => new Map(comments.map((c) => [c.n, c])), [comments]);
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data;
+      if (!d || d.type !== "lc-element-picked") return;
+      onComment({
+        text: "",
+        url,
+        device,
+        label: String(d.label || "Element"),
+        selector: String(d.selector || ""),
+        snippet: typeof d.snippet === "string" ? d.snippet : undefined,
+        elementor: d.elementor,
+        screenshotId: "",
+        box: d.box && typeof d.box.x === "number" ? d.box : { x: 0, y: 0, w: 0, h: 0 },
+      });
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLTextAreaElement>(".ws-chat .composer textarea, .ws-float .composer textarea")?.focus();
+      });
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [url, device, onComment]);
 
   if (err) {
     return (
       <div className="pv2-empty" role="alert">
         <span className="viewfinder"><Icon.Alert size={22} /></span>
-        <b>Could not take a picture of this page</b>
+        <b>Could not open element picker</b>
         <p>{err}</p>
-        <div className="row-gap"><button type="button" className="btn sm" onClick={() => setAttempt((n) => n + 1)}>Try again</button><button type="button" className="btn ghost sm" onClick={onDone}>Back to the page</button></div>
+        <div className="row-gap">
+          <button type="button" className="btn sm" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+          <button type="button" className="btn ghost sm" onClick={onDone}>Back to the page</button>
+        </div>
       </div>
     );
   }
-  if (!snap || !img) {
-    return <div className="pv2-loading static" role="status"><span className="spin" /> Taking a picture of the page to comment on, about 10 seconds</div>;
-  }
-  const save = () => {
-    if (!edit || !edit.text.trim()) return;
-    const el = edit.el;
-    onComment({ text: edit.text.trim(), url, device, label: el.label, selector: el.selector, snippet: el.text, elementor: el.elementor, screenshotId: snap.screenshotId, box: { x: el.x, y: el.y, w: el.w, h: el.h } }, edit.n);
-    setEdit(null);
-  };
 
   return (
     <div className="cm">
       <div className="cm-bar" role="status">
         <Icon.Cursor size={14} />
-        <span className="grow">{comments.length ? `${comments.length} comment${comments.length === 1 ? "" : "s"} on this page. They go with your next message.` : "Click any part of the page to comment on it."}</span>
+        <span className="grow">{comments.length ? `${comments.length} element${comments.length === 1 ? "" : "s"} added to your message box. Type your request and press Send.` : "Click any element on the page to add it to your message."}</span>
         <button type="button" className="btn sm" onClick={onDone}>Done</button>
       </div>
-      <div className="cm-scroll thin-scroll">
-        <div className="cm-page" style={{ width: snap.width * scale, height: snap.height * scale }}
-          onMouseMove={(e) => { if (!edit) { const p = pos(e); setHover(elementAt(snap.elements, p.x, p.y)); } }}
-          onMouseLeave={() => { if (!edit) setHover(null); }}
-          onClick={(e) => { if (edit) return; const p = pos(e); const el = elementAt(snap.elements, p.x, p.y); if (el) setEdit({ el, text: "" }); }}>
-          <img src={img} alt={`Picture of ${url}`} width={snap.width * scale} height={snap.height * scale} draggable={false} />
-          {hover && !edit && <Box el={hover} scale={scale} kind="hover" />}
-          {edit && <Box el={edit.el} scale={scale} kind="active" />}
-          {comments.map((c) => (
-            <button key={c.n} type="button" className="cm-badge num" style={{ left: c.box.x * scale - 10, top: c.box.y * scale - 10 }}
-              aria-label={`Comment ${c.n}: ${c.text}`} onClick={(e) => { e.stopPropagation(); setEdit({ el: { ...c.box, tag: "", label: c.label, selector: c.selector, text: c.snippet, elementor: c.elementor }, n: c.n, text: c.text }); }}>{c.n}</button>
-          ))}
-          {edit && (
-            <form className="cm-pop" style={popStyle(edit.el, scale, snap.width * scale)} onClick={(e) => e.stopPropagation()}
-              onSubmit={(e) => { e.preventDefault(); save(); }}>
-              <div className="cm-pop-head">
-                <span className="cm-num num">{edit.n ?? (comments.length ? Math.max(...comments.map((c) => c.n)) + 1 : 1)}</span>
-                <span className="grow"><b>{edit.el.label}</b>{edit.el.text && <small>{edit.el.text.slice(0, 70)}</small>}</span>
-              </div>
-              <label className="sr-only" htmlFor="cm-text">What should change here?</label>
-              <textarea id="cm-text" className="textarea" rows={3} value={edit.text} data-autofocus autoFocus placeholder="What should change here?"
-                onChange={(e) => setEdit({ ...edit, text: e.target.value })}
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === "Escape") { e.preventDefault(); setEdit(null); } }} />
-              <div className="cm-pop-foot">
-                {edit.n !== undefined && byN.has(edit.n) && <button type="button" className="btn ghost danger sm" onClick={() => { onRemove(edit.n!); setEdit(null); }}>Remove</button>}
-                <span className="grow" />
-                <button type="button" className="btn ghost sm" onClick={() => setEdit(null)}>Cancel</button>
-                <button type="submit" className="btn primary sm" disabled={!edit.text.trim()}>{edit.n !== undefined ? "Update" : "Add comment"}</button>
-              </div>
-            </form>
-          )}
-        </div>
+      <div className="pv2-stage" style={{ flex: 1, position: "relative" }}>
+        {html ? (
+          <div className="pv2-frame" style={{ width, height, transform: `scale(${scale})` }}>
+            <iframe key={key} srcDoc={html} title="Comment on page" sandbox="allow-scripts allow-same-origin" />
+          </div>
+        ) : (
+          <div className="pv2-loading" role="status"><span className="spin" /> Loading element picker…</div>
+        )}
       </div>
     </div>
   );
-}
-
-function Box({ el, scale, kind }: { el: Pick<SnapElement, "x" | "y" | "w" | "h" | "label">; scale: number; kind: "hover" | "active" }) {
-  return (
-    <div className={cx("cm-box", kind)} style={{ left: el.x * scale, top: el.y * scale, width: el.w * scale, height: el.h * scale }}>
-      <span className="cm-tag">{el.label}</span>
-    </div>
-  );
-}
-
-/** The comment box beside its element: below it when there is room, else above; never past the picture's edges. */
-function popStyle(el: Pick<SnapElement, "x" | "y" | "w" | "h">, scale: number, pageW: number): React.CSSProperties {
-  const W = 300;
-  const left = Math.max(8, Math.min(el.x * scale, pageW - W - 8));
-  const below = (el.y + el.h) * scale + 8;
-  return { left, top: below, width: W };
 }

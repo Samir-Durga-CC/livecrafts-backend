@@ -139,7 +139,7 @@ console.log("\n5) tools: only drafts; no direct live writes; theme writes only w
   const names = Object.keys(makeTools(new Bridge(site), files, {}));
   for (const n of ["site_status", "site_history", "change_details", "read_notes", "write_notes", "get_page_map", "read_post", "make_change", "create_page", "revert_change"]) assert.ok(names.includes(n), n);
   ok("status, history, notes, page map, make_change, create_page, revert_change are there");
-  for (const n of ["set_content", "edit_post_content", "set_post_status", "create_post", "create_menu", "add_menu_item", "style_patch", "undo_last_change", "deploy"]) assert.ok(!names.includes(n), n);
+  for (const n of ["set_content", "edit_post_content", "set_post_status", "create_post", "style_patch", "undo_last_change", "deploy"]) assert.ok(!names.includes(n), n);
   ok("no tool writes to the live site directly, and there is no deploy tool");
   const sf: any = { list: async () => ({}), read: async () => ({}), edit: async () => ({}), create: async () => ({}), restore: async () => ({}) };
   assert.ok(!Object.keys(makeTools(new Bridge(site), files, { siteFiles: sf })).includes("edit_file")); ok("theme file writes (live at once) are not offered by default");

@@ -456,6 +456,44 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         return { ...r, change: changeView(r.change), changeId: r.change?.id, note: "Draft page. Preview it with the preview link; it goes live when a person deploys." + failedNote(r) };
       }),
     }),
+    add_menu_item: tool({
+      description:
+        "Add a new link to an existing WordPress navigation menu via the REST API (no wp-admin browser needed). " +
+        "Call get_menus first to find the menuId (and parent item id if adding a sub-item). Pass either url (custom link) or objectId (existing page/post id).",
+      inputSchema: z.object({
+        menuId: z.number().int().describe("The menu id from get_menus"),
+        title: z.string().min(1).max(120).describe("The link label shown in the navbar"),
+        url: z.string().max(500).optional().describe("Target URL for a custom link (e.g. /contact or https://...)"),
+        objectId: z.number().int().optional().describe("Existing page or post id to link to"),
+        object: z.string().max(40).default("page").describe("Post type when objectId is given (default: page)"),
+        parent: z.number().int().optional().describe("Parent menu item id for dropdown sub-items"),
+        order: z.number().int().optional().describe("Position in the menu (menu_order)"),
+        target: z.enum(["", "_blank"]).optional().describe("Set _blank to open in a new tab"),
+        reason: reasonSchema,
+      }),
+      execute: async (a) => safe(async () => {
+        const body: Record<string, unknown> = a.objectId
+          ? { title: a.title, menus: a.menuId, type: "post_type", object: a.object, object_id: a.objectId, status: "publish" }
+          : { title: a.title, menus: a.menuId, type: "custom", url: a.url ?? "#", status: "publish" };
+        if (a.parent !== undefined) body.parent = a.parent;
+        if (a.order !== undefined) body.menu_order = a.order;
+        if (a.target) body.target = a.target;
+        const item = await bridge.request<any>("POST", "wp/v2/menu-items", { json: body });
+        return { ok: true, menuId: a.menuId, itemId: item?.id, title: item?.title?.raw ?? item?.title?.rendered ?? a.title, url: item?.url ?? a.url };
+      }),
+    }),
+    create_menu: tool({
+      description: "Create a new WordPress navigation menu via the REST API (no wp-admin browser needed). Optionally assign it to a theme location from get_menus.",
+      inputSchema: z.object({
+        name: z.string().min(1).max(120),
+        location: z.string().max(80).optional().describe("Theme menu location slug from get_menus"),
+        reason: reasonSchema,
+      }),
+      execute: async (a) => safe(async () => {
+        const m = await bridge.request<any>("POST", "wp/v2/menus", { json: { name: a.name, ...(a.location ? { locations: [a.location] } : {}) } });
+        return { ok: true, menuId: m?.id, name: m?.name ?? a.name, locations: m?.locations ?? [] };
+      }),
+    }),
     create_blog_post: tool({
       description:
         "Create a NEW blog post as a draft in one step: title, the full article (block markup), excerpt, SEO meta description, categories, tags and the featured image. " +
@@ -1557,6 +1595,6 @@ export const APPROVAL_REQUIRED = [
 ] as const;
 
 /** Tools that change the site (they create history entries). */
-export const WRITE_TOOLS = new Set<string>(["make_change", "create_page", "create_blog_post", "revert_change", "place_component", "edit_file", "create_file", "restore_file"]);
+export const WRITE_TOOLS = new Set<string>(["make_change", "create_page", "create_blog_post", "add_menu_item", "create_menu", "revert_change", "place_component", "edit_file", "create_file", "restore_file"]);
 
 export type PostTypeName = PostType;

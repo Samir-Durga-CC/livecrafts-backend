@@ -22,13 +22,13 @@ const join = (...parts: string[]) => parts.map((p) => p.trim()).filter(Boolean).
  * start something), the microphone, Stop and Send on the right. Everything about HOW the request runs (approvals,
  * model, context) sits in a quiet line under the box, so the box itself stays about the message.
  */
-export function Composer({ disabled, placeholder, model, context, draft, onClearContext, onSend, extra, footer, chips, compact, onStop, stopping, onAsk, notice, voice, wave, attachNote, onAddSection, addItems, dictate }: {
+export function Composer({ disabled, placeholder, model, context, draft, onClearContext, onSend, extra, footer, chips, canSendExtra, compact, onStop, stopping, onAsk, notice, voice, wave, attachNote, onAddSection, addItems, dictate }: {
   disabled: boolean; placeholder: string; model: string; context: Context; draft?: { text: string; n: number };
   /** Older name for `footer` (the widget passes its approval and model pickers here). */
   extra?: ReactNode;
   /** The line under the box: approval mode, model, context. */
   footer?: ReactNode;
-  chips?: ReactNode; compact?: boolean;
+  chips?: ReactNode; canSendExtra?: boolean; compact?: boolean;
   /** While the assistant works: Stop sits beside Send. */
   onStop?: () => void; stopping?: boolean;
   /** While the assistant works: what is typed is asked on the side (the work goes on). */
@@ -101,7 +101,7 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
   const ready = files.filter((f) => f.state === "ready");
   const uploading = files.some((f) => f.state === "uploading");
   const asking = !!onAsk;
-  const canSend = !disabled && !sending && !uploading && (asking ? text.trim().length > 0 : (text.trim().length > 0 || ready.length > 0));
+  const canSend = !disabled && !sending && !uploading && (asking ? text.trim().length > 0 : (text.trim().length > 0 || ready.length > 0 || !!canSendExtra));
 
   async function submit() {
     if (!canSend) return;
@@ -111,7 +111,7 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
       try { await onAsk!(text.trim()); setText(""); } finally { setSending(false); }
       return;
     }
-    const fallback = ready.every((f) => !f.preview) ? "Read the attached document(s)." : "Use the attached file(s).";
+    const fallback = ready.length ? (ready.every((f) => !f.preview) ? "Read the attached document(s)." : "Use the attached file(s).") : "";
     try { await onSend(text.trim() || fallback, ready.map((f) => f.file!.id), ready.map((f) => f.file!)); setText(""); setFiles([]); }
     finally { setSending(false); }
   }

@@ -91,7 +91,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       return null;
     } catch (e) { return (e as Error).message; }
   };
-  const publicJob = (j: Job) => ({ id: j.id, siteId: j.siteId, projectId: j.projectId ?? defaultProjectId(j.siteId), prompt: j.prompt, status: j.status, pending: j.pending, result: j.result, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, lastEventSeq: j.events.at(-1)?.seq ?? 0, changes: j.changes ?? [],
+  const publicJob = (j: Job) => ({ id: j.id, siteId: j.siteId, projectId: j.projectId ?? defaultProjectId(j.siteId), prompt: j.prompt, title: j.title, status: j.status, pending: j.pending, result: j.result, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, lastEventSeq: j.events.at(-1)?.seq ?? 0, changes: j.changes ?? [],
     approvalMode: j.approvalMode ?? "every", model: j.model ?? null, layoutPicker: j.layoutPicker !== false, requestSeq: j.requestSeq ?? 1, pageUrl: j.pageUrl ?? null, actor: j.actor ?? null, usage: j.usage ?? null,
     plan: j.plan && j.plan.requestId === (j.requestSeq ?? 1) ? j.plan : null, runStartedAt: j.runStartedAt ?? null, activity: activityOf(j) });
   /** What a busy chat is doing this moment (the newest tool still running), for the background list. */
@@ -402,6 +402,146 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         if (!ps || !canUseSite(caller, ps.id)) return send(res, 404, { error: "Unknown site" });
         const r = await new Bridge(ps, caller.via === "widget" ? caller.token : undefined).previewToken();
         return send(res, 200, { token: r.token, param: r.param });
+      }
+      const ph = url.pathname.match(/^\/sites\/([\w-]+)\/preview-html$/);
+      if (ph && req.method === "POST") {
+        const ps = sites.get(ph[1]);
+        if (!ps || !canUseSite(caller, ps.id)) return send(res, 404, { error: "Unknown site" });
+        const b = await readJson(req);
+        const page = typeof b.url === "string" && b.url ? b.url : ps.url;
+        if (!sameHost(ps.url, page)) return send(res, 400, { error: "Only pages of this site can be commented on." });
+        try {
+          const target = new URL(page);
+          if (b.view !== "live") {
+            const ptRes = await new Bridge(ps).previewToken().catch(() => null);
+            if (ptRes?.token) target.searchParams.set(ptRes.param || "lc_preview", ptRes.token);
+          }
+          const r = await fetch(target.href, {
+            headers: { "User-Agent": "Livecrafts-Preview/1.0", Accept: "text/html,application/xhtml+xml" },
+            redirect: "follow",
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!r.ok) return send(res, 502, { error: `Page returned HTTP ${r.status}` });
+          let html = await r.text();
+          const finalUrl = r.url || target.href;
+          if (!/<base\b/i.test(html)) {
+            const baseTag = `<base href="${finalUrl.replace(/"/g, "&quot;")}">`;
+            html = /<head\b[^>]*>/i.test(html) ? html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseTag}`) : `${baseTag}\n${html}`;
+          }
+          const pickerScript = `<script>(function(){
+if(window.__lcPicker)return;window.__lcPicker=true;
+var on=true,box=null,cur=null;
+function ensureBox(){
+  if(box)return box;
+  box=document.createElement('div');
+  box.setAttribute('data-lc-picker-ui','1');
+  box.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #2563eb;background:rgba(37,99,235,0.08);border-radius:3px;display:none;transition:all 60ms ease-out;';
+  document.documentElement.appendChild(box);
+  return box;
+}
+function cssPath(el){
+  if(!el||el.nodeType!==1)return '';
+  if(el.id&&/^[a-zA-Z_][\\w-]*$/.test(el.id))return '#'+el.id;
+  var parts=[];
+  while(el&&el.nodeType===1&&el!==document.documentElement){
+    var tag=el.tagName.toLowerCase();
+    if(el.id&&/^[a-zA-Z_][\\w-]*$/.test(el.id)){parts.unshift('#'+el.id);break;}
+    var cls=typeof el.className==='string'?el.className.trim().split(/\\s+/).filter(function(c){return c&&!/^(elementor-element-|wp-block-)/.test(c)&&/^[a-zA-Z_][\\w-]*$/.test(c);}).slice(0,2):[];
+    var seg=tag+(cls.length?'.'+cls.join('.'):'');
+    var p=el.parentElement;
+    if(p){
+      var same=Array.prototype.filter.call(p.children,function(c){return c.tagName===el.tagName;});
+      if(same.length>1)seg+=':nth-of-type('+(same.indexOf(el)+1)+')';
+    }
+    parts.unshift(seg);
+    el=p;
+    if(parts.length>=4)break;
+  }
+  return parts.join(' > ');
+}
+function describe(el){
+  var tag=el.tagName.toLowerCase();
+  var role=el.getAttribute('role')||'';
+  if(/^h[1-6]$/.test(tag))return 'Heading';
+  if(tag==='button'||role==='button'||el.classList.contains('elementor-button'))return 'Button';
+  if(tag==='a')return 'Link';
+  if(tag==='img'||tag==='svg')return 'Image';
+  if(tag==='nav')return 'Navigation';
+  if(tag==='header')return 'Header';
+  if(tag==='footer')return 'Footer';
+  if(tag==='section'||el.dataset&&el.dataset.element_type==='section')return 'Section';
+  if(tag==='p')return 'Paragraph';
+  if(tag==='input'||tag==='textarea'||tag==='select')return 'Form field';
+  return tag.charAt(0).toUpperCase()+tag.slice(1);
+}
+function elementorOf(el){
+  var node=el;
+  while(node&&node.nodeType===1){
+    if(node.dataset&&node.dataset.id&&node.dataset.element_type){
+      return {id:node.dataset.id,type:node.dataset.element_type,widget:node.dataset.widget_type||undefined};
+    }
+    node=node.parentElement;
+  }
+  return undefined;
+}
+function pickTarget(t){
+  while(t&&t.nodeType===1){
+    if(t.getAttribute&&t.getAttribute('data-lc-picker-ui'))return null;
+    if(t===document.body||t===document.documentElement)return null;
+    var r=t.getBoundingClientRect();
+    if(r.width>4&&r.height>4)return t;
+    t=t.parentElement;
+  }
+  return null;
+}
+function show(el){
+  var b=ensureBox();
+  if(!el){b.style.display='none';return;}
+  var r=el.getBoundingClientRect();
+  b.style.left=r.left+'px';b.style.top=r.top+'px';b.style.width=r.width+'px';b.style.height=r.height+'px';
+  b.style.display='block';
+}
+document.addEventListener('mousemove',function(e){
+  if(!on)return;
+  var el=pickTarget(e.target);
+  cur=el;
+  show(el);
+},true);
+document.addEventListener('mouseleave',function(){cur=null;show(null);},true);
+document.addEventListener('click',function(e){
+  if(!on)return;
+  var el=pickTarget(e.target);
+  if(!el)return;
+  e.preventDefault();e.stopPropagation();
+  var r=el.getBoundingClientRect();
+  var txt=(el.innerText||el.getAttribute('alt')||el.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,80);
+  window.parent.postMessage({
+    type:'lc-element-picked',
+    label:describe(el),
+    selector:cssPath(el),
+    snippet:txt,
+    elementor:elementorOf(el),
+    box:{x:Math.round(r.left+window.scrollX),y:Math.round(r.top+window.scrollY),w:Math.round(r.width),h:Math.round(r.height)}
+  },'*');
+},true);
+var st=document.createElement('style');
+st.setAttribute('data-lc-picker-ui','1');
+st.textContent='html.lc-pick,html.lc-pick *{cursor:pointer !important;}';
+document.head.appendChild(st);
+document.documentElement.classList.add('lc-pick');
+window.addEventListener('message',function(e){
+  if(e.data&&e.data.type==='lc-comment-mode'){
+    on=!!e.data.on;
+    document.documentElement.classList.toggle('lc-pick',on);
+    if(!on){cur=null;show(null);}
+  }
+});
+})();</script>`;
+          html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${pickerScript}</body>`) : `${html}${pickerScript}`;
+          return send(res, 200, { ok: true, html, url: finalUrl });
+        } catch (e) {
+          return send(res, 502, { error: (e as Error).message });
+        }
       }
       // ---- plugin updates with backup + health check + rollback (Livecrafts plugin 0.19+). Live at once, so from the
       // widget only a signed-in person whose WordPress account may update plugins (the plugin checks that too).

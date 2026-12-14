@@ -90,6 +90,8 @@ export interface Job {
   accountId?: string;
   accountName?: string;
   prompt: string;
+  /** Short, relevant, unique session title derived from the conversation. */
+  title?: string;
   status: JobStatus;
   /** Full conversation, saved after every run. This is what lets a job pause for approval and resume later (even after a restart). */
   messages: ModelMessage[];

@@ -66,7 +66,7 @@ function splitUrl(url: string) {
   try { const u = new URL(url); return { host: u.host, path: decodeURI(u.pathname + u.search) }; } catch { return { host: "", path: url }; }
 }
 
-export function BrowserPane({ jobId, running, waiting = false, onDriver }: { jobId: string; running: boolean; waiting?: boolean; /** Who drives the open browser, for the top bar; null when none is open. */ onDriver?: (d: "assistant" | "person" | null) => void }) {
+export function BrowserPane({ jobId, running, waiting = false, onDriver, idleView }: { jobId: string; running: boolean; waiting?: boolean; /** Who drives the open browser, for the top bar; null when none is open. */ onDriver?: (d: "assistant" | "person" | null) => void; idleView?: ReactNode }) {
   const [link, setLink] = useState<Link>("connecting");
   const [known, setKnown] = useState(false); // the first ticket answered: we know whether there is a browser at all
   const [available, setAvailable] = useState(true);
@@ -381,6 +381,10 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver }: { job
     empty = <EmptyState icon={<Icon.Window size={22} />} title="The browser is closed"
       description="When a request needs it, the assistant opens wp-admin here and works like a person: it scrolls, clicks and types while you watch. Every save asks you first."
       action={control ? <button type="button" className="btn sm" onClick={() => void openAdmin()} disabled={opening}><Icon.Window size={14} /> Open wp-admin</button> : undefined} />;
+  }
+
+  if ((!jobId || (!open && !opening && run !== "starting" && known && available && link !== "gone")) && idleView) {
+    return <>{idleView}</>;
   }
 
   return (

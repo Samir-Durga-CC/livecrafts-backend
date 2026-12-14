@@ -168,9 +168,13 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
 /** The newest Livecrafts plugin from the update feed: its version, and the zip to upload in WordPress. */
 function PluginSection() {
   const [rel, setRel] = useState<PluginRelease | null>(null);
+  const [zipUrl, setZipUrl] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.pluginRelease().then(setRel, (e) => setErr((e as Error).message)); }, []);
+  useEffect(() => {
+    api.pluginRelease().then(setRel, (e) => setErr((e as Error).message));
+    api.pluginZipUrl().then(setZipUrl).catch(() => {});
+  }, []);
   const download = async () => {
     setBusy(true);
     try { const v = await api.downloadPlugin(); toast.success(`Downloaded livecrafts.zip${v ? ` (${v})` : ""}`); }
@@ -181,11 +185,29 @@ function PluginSection() {
     <Section title="WordPress plugin">
       <Row label={rel ? `Livecrafts ${rel.version}` : err ? "Livecrafts plugin" : "Checking the newest version…"}
         hint={err ? `The update feed did not answer: ${err}` : rel
-          ? `Newest on the ${rel.channel} channel${rel.lastUpdated ? `, released ${rel.lastUpdated.slice(0, 10)}` : ""}. Needs WordPress ${rel.requires}+ and PHP ${rel.requiresPhp}+. Install it in WordPress: Plugins › Add New › Upload, and replace the current version.`
+          ? `Newest on the ${rel.channel} channel${rel.lastUpdated ? `, released ${rel.lastUpdated.slice(0, 10)}` : ""}. Needs WordPress ${rel.requires}+ and PHP ${rel.requiresPhp}+. Install it in WordPress: Plugins › Add New › Upload, or drag livecrafts.zip directly.`
           : "The zip to install on a site."}>
-        <button type="button" className="btn sm" onClick={() => void download()} disabled={busy || (!rel && !err)} data-pending={busy || undefined}>
-          <Icon.Download size={14} />{busy ? "Downloading…" : "Download livecrafts.zip"}
-        </button>
+        <div className="qs-actions">
+          <button type="button" className="btn sm" onClick={() => void download()} disabled={busy || (!rel && !err)} data-pending={busy || undefined}>
+            <Icon.Download size={14} />{busy ? "Downloading…" : "Download livecrafts.zip"}
+          </button>
+          <a
+            href={zipUrl || "#"}
+            download="livecrafts.zip"
+            draggable={!!zipUrl}
+            onDragStart={(e) => {
+              if (!zipUrl) return;
+              e.dataTransfer.effectAllowed = "copy";
+              e.dataTransfer.setData("DownloadURL", `application/zip:livecrafts.zip:${zipUrl}`);
+            }}
+            onClick={(e) => { if (!zipUrl) { e.preventDefault(); void download(); } }}
+            className={`qs-drag${zipUrl ? "" : " disabled"}`}
+            title="Drag onto desktop or WordPress Upload Plugin dropzone"
+          >
+            <Icon.Plug size={14} />
+            <span>Drag <code>livecrafts.zip</code></span>
+          </a>
+        </div>
       </Row>
     </Section>
   );
