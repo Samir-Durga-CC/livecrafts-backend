@@ -88,7 +88,7 @@ export default function App() {
 
   // ---- the workspace's shape
   const [layout, setLayoutState] = useState<Layout>(() => { const q = params.get("layout"); return isLayout(q) ? q : prefsWs.layout(); });
-  const [tab, setTabState] = useState<PaneTab>(() => { const q = params.get("tab"); return isPaneTab(q) ? q : prefsWs.tab(); });
+  const [tab, setTabState] = useState<PaneTab>(() => { const q = params.get("tab"); if (q === "preview") return "browser"; return isPaneTab(q) ? q : prefsWs.tab(); });
   const [swapped, setSwapped] = useState(prefsWs.swapped());
   const [chatW, setChatW] = useState(prefsWs.chatWidth());
   // Desktop sidebar: expanded (labels, projects, history) or collapsed (one icon rail). Phones use the sheet (`drawer`).
@@ -109,7 +109,7 @@ export default function App() {
   const mainRef = useRef<HTMLDivElement>(null);
 
   const setLayout = useCallback((l: Layout) => { setLayoutState(l); prefsWs.setLayout(l); if (l !== "chat") setMobilePane(true); else setMobilePane(false); }, []);
-  const setTab = useCallback((t: PaneTab) => { setTabState(t); if (t !== "compare") prefsWs.setTab(t); }, []);
+  const setTab = useCallback((t: PaneTab) => { const next = t === "preview" ? "browser" : t; setTabState(next); if (next !== "compare") prefsWs.setTab(next); }, []);
   /** Put a tab on screen: in Chat only it opens the split; on a phone it switches to the pane. */
   const showTab = useCallback((t: PaneTab) => {
     setTab(t); setView("work"); setMobilePane(true);
@@ -524,9 +524,8 @@ export default function App() {
       <div className="ws-tabbar">
         <TabsList className="ws-tablist" aria-label="Browser pane">
           <Tip content={suggestions.length > 0 ? `Site health (${suggestions.length} suggestions)` : "Site health"}><TabsTab value="health"><Icon.Gauge size={15} />Health{suggestions.length > 0 && <span className="count num">{suggestions.length}</span>}</TabsTab></Tip>
-          <Tip content="Live site preview"><TabsTab value="preview"><Icon.Eye size={15} />Preview</TabsTab></Tip>
+          <Tip content="Browser & live preview"><TabsTab value="browser"><Icon.Window size={15} />Browser{browserBusy && <span className="live-dot" aria-label="working" />}</TabsTab></Tip>
           <Tip content={changeCount > 0 ? `Review changes (${changeCount})` : "Review changes"}><TabsTab value="changes"><Icon.List size={15} />Changes{changeCount > 0 && <span className="count num">{changeCount}</span>}</TabsTab></Tip>
-          <Tip content="Assistant browser"><TabsTab value="browser"><Icon.Window size={15} />Browser{browserBusy && <span className="live-dot" aria-label="working" />}</TabsTab></Tip>
           {compare && <Tip content="Compare speed runs"><TabsTab value="compare"><Icon.Equal size={15} />Compare</TabsTab></Tip>}
           {(activityCount > 0 || tab === "activity") && <Tip content="Background activity"><TabsTab value="activity"><Icon.Logs size={15} />Activity{activityCount > 0 && <span className="count num">{activityCount}</span>}</TabsTab></Tip>}
           <TabsIndicator />
@@ -535,7 +534,6 @@ export default function App() {
         <Tip content="Close the panel"><button type="button" className="icon-btn ws-pane-close" aria-label="Close the panel" onClick={() => setLayout("chat")}><Icon.Close size={16} /></button></Tip>
       </div>
       <TabsPanel value="health" className="ws-panel"><HealthPane site={site} health={healthData} onAsk={ask} busy={working || waiting} /></TabsPanel>
-      <TabsPanel value="preview" className="ws-panel">{previewPane}</TabsPanel>
       <TabsPanel value="changes" className="ws-panel scroll">
         <div className="ws-pad"><RequestChanges jobId={jobId} groups={groups} busy={working} onRevert={revert} onOpen={openInPreview} /></div>
       </TabsPanel>
@@ -560,7 +558,7 @@ export default function App() {
     { key: "chats", label: "Chat", icon: <Icon.Chat size={17} />, on: view === "work" && showChat && !showPane, badge: unreadBy(notes, "chat") || undefined,
       onClick: () => { markRead("chat"); setView("work"); setLayout("chat"); setDrawer(false); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ws-chat .composer textarea")?.focus()); } },
     { key: "health", label: "Health", icon: <Icon.Gauge size={17} />, on: view === "work" && showPane && tab === "health", badge: suggestions.length, onClick: () => { setDrawer(false); showTab("health"); } },
-    { key: "preview", label: "Site", icon: <Icon.Eye size={17} />, on: view === "work" && showPane && tab === "preview", onClick: () => { setDrawer(false); showTab("preview"); } },
+    { key: "preview", label: "Site", icon: <Icon.Eye size={17} />, on: view === "work" && showPane && tab === "browser", onClick: () => { setDrawer(false); showTab("browser"); } },
   ];
   const sidebar = (
     <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}

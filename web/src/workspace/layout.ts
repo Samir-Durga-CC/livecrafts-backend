@@ -23,7 +23,7 @@ const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } ca
 export const prefsWs = {
   layout: (): Layout => { const v = read("lc_ws_layout"); return isLayout(v) ? v : "split"; },
   setLayout: (l: Layout) => write("lc_ws_layout", l),
-  tab: (): PaneTab => { const v = read("lc_ws_tab"); return isPaneTab(v) && v !== "compare" ? v : "preview"; },
+  tab: (): PaneTab => { const v = read("lc_ws_tab"); if (v === "preview") return "browser"; return isPaneTab(v) && v !== "compare" ? v : "browser"; },
   setTab: (t: PaneTab) => write("lc_ws_tab", t),
   swapped: () => read("lc_ws_swap") === "1",
   setSwapped: (on: boolean) => write("lc_ws_swap", on ? "1" : "0"),

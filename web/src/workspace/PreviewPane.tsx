@@ -137,8 +137,13 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
             <span className={cx("strip-view", view)} title={view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>{view === "draft" ? "Draft" : "Live"}</span>
             <input value={draftPath} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
           </form>
+          <Tip content={commenting ? "Stop commenting (C)" : "Comment on an element (C)"}>
+            <button type="button" className={cx("strip-btn", commenting && "on")} aria-pressed={commenting} aria-label="Comment on an element" onClick={() => onCommenting(!commenting)}>
+              <Icon.Cursor size={16} />{pageComments.length > 0 && <span className="strip-count num">{pageComments.length}</span>}
+            </button>
+          </Tip>
           <Menu>
-            <MenuTrigger className={cx("strip-btn", commenting && "on")} aria-label="Browser controls menu"><Icon.Menu size={17} />{pageComments.length > 0 && <span className="strip-count num">{pageComments.length}</span>}</MenuTrigger>
+            <Tip content="Browser controls menu"><MenuTrigger className="strip-btn" aria-label="Browser controls menu"><Icon.Menu size={17} /></MenuTrigger></Tip>
             <MenuContent side="bottom" align="end" sideOffset={6}>
               <MenuItem disabled={hist.at === 0} onSelect={back}><Icon.ChevronLeft size={15} />Back</MenuItem>
               <MenuItem disabled={hist.at >= hist.list.length - 1} onSelect={forward}><Icon.ChevronRight size={15} />Forward</MenuItem>
