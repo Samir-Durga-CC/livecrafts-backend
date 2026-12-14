@@ -65,9 +65,9 @@ export function wpAdminTools(o: WpAdminToolOptions) {
         discard: z.boolean().optional().describe("Leave a screen with unsaved changes without saving them (they are lost)"),
         look: z.boolean().optional().describe("Also return a picture of the screen. Use it to judge a layout, not to find buttons: the listing has them"),
       }),
-      execute: async (a) => safe(async () => {
+      execute: async (a, ctx) => safe(async () => {
         if (!a.path && !a.url) return { ok: false, error: "Give a wp-admin path or a url of the site." };
-        return wpAdmin.open(o.jobId, o.site, { bridge: o.bridge, actor: o.actor(), path: a.path, url: a.url, tab: a.tab, device: a.device, discard: a.discard, look: a.look });
+        return wpAdmin.open(o.jobId, o.site, { bridge: o.bridge, actor: o.actor(), path: a.path, url: a.url, tab: a.tab, device: a.device, discard: a.discard, look: a.look, abortSignal: ctx?.abortSignal });
       }),
     }),
 
@@ -83,7 +83,7 @@ export function wpAdminTools(o: WpAdminToolOptions) {
         steps: z.array(stepSchema).min(1).max(20),
         look: z.boolean().optional().describe("Also return a picture of the screen after the steps"),
       }),
-      execute: async ({ steps, look }) => safe(() => wpAdmin.act(o.jobId, steps as WpAction[], look)),
+      execute: async ({ steps, look }, ctx) => safe(() => wpAdmin.act(o.jobId, steps as WpAction[], look, ctx?.abortSignal)),
     }),
 
     wp_admin_save: tool({

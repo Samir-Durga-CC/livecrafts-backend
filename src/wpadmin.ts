@@ -165,12 +165,13 @@ class WpAdminManager {
    * Open a wp-admin screen (path, relative to /wp-admin/) or a page of the site (url), in the wp-admin tab or the
    * preview tab. Signs in first when this chat has no browser yet.
    */
-  async open(jobId: string, site: Site, a: { bridge: Bridge; actor: string; path?: string; url?: string; tab?: WpTab; device?: Device; discard?: boolean; look?: boolean }) {
+  async open(jobId: string, site: Site, a: { bridge: Bridge; actor: string; path?: string; url?: string; tab?: WpTab; device?: Device; discard?: boolean; look?: boolean; abortSignal?: AbortSignal }) {
     let tab: WpTab = a.tab ?? (a.url && !a.path ? "preview" : "admin");
     const target = this.target(site, a.path, a.url);
     const fresh = !this.sessions.has(jobId);
     const s = await this.session(jobId, site);
     return this.queued(s, async () => {
+      if (a.abortSignal?.aborted) throw new Error("Stopped");
       let note: string | undefined;
       // Tabs like a person's browser: "new" opens another one; t3, t4 ... are tabs opened earlier (listed in `tabs`).
       if (tab === "new") {
@@ -198,7 +199,7 @@ class WpAdminManager {
         // Someone watches the browser: pause right here for them to sign in in this tab, then carry on by itself.
         const watched = s.watchers.size > 0;
         this.emit(s, { type: "state", state: "signed-out", note: watched ? "waiting" : note });
-        if (watched && await this.waitForSignIn(s, page)) {
+        if (watched && await this.waitForSignIn(s, page, a.abortSignal)) {
           this.emit(s, { type: "state", state: "ready", note: "Signed in. The assistant carries on." });
           if (!sameAddress(page.url(), target)) {
             const err = await this.go(s, page, target, true);
@@ -215,12 +216,13 @@ class WpAdminManager {
   }
 
   /** Run up to 20 steps in order; stops at the first one that cannot be done. */
-  async act(jobId: string, actions: WpAction[], look = false) {
+  async act(jobId: string, actions: WpAction[], look = false, abortSignal?: AbortSignal) {
     const s = await this.existing(jobId);
     return this.queued(s, async () => {
       const done: string[] = [];
       for (let i = 0; i < actions.length; i++) {
-        if (await this.waitForControl(s)) {
+        if (abortSignal?.aborted) throw new Error("Stopped");
+        if (await this.waitForControl(s, abortSignal)) {
           // The person used the browser: their edits win. Stop here and hand back the page as they left it.
           await this.settle(this.activePage(s));
           const snap = await this.snapshot(s, false);
@@ -711,26 +713,31 @@ class WpAdminManager {
    * leaves wp-login.php - or have taken control and given it back. The assistant never types into the form.
    */
   static SIGN_IN_WAIT_MS = Number(process.env.LC_WPADMIN_SIGNIN_WAIT_MS ?? 10 * 60_000);
-  private async waitForSignIn(s: Session, page: Page): Promise<boolean> {
+  private async waitForSignIn(s: Session, page: Page, abortSignal?: AbortSignal): Promise<boolean> {
     // Wait briefly (8s) for the person to click Take control; if they don't, return to the AI so the chat never hangs.
     // Once they take control, wait up to SIGN_IN_WAIT_MS for them to sign in and press Return to agent.
     let end = Date.now() + Math.min(WpAdminManager.SIGN_IN_WAIT_MS, 8_000);
     let tookOver = false;
-    while (Date.now() < end && !s.closed && !page.isClosed()) {
+    while (Date.now() < end && !s.closed && !page.isClosed() && !abortSignal?.aborted) {
       if (s.control === "person" && !tookOver) {
         tookOver = true;
         end = Date.now() + WpAdminManager.SIGN_IN_WAIT_MS;
       }
       if (!isLoginScreen(page.url()) && s.control !== "person") return true;
       if (tookOver && s.control !== "person") return !isLoginScreen(page.url());
-      await sleep(700);
+      await sleep(300);
     }
     return false;
   }
 
-  private async waitForControl(s: Session): Promise<boolean> {
+  private async waitForControl(s: Session, abortSignal?: AbortSignal): Promise<boolean> {
     if (s.control !== "person" || !s.released) return false;
-    const r = await Promise.race([s.released.then(() => "back"), sleep(10 * 60_000).then(() => "timeout")]);
+    if (abortSignal?.aborted) throw new Error("Stopped");
+    const aborted = abortSignal
+      ? new Promise<"aborted">((res) => abortSignal.addEventListener("abort", () => res("aborted"), { once: true }))
+      : new Promise<"aborted">(() => {});
+    const r = await Promise.race([s.released.then(() => "back" as const), aborted, sleep(10 * 60_000).then(() => "timeout" as const)]);
+    if (r === "aborted") throw new Error("Stopped");
     if (r === "timeout") throw new Error("The person has had control of the browser for 10 minutes. Ask them to press Return to agent, then continue.");
     return true;
   }
