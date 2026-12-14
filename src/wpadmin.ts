@@ -712,10 +712,15 @@ class WpAdminManager {
    */
   static SIGN_IN_WAIT_MS = Number(process.env.LC_WPADMIN_SIGNIN_WAIT_MS ?? 10 * 60_000);
   private async waitForSignIn(s: Session, page: Page): Promise<boolean> {
-    const end = Date.now() + WpAdminManager.SIGN_IN_WAIT_MS;
+    // Wait briefly (8s) for the person to click Take control; if they don't, return to the AI so the chat never hangs.
+    // Once they take control, wait up to SIGN_IN_WAIT_MS for them to sign in and press Return to agent.
+    let end = Date.now() + Math.min(WpAdminManager.SIGN_IN_WAIT_MS, 8_000);
     let tookOver = false;
     while (Date.now() < end && !s.closed && !page.isClosed()) {
-      if (s.control === "person") tookOver = true;
+      if (s.control === "person" && !tookOver) {
+        tookOver = true;
+        end = Date.now() + WpAdminManager.SIGN_IN_WAIT_MS;
+      }
       if (!isLoginScreen(page.url()) && s.control !== "person") return true;
       if (tookOver && s.control !== "person") return !isLoginScreen(page.url());
       await sleep(700);
