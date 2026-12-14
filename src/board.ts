@@ -426,23 +426,23 @@ export function formatJiraWorklog(t: BoardTask, siteName: (id: string) => string
     const clean = s.replace(/\s+/g, " ").trim();
     return clean.length > n ? `${clean.slice(0, n - 1)}…` : clean;
   };
-  const header = `Livecrafts ${t.key}: ${done}/${inRound.length} site${inRound.length === 1 ? "" : "s"} done` +
-    (failed ? `, ${failed} escalated` : "") + ".";
+  const header = `Livecrafts finished ${t.key}: ${done} of ${inRound.length} site${inRound.length === 1 ? "" : "s"} done` +
+    (failed ? ` (${failed} escalated)` : "") + ".";
   const lines = inRound.map((r) => {
     const name = siteName(r.siteId);
     const chat = r.jobId ? ` (chat: ${r.jobId})` : "";
     if (r.state === "done") {
       const ch = r.changes ? `${r.changes} change${r.changes === 1 ? "" : "s"}` : "no changes";
       const note = r.result ? ` — ${clip(r.result)}` : "";
-      return `• ${name}: ✓ done (${ch})${note}${chat}`;
+      return `• ${name}: done (${ch})${note}${chat}`;
     }
     if (r.state === "failed") {
       const sev = /checkout|payment|500|down|security|vulnerab/i.test(`${t.title} ${r.error ?? ""}`) ? "P1" : t.priority === "high" || t.priority === "highest" ? "P2" : "P3";
       const tried = r.result ? clip(r.result, 120) : `${r.attempts ?? 1} attempt(s)`;
-      return `• ${name}: ✗ ${sev} failed — ${clip(r.error ?? "unknown error", 140)} | Tried: ${tried}${chat}`;
+      return `• ${name}: failed (${sev}) — ${clip(r.error ?? "unknown error", 140)} | Tried: ${tried}${chat}`;
     }
     if (r.state === "review") {
-      return `• ${name}: • waiting approval (${r.pending ?? 1} pending)${chat}`;
+      return `• ${name}: waiting approval (${r.pending ?? 1} pending)${chat}`;
     }
     return `• ${name}: ${r.state}${chat}`;
   });
