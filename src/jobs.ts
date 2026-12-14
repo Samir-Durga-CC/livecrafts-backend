@@ -302,6 +302,49 @@ export class JobRunner {
     const t0 = Date.now();
     try {
       const requested = job.model || secrets.defaultModel();
+      const sandboxes = this.openCodeHost ? null : shellSandboxProvider();
+      const publicUrl = (secrets.shellSandboxSettings().publicUrl ?? "").trim();
+      const inSandbox = !!sandboxes && /^https:\/\//.test(publicUrl);
+      const ocFallback = secrets.providerKey("openai") ? "opencode:openai/gpt-5.4-mini" : secrets.providerKey("anthropic") ? "opencode:anthropic/claude-sonnet-4-5" : "";
+      const ocModel = requested.startsWith("opencode:") ? requested : ocFallback;
+
+      if (inSandbox && this.localServerUrl && ocModel && site) {
+        const pass = inSandbox ? signSandboxPass({ jobId: job.id, siteId: site.id }) : "";
+        const toolCalls = new Map<string, string>();
+        let step = 0;
+        const oc = await runOpenCode({
+          ...(inSandbox ? {
+            config: sandboxOpenCodeConfig({ model: parseOpenCodeModel(ocModel), publicUrl, siteId: site.id, jobId: job.id, pass }),
+            directory: SANDBOX_PATHS.work,
+            startHost: sandboxOpenCodeHost({ provider: sandboxes!, onLog: (level, message) => this.emit(job, "bg_log", { level, message }) }),
+            onTool: (t) => {
+              const name = t.agent ? `${t.tool} (${t.agent})` : t.tool;
+              if (t.phase === "start") { toolCalls.set(t.callID, name); this.emit(job, "tool_start", { tool: name, input: t.input }); }
+              else this.emit(job, "tool_end", { tool: toolCalls.get(t.callID) ?? name, ok: !!t.ok, error: t.error, ui: t.output ? { summary: t.output.slice(0, 400) } : undefined });
+            },
+          } : { startHost: this.openCodeHost }),
+          model: ocModel,
+          subagents: true,
+          system: [
+            `You are a parallel OpenCode subagent for Livecrafts on "${site.name}" (${site.url}).`,
+            "Another task is currently running in the background. Handle the user's mid-run request concurrently: answer questions, inspect the site, or perform non-conflicting actions/drafts via livecraft_* / steel_browser_* tools.",
+            "For independent subtasks, spawn parallel subagents with the `task` tool. Keep your final reply concise (1-5 sentences).",
+          ].join("\n"),
+          prompt: `MID-RUN REQUEST: ${question}`,
+          title: `${site.name}: ${question.slice(0, 50)}`,
+          mcpUrl: `${this.localServerUrl}/mcp/${site.id}?jobId=${encodeURIComponent(job.id)}`,
+          mcpHeaders: this.internalMcpToken ? { "X-Livecrafts-Internal": this.internalMcpToken } : {},
+          providerKeys: { anthropic: secrets.providerKey("anthropic"), openai: secrets.providerKey("openai"), openrouter: secrets.providerKey("openrouter"), google: secrets.providerKey("google"), groq: secrets.providerKey("groq") },
+          abortSignal: AbortSignal.timeout(180_000),
+          onUsage: (u) => {
+            recordUsage({ at: new Date().toISOString(), site: job.siteId, job: job.id, request: job.requestSeq ?? 1, user: job.actor?.login, account: job.accountId, model: `opencode:${u.model}`, step: ++step,
+              input: u.input, output: u.output, cachedInput: u.cacheRead, total: u.input + u.output, ms: Date.now() - t0, finish: "side" });
+          },
+        });
+        this.emit(this.current(jobId), "side_answer", { id, text: oc.text.trim() || "Done." });
+        return;
+      }
+
       const spec = requested.startsWith("opencode:") ? secrets.defaultModel() : requested;
       if (spec.startsWith("opencode:")) throw new Error("Side questions need a chat model (the default model is an OpenCode one).");
       const said = (m: any) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : "";
