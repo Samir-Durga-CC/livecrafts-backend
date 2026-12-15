@@ -317,9 +317,18 @@ export type Autonomy = "report" | "ask" | "auto-safe";
 export type RoutineEvery = "daily" | "weekly" | "monthly";
 export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft";
 export interface Routine {
-  id: string; name: string; kind: RoutineKind; siteIds: string[]; every: RoutineEvery; day: number; time: string; tzOffset?: number;
+  id: string; name: string; kind: RoutineKind; kinds?: RoutineKind[]; siteIds: string[]; every: RoutineEvery; day: number; time: string; tzOffset?: number;
   autonomy: Autonomy; escalate: boolean; active: boolean; lastRunAt?: string; lastTaskId?: string; nextRunAt: string;
   createdAt: string; updatedAt: string;
+}
+export interface RoutineReportRow {
+  taskId: string; taskKey: string; routineTitle: string; siteId: string; siteName: string;
+  state: string; changes: number; pending: number; summary: string; issue?: string; jobId?: string; finishedAt?: string;
+}
+export interface RoutineReport {
+  title: string;
+  counts: { healthy: number; needsReview: number; issues: number; running: number; stopped: number; total: number; changes: number; approvals: number };
+  rows: RoutineReportRow[];
 }
 export interface RoutineKindInfo { label: string; brief: string; safe: string[] }
 export interface AutopilotApproval { taskId: string; taskKey: string; title: string; siteId: string; pending: number; jobId?: string }

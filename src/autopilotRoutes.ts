@@ -1,7 +1,7 @@
 import type { RouteContext } from "./adminRoutes.js";
 import { jiraOwner } from "./adminRoutes.js";
 import { isStaff } from "./auth.js";
-import { autopilot, AutopilotError, buildDigest, KINDS, needsYou } from "./autopilot.js";
+import { autopilot, AutopilotError, buildDigest, buildRoutineReport, KINDS, needsYou } from "./autopilot.js";
 import { board } from "./board.js";
 import { JiraClient } from "./jira.js";
 import { secrets } from "./secrets.js";
@@ -34,6 +34,63 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
     if (route === "GET /autopilot") {
       const tasks = board.list().filter((t) => t.labels.includes("autopilot"));
       return send(res, 200, { routines: autopilot.list(), kinds: KINDS, ...needsYou(tasks), digest: buildDigest(tasks, siteName), recent: tasks.slice(-30).reverse() }), true;
+    }
+    if (route === "GET /autopilot/report") {
+      const tasks = board.list().filter((t) => t.labels.includes("autopilot"));
+      const routineId = url.searchParams.get("routineId") || undefined;
+      const routine = routineId ? autopilot.get(routineId) : undefined;
+      if (routineId && !routine) return send(res, 404, { error: "No such routine." }), true;
+      return send(res, 200, buildRoutineReport(tasks, siteName, routine)), true;
+    }
+    if (route === "POST /autopilot/approve-all") {
+      const b = await readJson(req).catch(() => ({} as Record<string, unknown>));
+      const routineId = typeof b.routineId === "string" ? b.routineId : undefined;
+      const tasks = board.list().filter((t) => t.labels.includes("autopilot") && (!routineId || t.labels.includes(`routine:${routineId}`)));
+      const { approvals } = needsYou(tasks);
+      let approved = 0;
+      const errors: string[] = [];
+      for (const a of approvals) {
+        if (!a.jobId) continue;
+        try {
+          const job = c.runner.get(a.jobId);
+          if (!job || job.status !== "waiting_approval") continue;
+          for (const p of job.pending) {
+            if (p.approved === undefined) {
+              c.runner.respond(job.id, p.approvalId, true, "Approved via Autopilot batch approve");
+              approved++;
+            }
+          }
+        } catch (err) {
+          errors.push(`${siteName(a.siteId)}: ${(err as Error).message}`);
+        }
+      }
+      return send(res, 200, { approved, errors }), true;
+    }
+    if (route === "POST /autopilot/ask") {
+      const b = await readJson(req);
+      const prompt = String(b.prompt ?? "").trim();
+      if (!prompt) return send(res, 400, { error: "Prompt is required." }), true;
+      const routineId = typeof b.routineId === "string" ? b.routineId : undefined;
+      const routine = routineId ? autopilot.get(routineId) : undefined;
+      const tasks = board.list().filter((t) => t.labels.includes("autopilot"));
+      const report = buildRoutineReport(tasks, siteName, routine);
+      const siteIds = Array.isArray(b.siteIds) && b.siteIds.length
+        ? [...new Set(b.siteIds.map(String))]
+        : routine?.siteIds?.length
+          ? routine.siteIds
+          : [...new Set(report.rows.map((r) => r.siteId))];
+      if (!siteIds.length) return send(res, 400, { error: "No websites in scope for this request." }), true;
+      const summaryContext = report.rows.slice(0, 12).map((r) => `- ${r.siteName} (${r.state}): ${r.summary}`).join("\n");
+      const t = board.create({
+        title: `Autopilot: ${prompt.slice(0, 60)}`,
+        detail: `BUSINESS OWNER REQUEST:\n${prompt}\n\nRECENT AUTOMATION CONTEXT:\n${summaryContext || "No recent runs."}\n\nCarry out the requested checks or safe fixes and report back in plain English.`,
+        priority: "medium",
+        labels: ["autopilot", "ask", ...(routine ? [`routine:${routine.id}`] : [])],
+        approvalMode: "request",
+        siteIds,
+      }, who);
+      const started = board.start(t.id, who);
+      return send(res, 201, started), true;
     }
     if (route === "POST /autopilot/routines") return send(res, 201, autopilot.create(await readJson(req))), true;
     if (m && !m[2] && req.method === "PATCH") return send(res, 200, autopilot.update(m[1], await readJson(req))), true;

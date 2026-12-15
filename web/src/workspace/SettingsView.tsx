@@ -13,12 +13,14 @@ import { ModelPicker } from "../components/ModelPicker";
 import type { AccountInfo, ApprovalMode, Site } from "../types";
 import { APPROVALS } from "./ApprovalMenu";
 import { LAYOUTS, prefsWs, type Layout } from "./layout";
+import { desktopSupported, disableDesktop, enableDesktop, setAllSitesMuted, setNotificationsMuted, setSiteMuted, useNotificationPrefs } from "../notify";
 
-export type SettingsSection = "general" | "agent" | "models" | "mcp" | "voice" | "design" | "browser" | "sites" | "account" | "screens";
+export type SettingsSection = "general" | "agent" | "notifications" | "models" | "mcp" | "voice" | "design" | "browser" | "sites" | "account" | "screens";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: (p: { size?: number }) => ReactNode; group: string }[] = [
   { id: "general", label: "General", icon: Lu.Cog, group: "Workspace" },
   { id: "agent", label: "AI agent", icon: Lu.Bot, group: "Workspace" },
+  { id: "notifications", label: "Notifications", icon: Lu.Bell, group: "Workspace" },
   { id: "sites", label: "WordPress sites", icon: Lu.WordPress, group: "Workspace" },
   { id: "models", label: "AI connections", icon: Lu.KeyRound, group: "Integrations" },
   { id: "mcp", label: "MCP servers", icon: Lu.Plug, group: "Integrations" },
@@ -48,11 +50,12 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
   const wide = useMediaQuery("(min-width: 820px)");
   const [layouts, setLayouts] = useState(() => localStorage.getItem("lc_layout_picker") !== "off");
   const [autoHealth, setAutoHealth] = useState(() => localStorage.getItem("lc_ws_autohealth") !== "off");
+  const notePrefs = useNotificationPrefs();
   const acc = me?.account ?? null;
   const client = acc?.role === "client";
   const owner = !acc || acc.role === "owner" || me?.root;
   const groups = [...new Set(SECTIONS.map((s) => s.group))];
-  const visible = SECTIONS.filter((s) => !client || ["general", "agent", "account", "screens"].includes(s.id));
+  const visible = SECTIONS.filter((s) => !client || ["general", "agent", "notifications", "account", "screens"].includes(s.id));
 
   return (
     <div className="st route-enter">
@@ -121,6 +124,70 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
 
         <TabsPanel value="sites" className="st-panel">
           <SitesPanel sites={sites} onAddSite={onAddSite} onManageSites={onManageSites} onSites={onSites} />
+        </TabsPanel>
+
+        <TabsPanel value="notifications" className="st-panel">
+          <Section title="Overall notifications">
+            <Row label="Enable notifications" hint="Turn off to mute all session, routine, escalation, and health alerts across Livecrafts.">
+              <Switch
+                checked={!notePrefs.mutedAll}
+                onCheckedChange={(on) => {
+                  setNotificationsMuted(!on);
+                  toast(on ? "Notifications enabled" : "All notifications muted");
+                }}
+                aria-label="Enable notifications"
+              />
+            </Row>
+            {desktopSupported() && (
+              <Row label="Desktop alerts (out of browser)" hint="Show OS notifications when Livecrafts is in another tab or minimized.">
+                <Switch
+                  checked={notePrefs.desktop}
+                  disabled={notePrefs.mutedAll}
+                  onCheckedChange={(on) => {
+                    if (on) {
+                      void enableDesktop().then((ok) => {
+                        if (ok) toast.success("Desktop alerts enabled");
+                        else toast.error("Browser blocked desktop notifications. Allow them in site settings.");
+                      });
+                    } else {
+                      disableDesktop();
+                      toast("Desktop alerts turned off");
+                    }
+                  }}
+                  aria-label="Desktop alerts"
+                />
+              </Row>
+            )}
+          </Section>
+          <Section title="Per-website notifications">
+            {sites.length === 0 ? (
+              <p className="hp-note">No websites connected yet.</p>
+            ) : (
+              <>
+                {sites.length > 1 && (
+                  <Row label="All websites" hint={`${sites.filter((s) => !notePrefs.mutedSites.includes(s.id)).length} of ${sites.length} active`}>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button type="button" className="btn ghost sm" onClick={() => { setAllSitesMuted(sites.map((s) => s.id), false); toast("Unmuted all websites"); }}>Enable all</button>
+                      <button type="button" className="btn ghost sm" onClick={() => { setAllSitesMuted(sites.map((s) => s.id), true); toast("Muted all websites"); }}>Mute all</button>
+                    </div>
+                  </Row>
+                )}
+                {sites.map((s) => {
+                  const muted = notePrefs.mutedSites.includes(s.id);
+                  return (
+                    <Row key={s.id} label={s.name} hint={s.url}>
+                      <Switch
+                        checked={!muted}
+                        disabled={notePrefs.mutedAll}
+                        onCheckedChange={(on) => setSiteMuted(s.id, !on)}
+                        aria-label={`Notifications for ${s.name}`}
+                      />
+                    </Row>
+                  );
+                })}
+              </>
+            )}
+          </Section>
         </TabsPanel>
 
         <TabsPanel value="models" className="st-panel"><ConnectionsSection /></TabsPanel>

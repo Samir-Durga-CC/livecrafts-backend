@@ -23,7 +23,10 @@ export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan
 export interface Routine {
   id: string;
   name: string;
+  /** Primary task kind (kept for backward compatibility; equals kinds[0]). */
   kind: RoutineKind;
+  /** One or more AMC tasks to run as a unified checklist per site. */
+  kinds?: RoutineKind[];
   siteIds: string[];
   every: Every;
   /** weekly: 0 (Sun) – 6; monthly: 1 – 28. */
@@ -41,6 +44,9 @@ export interface Routine {
   createdAt: string; updatedAt: string;
 }
 
+export const routineKindsOf = (r: Pick<Routine, "kind" | "kinds">): RoutineKind[] =>
+  r.kinds?.length ? r.kinds : [r.kind];
+
 export const KINDS: Record<RoutineKind, { label: string; brief: string; safe: string[] }> = {
   "health-fix": { label: "Health check + fix", safe: ["image optimisation", "page cache", "lazy loading"],
     brief: "1) Run a health check of the site (errors, speed, broken links, forms, SSL, outdated plugins) and list all fix suggestions. 2) Fix every issue within your capability and verify each fix. 3) Re-run the health check afterwards to confirm the site is clean before finishing. 4) If anything is beyond your capability or unsafe, stop on that item and state what failed, what you tried, and what needs support." },
@@ -56,10 +62,13 @@ export const KINDS: Record<RoutineKind, { label: string; brief: string; safe: st
     brief: "Write one blog post draft for the site in its voice, on a topic its customers search for. Save it as a draft; never publish." },
 };
 
-export const autonomyBrief = (a: Autonomy, kind: RoutineKind): string =>
-  a === "report" ? "AUTONOMY: report only. Do not change anything on the site; list what you found and what you would do."
+export const autonomyBrief = (a: Autonomy, kindOrKinds: RoutineKind | RoutineKind[]): string => {
+  const list = Array.isArray(kindOrKinds) ? kindOrKinds : [kindOrKinds];
+  const safe = [...new Set(list.flatMap((k) => KINDS[k]?.safe ?? []))];
+  return a === "report" ? "AUTONOMY: report only. Do not change anything on the site; list what you found and what you would do."
     : a === "ask" ? "AUTONOMY: prepare every fix as a draft and ask before anything goes live."
-      : `AUTONOMY: safe fixes may go live after your checks pass: ${KINDS[kind].safe.join(", ") || "none for this routine"}. Everything else (content, layout, settings, major updates) must ask first. If a live check fails, roll back at once.`;
+      : `AUTONOMY: safe fixes may go live after your checks pass: ${safe.join(", ") || "none for this routine"}. Everything else (content, layout, settings, major updates) must ask first. If a live check fails, roll back at once.`;
+};
 
 /** The board approval mode for a routine's runs. */
 export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" ? "request" : "every");
@@ -97,8 +106,13 @@ export class Autopilot {
   get(id: string) { return this.store.get(id); }
 
   private clean(b: any, base?: Routine): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
-    const kind = (b.kind ?? base?.kind) as RoutineKind;
-    if (!KINDS[kind]) throw new AutopilotError(400, `Unknown routine kind; use one of ${Object.keys(KINDS).join(", ")}.`);
+    const rawKinds = Array.isArray(b.kinds) ? b.kinds : b.kind !== undefined ? [b.kind] : base ? routineKindsOf(base) : [];
+    const kinds = [...new Set(rawKinds.map(String))] as RoutineKind[];
+    if (!kinds.length) throw new AutopilotError(400, "Pick at least one task.");
+    for (const k of kinds) {
+      if (!KINDS[k]) throw new AutopilotError(400, `Unknown routine kind "${k}"; use one of ${Object.keys(KINDS).join(", ")}.`);
+    }
+    const kind = kinds[0];
     const every = (["daily", "weekly", "monthly"].includes(b.every) ? b.every : base?.every ?? "weekly") as Every;
     const autonomy = (["report", "ask", "auto-safe"].includes(b.autonomy) ? b.autonomy : base?.autonomy ?? "ask") as Autonomy;
     const siteIds = Array.isArray(b.siteIds) ? [...new Set(b.siteIds.map(String))] as string[] : base?.siteIds ?? [];
@@ -106,9 +120,10 @@ export class Autopilot {
     const time = typeof b.time === "string" && /^\d{1,2}:\d{2}$/.test(b.time) ? b.time : base?.time ?? "09:00";
     const tzOffset = typeof b.tzOffset === "number" && Number.isFinite(b.tzOffset) ? Math.round(b.tzOffset) : base?.tzOffset;
     const day = Number.isInteger(b.day) ? Number(b.day) : base?.day ?? (every === "monthly" ? 1 : 1);
+    const defaultName = kinds.length === 1 ? KINDS[kind].label : `${KINDS[kind].label} + ${kinds.length - 1} more`;
     return {
-      name: String(b.name ?? base?.name ?? KINDS[kind].label).trim().slice(0, 80) || KINDS[kind].label,
-      kind, siteIds, every, day, time, ...(tzOffset !== undefined ? { tzOffset } : {}), autonomy,
+      name: String(b.name ?? base?.name ?? defaultName).trim().slice(0, 80) || defaultName,
+      kind, kinds, siteIds, every, day, time, ...(tzOffset !== undefined ? { tzOffset } : {}), autonomy,
       escalate: typeof b.escalate === "boolean" ? b.escalate : base?.escalate ?? true,
       active: typeof b.active === "boolean" ? b.active : base?.active ?? true,
       lastRunAt: base?.lastRunAt, lastTaskId: base?.lastTaskId,
@@ -132,11 +147,28 @@ export class Autopilot {
   run(id: string, who = { id: "_root", name: "Autopilot" }): BoardTask {
     const r = this.get(id);
     if (!r) throw new AutopilotError(404, "No such routine.");
-    const k = KINDS[r.kind];
+    const kinds = routineKindsOf(r);
+    const checklist = kinds.map((k, i) => `${i + 1}. ${KINDS[k].label}: ${KINDS[k].brief}`).join("\n");
+    const detail = [
+      `AMC ROUTINE CHECKLIST (${kinds.length} task${kinds.length === 1 ? "" : "s"}):`,
+      checklist,
+      "",
+      "EXECUTION RULES:",
+      "- Start by registering your checklist steps with your plan tool (one step per task above, plus a final verification/summary step) so progress is visible live.",
+      "- Work through EVERY task in order. If an item needs human approval or cannot be completed safely, record it clearly and continue with the remaining tasks.",
+      "- Before and after any update or change, verify the site loads cleanly (HTTP 200, no 404/500/fatal error). If anything breaks, roll back immediately; if the site remains broken, prefix your finding with `P1 CRITICAL:` so an urgent ticket is raised right away.",
+      "",
+      autonomyBrief(r.autonomy, kinds),
+      "",
+      "End with a short, plain-English business summary (no jargon): what was checked, what was fixed (verified or not), and what needs approval or attention.",
+    ].join("\n");
     const t = board.create({
       title: `${r.name} (${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`,
-      detail: `${k.brief}\n\n${autonomyBrief(r.autonomy, r.kind)}\n\nEnd with a short report: what you checked, what you fixed (verified or not), what needs a person.`,
-      priority: "medium", labels: ["autopilot", r.kind, ...(r.escalate ? ["escalate"] : [])], approvalMode: approvalModeOf(r.autonomy), siteIds: r.siteIds,
+      detail,
+      priority: "medium",
+      labels: ["autopilot", `routine:${r.id}`, ...kinds.slice(0, 5), ...(r.escalate ? ["escalate"] : [])],
+      approvalMode: approvalModeOf(r.autonomy),
+      siteIds: r.siteIds,
     }, who);
     const started = board.start(t.id, who);
     this.store.put({ ...r, lastRunAt: iso(), lastTaskId: t.id, nextRunAt: nextRun(r).toISOString(), updatedAt: iso() });
@@ -174,7 +206,7 @@ export function needsYou(tasks: BoardTask[]) {
       if (r.state === "review") approvals.push({ taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId, pending: r.pending ?? 1, jobId: r.jobId });
       if (r.state === "failed") escalations.push({
         taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId,
-        severity: /checkout|payment|500|down|security|vulnerab/i.test(`${t.title} ${r.error ?? ""}`) ? "P1" : t.priority === "high" || t.priority === "highest" ? "P2" : "P3",
+        severity: /p1 critical|checkout|payment|500|404|down|security|vulnerab/i.test(`${t.title} ${r.error ?? ""} ${r.result ?? ""}`) ? "P1" : t.priority === "high" || t.priority === "highest" ? "P2" : "P3",
         what: r.error || "The run stopped without finishing.",
         tried: r.result || `${r.attempts ?? 1} attempt(s)`,
         nextStep: "Open the chat to see each step, then fix by hand or send the agent a hint and continue.",
@@ -205,4 +237,64 @@ export function buildDigest(tasks: BoardTask[], siteName: (id: string) => string
     `<ul style="padding-left:18px;margin:0">${(lines.length ? lines : ["Nothing ran in the last day."]).map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>`;
   return { subject, text, html, counts };
 }
+export interface RoutineReportRow {
+  taskId: string;
+  taskKey: string;
+  routineTitle: string;
+  siteId: string;
+  siteName: string;
+  state: string;
+  changes: number;
+  pending: number;
+  summary: string;
+  issue?: string;
+  jobId?: string;
+  finishedAt?: string;
+}
+
+export interface RoutineReport {
+  title: string;
+  counts: { healthy: number; needsReview: number; issues: number; running: number; stopped: number; total: number; changes: number; approvals: number };
+  rows: RoutineReportRow[];
+}
+
+/** Business-friendly report for one routine's latest task or all autopilot activity in the last 24 hours. */
+export function buildRoutineReport(tasks: BoardTask[], siteName: (id: string) => string, routine?: Routine): RoutineReport {
+  const since = new Date(Date.now() - 86_400_000);
+  const picked = routine
+    ? tasks.filter((t) => t.id === routine.lastTaskId || t.labels.includes(`routine:${routine.id}`)).slice(0, 1)
+    : tasks.filter((t) => isAutopilot(t) && new Date(t.updatedAt) >= since);
+
+  const counts = { healthy: 0, needsReview: 0, issues: 0, running: 0, stopped: 0, total: 0, changes: 0, approvals: 0 };
+  const rows: RoutineReportRow[] = [];
+  for (const t of picked) {
+    for (const r of t.runs) {
+      counts.total++;
+      counts.changes += r.changes ?? 0;
+      if (r.state === "done") counts.healthy++;
+      else if (r.state === "review") { counts.needsReview++; counts.approvals += r.pending ?? 1; }
+      else if (r.state === "failed") counts.issues++;
+      else if (r.state === "running" || r.state === "queued") counts.running++;
+      else if (r.state === "stopped") counts.stopped++;
+
+      rows.push({
+        taskId: t.id,
+        taskKey: t.key,
+        routineTitle: t.title,
+        siteId: r.siteId,
+        siteName: siteName(r.siteId),
+        state: r.state,
+        changes: r.changes ?? 0,
+        pending: r.pending ?? 0,
+        summary: r.result || (r.state === "done" ? "All selected checks passed cleanly." : r.state === "review" ? `${r.pending ?? 1} fix(es) waiting for your approval.` : r.state === "running" ? "Checks in progress." : r.state === "queued" ? "Queued to run." : r.state === "stopped" ? "Stopped before finishing." : "Stopped with an issue."),
+        ...(r.error ? { issue: r.error } : {}),
+        ...(r.jobId ? { jobId: r.jobId } : {}),
+        ...(r.finishedAt ? { finishedAt: r.finishedAt } : {}),
+      });
+    }
+  }
+  const title = routine ? `${routine.name} — Report` : "Today's Automation Report";
+  return { title, counts, rows };
+}
+
 void statusOf;

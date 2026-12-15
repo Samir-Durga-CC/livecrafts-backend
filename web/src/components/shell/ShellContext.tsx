@@ -5,6 +5,7 @@ import type { AccountInfo, AutopilotState, JobSummary, Project, Site } from "../
 import type { SpeedRunSummary } from "../../speed";
 import { prefs, titleOf } from "../../util";
 import { navigate } from "../../router";
+import { isSiteMuted, notify } from "../../notify";
 import { confirmAction, toast } from "../ui";
 
 export type Me = { root: boolean; account: AccountInfo | null } | null;
@@ -115,21 +116,105 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   }, [refreshJobs, refreshSites]);
   useEffect(() => { if (me && !client) refreshAutopilot(); }, [me, client, refreshAutopilot]);
 
-  // Keep it fresh: chats every 5 s, sites and projects every minute, Automation every 30 s; only while the tab is seen.
+  // Keep it fresh: chats every 5 s, Automation every 15 s, sites and projects every minute when visible;
+  // when hidden/in another app, still poll every 15 s so background sessions, cron jobs and escalations fire desktop alerts.
   const tick = useRef(0);
   useEffect(() => {
     const t = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
       tick.current++;
+      if (document.visibilityState !== "visible") {
+        if (tick.current % 3 === 0) {
+          refreshJobs();
+          if (!client) refreshAutopilot();
+        }
+        return;
+      }
       refreshJobs();
-      if (tick.current % 6 === 0 && !client) refreshAutopilot();
+      if (tick.current % 3 === 0 && !client) refreshAutopilot();
       if (tick.current % 12 === 0) refreshSites();
     }, 5000);
-    const back = () => { if (document.visibilityState === "visible") refreshJobs(); };
+    const back = () => { if (document.visibilityState === "visible") { refreshJobs(); if (!client) refreshAutopilot(); } };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", back);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
   }, [refreshJobs, refreshSites, refreshAutopilot, client]);
+
+  // Global notifications: individual sessions, cron/routine runs (start & finish), and escalations.
+  const seenJobs = useRef<Map<string, JobSummary["status"]> | null>(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const prev = seenJobs.current;
+    const next = new Map(jobs.map((j) => [j.id, j.status] as const));
+    seenJobs.current = next;
+    if (!prev) return;
+    const openJobId = new URLSearchParams(location.search).get("job");
+    for (const j of jobs) {
+      const was = prev.get(j.id);
+      if (was === j.status) continue;
+      if (!was && j.status !== "completed" && j.status !== "failed" && j.status !== "waiting_approval") continue;
+      const looking = j.id === openJobId && !document.hidden && document.hasFocus();
+      if (looking) continue;
+      const name = titles[j.id] || j.prompt.split("\n")[0].slice(0, 60) || "A session";
+      const url = j.siteId ? `/?site=${encodeURIComponent(j.siteId)}&job=${encodeURIComponent(j.id)}` : `/?job=${encodeURIComponent(j.id)}`;
+      if (j.status === "completed") notify({ key: `job:${j.id}:completed`, siteId: j.siteId || undefined, section: "chat", title: "Session finished", body: name, url, tone: "ok" });
+      else if (j.status === "failed") notify({ key: `job:${j.id}:failed`, siteId: j.siteId || undefined, section: "chat", title: "Session stopped with a problem", body: name, url, tone: "error" });
+      else if (j.status === "waiting_approval") notify({ key: `job:${j.id}:waiting_approval`, siteId: j.siteId || undefined, section: "chat", title: "Livecrafts needs your OK", body: name, url, tone: "warn" });
+    }
+  }, [jobs, loaded, titles]);
+
+  const seenTasks = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!autopilot) return;
+    const prev = seenTasks.current;
+    const next = new Map(autopilot.recent.map((t) => [t.id, t.status] as const));
+    seenTasks.current = next;
+    if (!prev) return;
+    for (const t of autopilot.recent) {
+      const was = prev.get(t.id);
+      if (was === t.status) continue;
+      if (t.runs.length > 0 && t.runs.every((r) => isSiteMuted(r.siteId))) continue;
+      if (t.status === "active") {
+        notify({ key: `rtn:${t.id}:active`, section: "autopilot", title: "Routine started", body: t.title, url: "/autopilot" });
+      } else if (t.status === "review") {
+        notify({ key: `rtn:${t.id}:review`, section: "autopilot", title: "Routine needs your review", body: t.title, url: "/autopilot", tone: "warn" });
+      } else if (t.status === "done") {
+        const failed = t.runs.filter((r) => r.state === "failed" && !isSiteMuted(r.siteId)).length;
+        notify({
+          key: `rtn:${t.id}:done`,
+          section: "autopilot",
+          title: failed ? "Routine finished with issues" : "Routine finished",
+          body: failed ? `${t.title} · ${failed} site${failed === 1 ? "" : "s"} failed` : t.title,
+          url: "/autopilot",
+          tone: failed ? "error" : "ok",
+        });
+      }
+    }
+  }, [autopilot]);
+
+  const seenEsc = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!autopilot) return;
+    const keyOf = (e: { taskId: string; siteId: string; since: string }) => `${e.taskId}:${e.siteId}:${e.since}`;
+    const prev = seenEsc.current;
+    const next = new Set(autopilot.escalations.map(keyOf));
+    seenEsc.current = next;
+    if (!prev) return;
+    for (const e of autopilot.escalations) {
+      const k = keyOf(e);
+      if (prev.has(k)) continue;
+      const siteName = sites.find((s) => s.id === e.siteId)?.name ?? e.siteId;
+      const url = e.jobId ? `/?site=${encodeURIComponent(e.siteId)}&job=${encodeURIComponent(e.jobId)}` : "/autopilot";
+      notify({
+        key: `esc:${k}`,
+        siteId: e.siteId,
+        section: "escalation",
+        title: `${e.severity} Escalation: ${e.title}`,
+        body: `${siteName} — ${e.what}`,
+        url,
+        tone: "error",
+      });
+    }
+  }, [autopilot, sites]);
 
   // Names and pins live in this browser; the chat page changes them too.
   useEffect(() => {

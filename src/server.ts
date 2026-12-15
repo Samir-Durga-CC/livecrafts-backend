@@ -41,6 +41,7 @@ import { handleProjectRoutes } from "./projectRoutes.js";
 import { handleDocumentRoutes } from "./documentRoutes.js";
 import { handleBoardRoutes } from "./boardRoutes.js";
 import { handleAutopilotRoutes } from "./autopilotRoutes.js";
+import { autopilot } from "./autopilot.js";
 import { board } from "./board.js";
 import { documents, extractText } from "./documents.js";
 import { defaultProjectId, projects } from "./projects.js";
@@ -1573,6 +1574,7 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
   const runner = new JobRunner(jobs, sites, buildAgent(files, { connectedUrls: () => sites.list().map((x) => x.url) }));
   runner.recover();
   board.attach(runner, sites); // queued board work goes on after a restart
+  autopilot.attach(); // scheduled AMC routines tick every minute from boot
   documents.recover((d) => projects.get(d.projectId)?.model || config.model);
   const server = createApp(runner, sites, files);
   server.on("error", (e: NodeJS.ErrnoException) => {

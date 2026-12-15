@@ -22,6 +22,7 @@ import { APPROVAL_MODES } from "./types.js";
 import { WRITE_TOOLS, compactMap } from "./tools.js";
 import { compactMessages, measure } from "./chatContext.js";
 import { closeOpenToolCalls } from "./toolPairs.js";
+import { board } from "./board.js";
 
 /** The system prompt + site context is built inside the agent; for the gauge, its usual size is close enough. */
 const SYSTEM_CHARS_ESTIMATE = 48_000;
@@ -633,13 +634,19 @@ export class JobRunner {
   private othersNote(job: Job): string {
     const others = this.othersOnSite(job);
     if (!others.length) return "";
+    const apTasks = board.list().filter((t) => t.labels.includes("autopilot"));
+    let hasRoutine = false;
     const lines = others.slice(0, 5).map((o) => {
-      const bits = [`- "${o.title}"${o.page ? ` (on ${o.page})` : ""}: ${o.status === "waiting_approval" ? "waiting for the person's approval" : o.step ? `now "${o.step}"` : "working"}`];
+      const ap = apTasks.find((t) => t.runs.some((r) => r.jobId === o.id));
+      if (ap) hasRoutine = true;
+      const prefix = ap ? `[BACKGROUND AMC ROUTINE: "${ap.title}", taskId: ${ap.id}] ` : "";
+      const bits = [`- ${prefix}"${o.title}"${o.page ? ` (on ${o.page})` : ""}: ${o.status === "waiting_approval" ? "waiting for the person's approval" : o.step ? `now "${o.step}"` : "working"}`];
       if (o.changed.length) bits.push(`  changed so far: ${o.changed.slice(0, 6).map((c) => c.title).join("; ")}`);
       return bits.join("\n");
     });
     return `\n\nOTHER CHATS WORKING ON THIS SITE RIGHT NOW (other people's or the same person's parallel requests):\n${lines.join("\n")}\n` +
-      "Do not change what they are changing. If this request touches the same page section or setting, tell the person which chat is on it and ask before you change it; work that does not overlap goes ahead normally.";
+      "Do not change what they are changing. If this request touches the same page section or setting, tell the person which chat is on it and ask before you change it; work that does not overlap goes ahead normally." +
+      (hasRoutine ? "\nIf a background AMC routine above conflicts with the user's dynamic request (e.g., plugin updates or speed check vs. adding a coupon/banner/page), you can call `manage_site_routine` to inspect, stop, or restart it." : "");
   }
 
   /**

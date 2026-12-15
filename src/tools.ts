@@ -19,6 +19,7 @@ import { notRun, type Verifier } from "./verify.js";
 import { downloadImage, webSearch } from "./net.js";
 import { kb, optimizeImage } from "./imageOptimize.js";
 import { healthFindings } from "./shared/healthFindings.js";
+import { board } from "./board.js";
 
 /** Can this server run a shell at all? Asked once (a hosted plan may have no usable bash). */
 let shellOk: Promise<boolean> | null = null;
@@ -1567,8 +1568,49 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
 
   const screenTools = workspaceTools({ siteUrl: extras.siteUrl || bridge.homeUrl, speed: extras.speed, onProgress: extras.onProgress });
   // Motion on every site (new sections and pages get their signature moments too); all build tools only in build mode.
+  const routineTools = extras.siteId && !extras.subagentRunner ? {
+    manage_site_routine: tool({
+      description: "Inspect, stop/pause, or restart a background Autopilot AMC routine running on this site when you need to coordinate with a dynamic user request.",
+      inputSchema: z.object({
+        action: z.enum(["status", "stop", "restart"]).describe("status: list active/recent AMC routines on this site; stop: pause/stop the active routine on this site; restart: resume/restart it."),
+        taskId: z.string().optional().describe("Board taskId of the routine (optional for status; if omitted for stop/restart, targets the latest active or stopped routine on this site)."),
+      }),
+      execute: async ({ action, taskId }) => {
+        const siteId = extras.siteId!;
+        const apTasks = board.list().filter((t) => t.labels.includes("autopilot") && t.runs.some((r) => r.siteId === siteId));
+        if (action === "status") {
+          return {
+            ok: true,
+            routines: apTasks.slice(0, 5).map((t) => {
+              const r = t.runs.find((x) => x.siteId === siteId)!;
+              return { taskId: t.id, key: t.key, title: t.title, state: r.state, startedAt: r.startedAt, finishedAt: r.finishedAt, error: r.error };
+            }),
+          };
+        }
+        const target = taskId
+          ? apTasks.find((t) => t.id === taskId)
+          : apTasks.find((t) => {
+              const r = t.runs.find((x) => x.siteId === siteId);
+              return action === "stop" ? (r?.state === "running" || r?.state === "queued") : (r?.state === "stopped" || r?.state === "failed");
+            });
+        if (!target) return { ok: false, error: `No matching AMC routine found on this site to ${action}.` };
+        const who = { id: "_agent", name: "Assistant" };
+        try {
+          if (action === "stop") {
+            const updated = board.stop(target.id, [siteId]);
+            return { ok: true, action: "stopped", taskId: updated.id, title: updated.title };
+          }
+          const updated = board.start(target.id, who, [siteId], true);
+          return { ok: true, action: "restarted", taskId: updated.id, title: updated.title };
+        } catch (err) {
+          return { ok: false, error: (err as Error).message };
+        }
+      },
+    }),
+  } : {};
+
   const buildTools = extras.buildTools && !extras.subagentRunner ? builderTools(bridge) : !extras.subagentRunner ? motionTools(bridge) : {};
-  return inOrder({ ...(extras.extraTools ?? {}), ...buildTools, ...screenTools, ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...healthTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
+  return inOrder({ ...(extras.extraTools ?? {}), ...buildTools, ...routineTools, ...screenTools, ...reading, ...writing, ...media, ...browser, ...speedTools, ...pluginTools, ...healthTools, ...fileTools, ...apiTools, ...abilityTools, ...externalTools, ...universalTools, ...skillTools, ...planTools, ...askTools, ...layoutTools, ...componentTools, ...subagentTools });
 }
 
 /**

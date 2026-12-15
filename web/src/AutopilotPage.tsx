@@ -9,12 +9,12 @@ import { elapsed, useTick } from "./components/TaskCard";
 import { navigate } from "./router";
 import { ago } from "./util";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { api } from "./api";
+import { api, buildTimeline } from "./api";
 import { RunJiraModal } from "./components/RunJiraModal";
 import { AppShell } from "./components/shell/AppShell";
 import { Badge, Checkbox, EmptyState, Modal, PageHeader, Segmented, Skeleton, StatTile, Switch, confirmAction, cx, toast, usePoll } from "./components/ui";
 import { Icon, Lu } from "./icons";
-import type { Autonomy, AutopilotState, BoardTask, Routine, RoutineEvery, RoutineKind, RunState, Site, TaskRun } from "./types";
+import type { Autonomy, AutopilotState, BoardTask, JobEvent, Routine, RoutineEvery, RoutineKind, RoutineReport, RunState, Site, TaskRun } from "./types";
 
 const AUTONOMY_ITEMS: Array<{ value: Autonomy; label: string }> = [
   { value: "report", label: "Just report" },
@@ -51,7 +51,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
   onSaved: () => void;
 }) {
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<RoutineKind>("health-fix");
+  const [selectedKinds, setSelectedKinds] = useState<RoutineKind[]>(["health-fix"]);
   const [siteIds, setSiteIds] = useState<string[]>([]);
   const [every, setEvery] = useState<RoutineEvery>("weekly");
   const [day, setDay] = useState(1);
@@ -64,7 +64,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
     if (!open) return;
     if (initial) {
       setName(initial.name);
-      setKind(initial.kind);
+      setSelectedKinds(initial.kinds?.length ? initial.kinds : [initial.kind]);
       setSiteIds(initial.siteIds);
       setEvery(initial.every);
       setDay(initial.day);
@@ -73,7 +73,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
       setEscalate(initial.escalate);
     } else {
       setName("");
-      setKind("health-fix");
+      setSelectedKinds(["health-fix", "plugin-updates"]);
       setSiteIds(sites.map((s) => s.id));
       setEvery("weekly");
       setDay(1);
@@ -83,15 +83,32 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
     }
   }, [open, initial, sites]);
 
+  const toggleKind = (k: RoutineKind) =>
+    setSelectedKinds((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+
   const toggleSite = (id: string) =>
     setSiteIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!siteIds.length) return;
+    if (!siteIds.length || !selectedKinds.length) return;
     setBusy(true);
     try {
-      const payload = { name: name.trim() || kinds[kind]?.label, kind, siteIds, every, day, time, tzOffset: new Date().getTimezoneOffset(), autonomy, escalate };
+      const defaultName = selectedKinds.length === 1
+        ? kinds[selectedKinds[0]]?.label
+        : `${kinds[selectedKinds[0]]?.label ?? "AMC"} + ${selectedKinds.length - 1} more`;
+      const payload = {
+        name: name.trim() || defaultName,
+        kind: selectedKinds[0],
+        kinds: selectedKinds,
+        siteIds,
+        every,
+        day,
+        time,
+        tzOffset: new Date().getTimezoneOffset(),
+        autonomy,
+        escalate,
+      };
       if (initial) {
         await api.updateRoutine(initial.id, payload);
         toast.success("Routine updated");
@@ -109,23 +126,32 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
   };
 
   const kindKeys = Object.keys(kinds) as RoutineKind[];
-  const safeList = kinds[kind]?.safe ?? [];
+  const safeList = [...new Set(selectedKinds.flatMap((k) => kinds[k]?.safe ?? []))];
 
   return (
-    <Modal open={open} onClose={onClose} title={initial ? "Edit routine" : "New routine"} description="Schedule automated maintenance across one or more sites.">
+    <Modal open={open} onClose={onClose} title={initial ? "Edit routine" : "New routine"} description="Select one or more AMC tasks to run as a unified checklist across your sites.">
       <form onSubmit={submit}>
         <div className="modal-body" style={{ display: "grid", gap: 14 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            <label className="field">
-              <span className="field-label">Task</span>
-              <select className="select-native" value={kind} onChange={(e) => setKind(e.target.value as RoutineKind)}>
-                {kindKeys.map((k) => <option key={k} value={k}>{kinds[k].label}</option>)}
-              </select>
-            </label>
-            <label className="field">
-              <span className="field-label">Name (optional)</span>
-              <input className="input" data-autofocus placeholder={kinds[kind]?.label ?? "Routine name"} value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
+          <label className="field">
+            <span className="field-label">Routine name (optional)</span>
+            <input className="input" data-autofocus placeholder={selectedKinds.length === 1 ? (kinds[selectedKinds[0]]?.label ?? "Routine name") : "Weekly AMC Maintenance"} value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+
+          <div className="field">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span className="field-label">AMC Tasks ({selectedKinds.length} selected)</span>
+              <button type="button" className="btn ghost sm" onClick={() => setSelectedKinds(selectedKinds.length === kindKeys.length ? [kindKeys[0]] : kindKeys)}>
+                {selectedKinds.length === kindKeys.length ? "Select one" : "Select all"}
+              </button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, padding: "4px 2px" }}>
+              {kindKeys.map((k) => (
+                <label key={k} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer", padding: "6px 8px", borderRadius: 8, border: "1px solid var(--border)", background: selectedKinds.includes(k) ? "var(--surface-2, rgba(255,255,255,0.03))" : "transparent" }}>
+                  <Checkbox checked={selectedKinds.includes(k)} onCheckedChange={() => toggleKind(k)} />
+                  <span>{kinds[k].label}</span>
+                </label>
+              ))}
+            </div>
           </div>
 
           <div className="field">
@@ -189,7 +215,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
         </div>
         <div className="modal-foot">
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={busy || !siteIds.length}>
+          <button type="submit" className="btn primary" disabled={busy || !siteIds.length || !selectedKinds.length}>
             {busy ? "Saving…" : initial ? "Save changes" : "Create routine"}
           </button>
         </div>
@@ -225,6 +251,8 @@ export default function AutopilotPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
   const [jiraOpen, setJiraOpen] = useState(false);
+  const [reportRoutineId, setReportRoutineId] = useState<string | null | undefined>(undefined);
+  const [logsTarget, setLogsTarget] = useState<{ jobId: string; siteName: string } | null>(null);
   const sites = shell.sites;
 
   const load = useCallback(async () => {
@@ -312,7 +340,9 @@ export default function AutopilotPage() {
                     </div>
                   )}
                   {current && <RoutineView key={current.id} r={current} task={taskOf(current)} kinds={data.kinds} siteName={siteName} siteMap={siteMap}
-                    onEdit={() => { setEditing(current); setModalOpen(true); }} onDelete={() => void removeRoutine(current)} act={act} />}
+                    onEdit={() => { setEditing(current); setModalOpen(true); }} onDelete={() => void removeRoutine(current)}
+                    onViewLogs={(jobId, siteLabel) => setLogsTarget({ jobId, siteName: siteLabel })}
+                    onViewReport={(id) => setReportRoutineId(id)} act={act} />}
                 </>}
               </TabsPanel>
 
@@ -377,7 +407,10 @@ export default function AutopilotPage() {
 
             <ReportBar icon={<Lu.Clipboard size={17} />} title={data.digest.subject || "Daily report"}
               tone={data.escalations.length ? "danger" : data.digest.counts.failed ? "warning" : undefined}
-              actions={<button type="button" className="btn sm" onClick={() => { void navigator.clipboard.writeText(data.digest.text).then(() => toast.success("Report copied")); }}><Lu.Copy size={14} />Copy report</button>}>
+              actions={<div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="btn sm" onClick={() => { void navigator.clipboard.writeText(data.digest.text).then(() => toast.success("Report copied")); }}><Lu.Copy size={14} />Copy report</button>
+                <button type="button" className="btn primary sm" onClick={() => setReportRoutineId(null)}>View report →</button>
+              </div>}>
               In the last 24 hours: <b className="num">{data.digest.counts.done}</b> site run{data.digest.counts.done === 1 ? "" : "s"} done,
               {" "}<b className="num">{data.digest.counts.review}</b> waiting for review, <b className="num">{data.digest.counts.failed}</b> failed{data.digest.counts.running ? <>, <b className="num">{data.digest.counts.running}</b> running</> : ""}.
               {data.escalations.length > 0 && <> <span className="num">{data.escalations.length}</span> escalated to Support.</>}
@@ -390,6 +423,12 @@ export default function AutopilotPage() {
         <RoutineModal open={modalOpen} onClose={() => setModalOpen(false)} initial={editing} sites={sites} kinds={data.kinds} onSaved={() => void load()} />
       )}
       <RunJiraModal open={jiraOpen} onClose={() => setJiraOpen(false)} sites={sites} onCreated={() => void load()} />
+      {reportRoutineId !== undefined && (
+        <ReportModal open onClose={() => setReportRoutineId(undefined)} routineId={reportRoutineId ?? undefined} onChanged={() => { void load(); shell.refreshJobs(); }} />
+      )}
+      {logsTarget && (
+        <LogsModal open onClose={() => setLogsTarget(null)} jobId={logsTarget.jobId} siteName={logsTarget.siteName} />
+      )}
     </AppShell>
   );
 }
@@ -408,23 +447,28 @@ function RunIcon({ state }: { state: RunState }) {
  * One routine: its schedule and controls, the sites of its latest run with what each is doing, the run that is going
  * on right now step by step, and a one-line report of the run.
  */
-function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, act }: {
+function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onViewLogs, onViewReport, act }: {
   r: Routine; task?: BoardTask; kinds: AutopilotState["kinds"]; siteName: (id: string) => string; siteMap: Map<string, Site>;
-  onEdit: () => void; onDelete: () => void; act: (fn: () => Promise<unknown>, ok: string) => Promise<void>;
+  onEdit: () => void; onDelete: () => void;
+  onViewLogs: (jobId: string, siteLabel: string) => void;
+  onViewReport: (routineId: string) => void;
+  act: (fn: () => Promise<unknown>, ok: string) => Promise<void>;
 }) {
   const shell = useShell();
+  const [selectedSiteId, setSelectedSiteId] = useState("");
   const jobOf = (run: TaskRun) => (run.jobId ? shell.jobs.find((j) => j.id === run.jobId) : undefined);
   const runs = task?.runs ?? [];
   const going = runs.filter(live);
   useTick(going.length > 0);
-  const focus = runs.find((x) => x.state === "running") ?? going[0];
   const lastDone = [...runs].filter((x) => x.finishedAt).sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0];
+  const focus = runs.find((x) => x.siteId === selectedSiteId) ?? runs.find((x) => x.state === "running") ?? going[0] ?? lastDone ?? runs[0];
   const count = (st: RunState) => runs.filter((x) => x.state === st).length;
   const changes = runs.reduce((n, x) => n + (x.changes ?? 0), 0);
+  const routineKinds = r.kinds?.length ? r.kinds : [r.kind];
   const progressOf = (run: TaskRun) => {
     const plan = jobOf(run)?.plan;
-    const total = plan?.items.length ?? 0;
-    const done = plan ? plan.items.filter((i) => i.status === "completed").length : 0;
+    const total = plan?.items.length ?? routineKinds.length;
+    const done = plan ? plan.items.filter((i) => i.status === "completed").length : (run.state === "done" ? total : 0);
     return { plan, total, done, pct: run.state === "done" ? 100 : total ? Math.round((done / total) * 100) : 0 };
   };
   const overall = runs.length ? Math.round(runs.reduce((n, x) => n + progressOf(x).pct, 0) / runs.length) : 0;
@@ -440,7 +484,7 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, act 
             {r.active ? <span className="rt-tag">Next run {inWords(r.nextRunAt)}</span> : <Badge tone="warning">Schedule paused</Badge>}
             <span className="rt-tag"><Lu.Globe size={13} />{r.siteIds.length} site{r.siteIds.length === 1 ? "" : "s"}</span>
             <Badge tone={AUTONOMY_TONE[r.autonomy]}>{AUTONOMY_LABEL[r.autonomy]}</Badge>
-            <span className="rt-kind">{kinds[r.kind]?.label ?? r.kind}</span>
+            {routineKinds.map((k) => <span key={k} className="rt-kind">{kinds[k]?.label ?? k}</span>)}
           </div>
         </div>
         <div className="rt-acts">
@@ -487,7 +531,7 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, act 
                   const job = jobOf(run);
                   const site = siteMap.get(run.siteId);
                   return (
-                    <tr key={run.siteId} className={cx(run === focus && "focus")}>
+                    <tr key={run.siteId} className={cx(run === focus && "focus")} style={{ cursor: "pointer" }} onClick={() => setSelectedSiteId(run.siteId)}>
                       <td><span className="st-site"><SiteGlyph name={siteName(run.siteId)} /><span><b>{siteName(run.siteId)}</b>{site && <small className="mono">{host(site.url)}</small>}</span></span></td>
                       <td><span className={cx("run-chip", run.state)}><RunIcon state={run.state} />{RUN_LABEL[run.state]}</span></td>
                       <td className="rt-progress">
@@ -517,34 +561,61 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, act 
           <aside className="rt-live" aria-label="Live run">
             {focus ? (() => {
               const p = progressOf(focus);
-              const job = jobOf(focus);
+              const items = p.plan?.items.length
+                ? p.plan.items
+                : routineKinds.map((k) => ({
+                    content: kinds[k]?.label ?? k,
+                    status: focus.state === "done" ? ("completed" as const) : focus.state === "running" ? ("in_progress" as const) : ("pending" as const),
+                  }));
+              const doneCount = items.filter((i) => i.status === "completed").length;
               return <>
-                <div className="rt-live-head"><span className="rt-live-dot" aria-hidden="true" />Live · {siteName(focus.siteId)}</div>
-                <div className="rt-live-pct"><b className="num">{focus.state === "queued" ? 0 : p.pct}%</b><small>{focus.state === "queued" ? "queued" : "complete"}</small></div>
+                <div className={cx("rt-live-head", !live(focus) && "calm")}>
+                  {live(focus) ? <span className="rt-live-dot" aria-hidden="true" /> : <RunIcon state={focus.state} />}
+                  {live(focus) ? "Live" : RUN_LABEL[focus.state]} · {siteName(focus.siteId)}
+                </div>
+                <div className="rt-live-pct">
+                  <b className="num">{focus.state === "queued" ? 0 : p.pct}%</b>
+                  <small>{focus.state === "queued" ? "queued" : `${doneCount} of ${items.length} checks`}</small>
+                </div>
                 <span className="rt-bar lg"><span style={{ width: `${Math.max(3, p.pct)}%` }} /></span>
-                {p.plan?.items.length ? (
-                  <ol className="rt-check">
-                    {p.plan.items.map((it, i) => (
-                      <li key={i} className={it.status}>
-                        {it.status === "completed" ? <Lu.CircleCheck size={14} /> : it.status === "in_progress" ? <span className="spin xs" aria-hidden="true" /> : <Lu.CircleDashed size={14} />}
-                        <span>{it.content}</span>
-                      </li>
-                    ))}
-                  </ol>
-                ) : <p className="rt-live-note">{focus.state === "queued" ? "Starts when a slot is free." : job?.activity ? doingLabel(job.activity.tool) : "Getting started…"}</p>}
-                {focus.jobId && <a className="btn sm rt-logs" href={chatHref(focus.siteId, focus.jobId)}><Lu.ScrollText size={14} />View logs</a>}
+                <ol className="rt-check">
+                  {items.map((it, i) => (
+                    <li key={i} className={it.status}>
+                      {it.status === "completed" ? <Lu.CircleCheck size={14} /> : it.status === "in_progress" ? <span className="spin xs" aria-hidden="true" /> : <Lu.CircleDashed size={14} />}
+                      <span>{it.content}</span>
+                    </li>
+                  ))}
+                </ol>
+                {focus.error && <ErrorNote text={focus.error} compact className="ap-err" />}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+                  {live(focus) && (
+                    <button type="button" className="btn sm" onClick={() => void act(() => api.stopTask(task.id, { siteIds: [focus.siteId] }), `Stopped on ${siteName(focus.siteId)}`)}>
+                      <Lu.Square size={12} />Stop run
+                    </button>
+                  )}
+                  {(focus.state === "failed" || focus.state === "stopped") && (
+                    <button type="button" className="btn primary sm" onClick={() => void act(() => api.startTask(task.id, { siteIds: [focus.siteId], again: true }), `Retrying on ${siteName(focus.siteId)}`)}>
+                      <Lu.RefreshCw size={13} />Retry
+                    </button>
+                  )}
+                  {focus.state === "review" && focus.jobId && (
+                    <a className="btn primary sm" href={chatHref(focus.siteId, focus.jobId)}>Review</a>
+                  )}
+                  {focus.jobId && (
+                    <button type="button" className="btn sm rt-logs" onClick={() => onViewLogs(focus.jobId!, siteName(focus.siteId))}>
+                      <Lu.ScrollText size={14} />View logs
+                    </button>
+                  )}
+                </div>
               </>;
-            })() : lastDone ? <>
-              <div className="rt-live-head calm"><Lu.CircleCheck size={14} />Latest report · {siteName(lastDone.siteId)}</div>
-              <p className="rt-report-text">{plain(lastDone.result ?? lastDone.error ?? "No report was written.").slice(0, 420)}</p>
-              {lastDone.jobId && <a className="btn sm rt-logs" href={chatHref(lastDone.siteId, lastDone.jobId)}><Lu.FileText size={14} />Open the full report</a>}
-            </> : <p className="rt-live-note">Nothing running. {r.active ? `Next run ${inWords(r.nextRunAt)}.` : "The schedule is paused."}</p>}
+            })() : <p className="rt-live-note">Nothing running. {r.active ? `Next run ${inWords(r.nextRunAt)}.` : "The schedule is paused."}</p>}
           </aside>
         </div>
       )}
 
       {task && runs.length > 0 && (
-        <ReportBar icon={<Lu.BarChart size={17} />} title="Run report" tone={count("failed") ? "danger" : count("review") ? "warning" : going.length ? undefined : "success"}>
+        <ReportBar icon={<Lu.BarChart size={17} />} title="Run report" tone={count("failed") ? "danger" : count("review") ? "warning" : going.length ? undefined : "success"}
+          actions={<button type="button" className="btn primary sm" onClick={() => onViewReport(r.id)}>View report →</button>}>
           {going.length ? <><b className="num">{going.length}</b> of <span className="num">{runs.length}</span> site{runs.length === 1 ? "" : "s"} still going · </> : null}
           <span className="num">{count("done")}</span> done, <span className="num">{count("review")}</span> need review, <span className="num">{count("failed")}</span> failed{count("stopped") ? <>, <span className="num">{count("stopped")}</span> stopped</> : ""}
           {" "}· <b className="num">{changes}</b> change{changes === 1 ? "" : "s"} made.
@@ -552,5 +623,184 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, act 
         </ReportBar>
       )}
     </section>
+  );
+}
+
+/** Business-friendly summary modal: health chart, plain-English outcome table, batch Approve all, and Ask Autopilot. */
+function ReportModal({ open, onClose, routineId, onChanged }: {
+  open: boolean; onClose: () => void; routineId?: string; onChanged: () => void;
+}) {
+  const [report, setReport] = useState<RoutineReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [approving, setApproving] = useState(false);
+  const [askText, setAskText] = useState("");
+  const [asking, setAsking] = useState(false);
+
+  const loadReport = useCallback(async () => {
+    setLoading(true);
+    try { setReport(await api.autopilotReport(routineId)); }
+    catch (e) { toast.error((e as Error).message || "Could not load report"); }
+    finally { setLoading(false); }
+  }, [routineId]);
+
+  useEffect(() => { if (open) void loadReport(); }, [open, loadReport]);
+
+  const approveAll = async () => {
+    setApproving(true);
+    try {
+      const r = await api.autopilotApproveAll(routineId);
+      toast.success(r.approved ? `Approved ${r.approved} pending fix${r.approved === 1 ? "" : "es"}` : "No pending approvals found");
+      if (r.errors.length) toast.error(r.errors[0]);
+      onChanged();
+      void loadReport();
+    } catch (e) {
+      toast.error((e as Error).message || "Could not approve all");
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const askAutopilot = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!askText.trim()) return;
+    setAsking(true);
+    try {
+      await api.autopilotAsk({ prompt: askText.trim(), routineId });
+      toast.success("Autopilot started your request across the sites");
+      setAskText("");
+      onChanged();
+      onClose();
+    } catch (err) {
+      toast.error((err as Error).message || "Could not run request");
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  const c = report?.counts;
+  const total = Math.max(1, c?.total ?? 0);
+  const pct = (n: number) => `${Math.round((n / total) * 100)}%`;
+
+  return (
+    <Modal open={open} onClose={onClose} title={report?.title ?? "Automation Report"} description="Plain-English status across your websites.">
+      <div className="modal-body" style={{ display: "grid", gap: 16 }}>
+        {loading && !report ? (
+          <Skeleton style={{ height: 160 }} />
+        ) : !report || report.rows.length === 0 ? (
+          <EmptyState icon={<Lu.BarChart size={22} />} title="No runs in this report yet" description="Run a routine first to see results and metrics here." />
+        ) : (
+          <>
+            <div style={{ display: "grid", gap: 10 }}>
+              <div style={{ display: "flex", height: 12, borderRadius: 999, overflow: "hidden", background: "var(--surface-2, rgba(128,128,128,0.16))" }} aria-label="Health distribution">
+                {c!.healthy > 0 && <div style={{ width: pct(c!.healthy), background: "#10b981" }} title={`Healthy: ${c!.healthy}`} />}
+                {c!.needsReview > 0 && <div style={{ width: pct(c!.needsReview), background: "#f59e0b" }} title={`Needs review: ${c!.needsReview}`} />}
+                {c!.issues > 0 && <div style={{ width: pct(c!.issues), background: "#ef4444" }} title={`Issues: ${c!.issues}`} />}
+                {c!.running > 0 && <div style={{ width: pct(c!.running), background: "#3b82f6" }} title={`Running: ${c!.running}`} />}
+                {c!.stopped > 0 && <div style={{ width: pct(c!.stopped), background: "#6b7280" }} title={`Stopped: ${c!.stopped}`} />}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 12.5 }}>
+                <span><b className="num" style={{ color: "#10b981" }}>{c!.healthy}</b> Healthy</span>
+                <span><b className="num" style={{ color: "#f59e0b" }}>{c!.needsReview}</b> Needs review</span>
+                <span><b className="num" style={{ color: "#ef4444" }}>{c!.issues}</b> Issues</span>
+                {c!.running > 0 && <span><b className="num" style={{ color: "#3b82f6" }}>{c!.running}</b> Running</span>}
+                <span><b className="num">{c!.changes}</b> Changes made</span>
+              </div>
+            </div>
+
+            <div className="table-wrap" style={{ maxHeight: 280, overflowY: "auto" }}>
+              <table className="table-v">
+                <thead><tr><th>Website</th><th>Status</th><th>Outcome</th><th></th></tr></thead>
+                <tbody>
+                  {report.rows.map((row) => (
+                    <tr key={`${row.taskId}-${row.siteId}`}>
+                      <td><b>{row.siteName}</b><div className="tpl-sub">{row.routineTitle}</div></td>
+                      <td><span className={cx("run-chip", row.state)}>{RUN_LABEL[row.state as RunState] ?? row.state}</span></td>
+                      <td style={{ fontSize: 13 }}>
+                        <div>{plain(row.summary).slice(0, 180)}</div>
+                        {row.issue && <div className="rt-err" style={{ marginTop: 2 }}>{humanizeError(row.issue).title || row.issue}</div>}
+                      </td>
+                      <td>{row.jobId && <a className="btn ghost sm" href={chatHref(row.siteId, row.jobId)}>Open</a>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {c!.approvals > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface-2, rgba(245,158,11,0.08))" }}>
+                <span style={{ fontSize: 13.5 }}><b>{c!.approvals}</b> fix{c!.approvals === 1 ? "" : "es"} waiting for your approval</span>
+                <button type="button" className="btn primary sm" disabled={approving} onClick={() => void approveAll()}>
+                  {approving ? "Approving…" : "Approve all"}
+                </button>
+              </div>
+            )}
+
+            <form onSubmit={askAutopilot} style={{ display: "flex", gap: 8 }}>
+              <input
+                className="input grow"
+                placeholder="Ask Autopilot to summarize or apply fixes (e.g. 'Apply all safe SEO & speed fixes')…"
+                value={askText}
+                onChange={(e) => setAskText(e.target.value)}
+              />
+              <button type="submit" className="btn primary sm" disabled={asking || !askText.trim()}>
+                {asking ? "Starting…" : "Ask Autopilot"}
+              </button>
+            </form>
+          </>
+        )}
+      </div>
+      <div className="modal-foot">
+        <button type="button" className="btn" onClick={onClose}>Close</button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Live trace & logs modal for a single site's routine run. */
+function LogsModal({ open, onClose, jobId, siteName }: {
+  open: boolean; onClose: () => void; jobId: string; siteName: string;
+}) {
+  const [events, setEvents] = useState<JobEvent[]>([]);
+  const [job, setJob] = useState<{ status?: string; result?: string; error?: string; siteId?: string } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.adminJob(jobId);
+      setJob(r.job);
+      setEvents(r.events ?? []);
+    } catch { /* ignore */ }
+  }, [jobId]);
+
+  useEffect(() => { if (open) void load(); }, [open, load]);
+  const liveRun = job?.status === "running" || job?.status === "queued";
+  usePoll(() => { void load(); }, liveRun ? 2_500 : 12_000, [liveRun, load]);
+
+  const timeline = useMemo(() => buildTimeline(events), [events]);
+
+  return (
+    <Modal open={open} onClose={onClose} title={`Live trace · ${siteName}`} description={`Session ${jobId}${job?.status ? ` · ${job.status}` : ""}`}>
+      <div className="modal-body" style={{ display: "grid", gap: 10, maxHeight: 420, overflowY: "auto" }}>
+        {timeline.length === 0 ? (
+          <p className="muted">Waiting for trace events…</p>
+        ) : (
+          timeline.map((item, idx) => (
+            <div key={idx} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", fontSize: 13 }}>
+              {item.kind === "tool" ? (
+                <div><b>{doingLabel(item.tool)}</b> <span className="mono muted">({item.tool})</span> · <span className="muted">{item.state}</span></div>
+              ) : item.kind === "assistant" ? (
+                <div style={{ whiteSpace: "pre-wrap" }}>{item.text}</div>
+              ) : (
+                <div className="muted">{item.kind}</div>
+              )}
+            </div>
+          ))
+        )}
+        {job?.error && <ErrorNote text={job.error} compact />}
+      </div>
+      <div className="modal-foot">
+        {job?.siteId && <a className="btn ghost" href={chatHref(job.siteId, jobId)}>Open full chat</a>}
+        <button type="button" className="btn primary" onClick={onClose}>Close</button>
+      </div>
+    </Modal>
   );
 }

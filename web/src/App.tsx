@@ -204,7 +204,7 @@ export default function App({ route }: { route: Route }) {
   useEffect(() => {
     const was = seenChanges.current; seenChanges.current = changeCount;
     if (was !== null && changeCount > was && !(tab === "changes" && !document.hidden && document.hasFocus()) && site)
-      notify({ section: "changes", title: changeCount === 1 ? "A change is ready to review" : `${changeCount} changes are ready to review`, body: site.name, url: linkTo(site.id, jobId || undefined, "changes") });
+      notify({ siteId: site.id, section: "changes", title: changeCount === 1 ? "A change is ready to review" : `${changeCount} changes are ready to review`, body: site.name, url: linkTo(site.id, jobId || undefined, "changes") });
   }, [changeCount]); // eslint-disable-line react-hooks/exhaustive-deps
   // The assistant deployed with its pass: tell the person, even when they are elsewhere.
   const deployedSeqs = useMemo(() => timeline.filter((t) => t.kind === "tool" && t.tool === "deploy_site" && t.ui?.deployed).map((t) => t.seq), [timeline]);
@@ -212,7 +212,7 @@ export default function App({ route }: { route: Route }) {
   useEffect(() => {
     const was = seenDeploys.current; seenDeploys.current = deployedSeqs.length;
     if (was !== null && deployedSeqs.length > was && site)
-      notify({ section: "changes", title: "The assistant deployed your changes", body: `${site.name}: they are live. It is in the release history.`, url: linkTo(site.id, jobId || undefined, "changes") });
+      notify({ siteId: site.id, section: "changes", title: "The assistant deployed your changes", body: `${site.name}: they are live. It is in the release history.`, url: linkTo(site.id, jobId || undefined, "changes") });
   }, [deployedSeqs.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const reloadKey = useMemo(() => writeCount(timeline) + events.filter((e) => e.type === "change_update").length, [timeline, events]);
   const browserFrames = useMemo<BrowserFrame[]>(() => events.filter((e) => e.type === "browser_frame" && typeof e.data.screenshotId === "string").map((e) => ({
@@ -260,31 +260,14 @@ export default function App({ route }: { route: Route }) {
   const healthData = useHealth(site, autoHealth && firstLook.current);
   const canInstall = useCanInstall();
 
-  // ---- notifications: what changed while the person looked elsewhere (notify.ts). Each section counts its own.
+  // ---- notifications: global session/cron/escalation alerts live in ShellContext; health & changes stay here.
   const linkTo = (siteId_: string, job?: string, tab_?: string) => `/?site=${siteId_}${job ? `&job=${job}` : ""}${tab_ ? `&tab=${tab_}&layout=split` : ""}`;
-  const seenStatus = useRef<Map<string, string> | null>(null);
-  useEffect(() => {
-    const prev = seenStatus.current;
-    const next = new Map(jobs.map((j) => [j.id, j.status] as const));
-    seenStatus.current = next;
-    if (!prev) return; // first load: what is already there is not news
-    for (const j of jobs) {
-      const was = prev.get(j.id);
-      if (!was || was === j.status) continue;
-      const name = titles[j.id] || j.prompt.split("\n")[0].slice(0, 60) || "A chat";
-      const looking = j.id === jobId && !document.hidden && document.hasFocus();
-      if (looking) continue; // the person is watching this chat
-      if (j.status === "completed") notify({ section: "chat", title: "Chat finished", body: name, url: linkTo(j.siteId, j.id), tone: "ok" });
-      else if (j.status === "failed") notify({ section: "chat", title: "Chat stopped with a problem", body: name, url: linkTo(j.siteId, j.id), tone: "error" });
-      else if (j.status === "waiting_approval") notify({ section: "chat", title: "Livecrafts needs your OK", body: name, url: linkTo(j.siteId, j.id), tone: "warn" });
-    }
-  }, [jobs]); // eslint-disable-line react-hooks/exhaustive-deps
   const wasTesting = useRef(false);
   useEffect(() => {
     const t = healthData.data.testing;
     if (wasTesting.current && !t && healthData.data.run && site) {
       const sc = (d: string) => healthData.data.run?.reports.find((r) => r.device === d)?.scores.performance ?? "–";
-      notify({ section: "health", title: "Speed test finished", body: `${site.name}: phone ${sc("mobile")}, desktop ${sc("desktop")}`, url: linkTo(site.id, jobId || undefined, "health"), tone: "ok" });
+      notify({ siteId: site.id, section: "health", title: "Speed test finished", body: `${site.name}: phone ${sc("mobile")}, desktop ${sc("desktop")}`, url: linkTo(site.id, jobId || undefined, "health"), tone: "ok" });
     }
     wasTesting.current = t;
   }, [healthData.data.testing]); // eslint-disable-line react-hooks/exhaustive-deps

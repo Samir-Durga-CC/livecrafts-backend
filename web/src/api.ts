@@ -1,6 +1,6 @@
 import type { FixStatus, SpeedRun, SpeedRunSummary } from "./speed";
 import type { PluginActionResult, PluginHistoryEntry, PluginJob, PluginList } from "./plugins";
-import type { AutopilotState, BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, Routine, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
+import type { AutopilotState, BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, Routine, RoutineReport, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
 
 const TOKEN_KEY = "lc_token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY) ?? "";
@@ -95,6 +95,12 @@ export const api = {
 
   // ---- autopilot (routines, escalations, digest, jira trigger)
   autopilot: () => request<AutopilotState>("GET", "/autopilot"),
+  autopilotReport: (routineId?: string) =>
+    request<RoutineReport>("GET", `/autopilot/report${routineId ? `?routineId=${encodeURIComponent(routineId)}` : ""}`),
+  autopilotApproveAll: (routineId?: string) =>
+    request<{ approved: number; errors: string[] }>("POST", "/autopilot/approve-all", routineId ? { routineId } : {}),
+  autopilotAsk: (b: { prompt: string; routineId?: string; siteIds?: string[] }) =>
+    request<BoardTask>("POST", "/autopilot/ask", b),
   createRoutine: (b: Partial<Routine>) => request<Routine>("POST", "/autopilot/routines", b),
   updateRoutine: (id: string, b: Partial<Routine>) => request<Routine>("PATCH", `/autopilot/routines/${id}`, b),
   deleteRoutine: (id: string) => request<{ ok: boolean }>("DELETE", `/autopilot/routines/${id}`),
