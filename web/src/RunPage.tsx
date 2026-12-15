@@ -9,7 +9,7 @@ import { EmptyState, PageHeader, Skeleton, Tip, confirmAction, cx, toast, usePol
 import { SiteGlyph } from "./components/shell/Shell";
 import { RunIcon } from "./AutopilotPage";
 import { Lu } from "./icons";
-import { replaceUrl, useRoute } from "./router";
+import { navigate, replaceUrl, useRoute } from "./router";
 import type { RunLogLine, RunSite, RunStep, RunView } from "./types";
 
 /**
@@ -18,7 +18,7 @@ import type { RunLogLine, RunSite, RunStep, RunView } from "./types";
  * Runs work in the background; nothing here is a chat. "Open as chat" is there for when you want to talk to the agent.
  */
 
-const STATE: Record<string, string> = { todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed", stopped: "Stopped" };
+const STATE: Record<string, string> = { todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed", stopped: "Paused" };
 const host = (url?: string) => (url ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "");
 const clock = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
@@ -33,12 +33,32 @@ export function span(ms: number) {
 const took = (from?: string, to?: string) => (from ? span((to ? Date.parse(to) : Date.now()) - Date.parse(from)) : "");
 /** The state a person cares about, from the session itself when it is newer than the board's last look. */
 const stateOf = (s: RunSite): RunSite["state"] =>
-  s.approvals.length ? "review"
+  // paused by a person: it keeps any change waiting for review until it is resumed
+  s.state === "stopped" || (s.jobStatus === "paused" && s.state !== "done" && s.state !== "failed") ? "stopped"
+    : s.approvals.length ? "review"
     : (s.jobStatus === "running" || s.jobStatus === "queued") && (s.state === "review" || s.state === "running") ? "running"
     : s.jobStatus === "completed" && (s.state === "review" || s.state === "running") ? "done"
     : s.jobStatus === "failed" && (s.state === "review" || s.state === "running") ? "failed"
     : s.state;
 const isLive = (s: RunSite) => { const st = stateOf(s); return st === "running" || st === "queued"; };
+
+/** How far a website's run is: its steps ticked off (a finished run is 100% whatever its list says). */
+function progressOf(s: RunSite) {
+  const total = s.steps.length;
+  const done = s.steps.filter((x) => x.status === "completed" || x.status === "cancelled").length;
+  const st = stateOf(s);
+  const pct = st === "done" ? 100 : total ? Math.round((done / total) * 100) : 0;
+  return { done: st === "done" && total ? total : done, total, pct };
+}
+
+/** A thin bar in the colour of the state: blue working, amber waiting for you, green done, red failed. */
+function RunBar({ pct, state, label }: { pct: number; state: string; label: string }) {
+  return (
+    <span className={cx("run-bar", state)} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      <span style={{ width: `${pct}%` }} />
+    </span>
+  );
+}
 
 export default function RunPage() {
   const shell = useShell();
@@ -70,7 +90,7 @@ export default function RunPage() {
     try { await p; toast.success(ok); } catch (e) { toast.error((e as Error).message); }
     void load(); shell.refreshJobs();
   };
-  const waiting = view?.sites.reduce((n, s) => n + s.approvals.length, 0) ?? 0;
+  const waiting = view?.sites.reduce((n, s) => n + (stateOf(s) === "stopped" ? 0 : s.approvals.length), 0) ?? 0; // a paused site keeps its review for later
   const running = view?.sites.filter(isLive).length ?? 0;
 
   if (error && !view) return (
@@ -86,6 +106,9 @@ export default function RunPage() {
     review: view.sites.filter((s) => s.approvals.length).length,
   } : null;
   const started = view?.sites.map((s) => s.startedAt).filter(Boolean).sort()[0] ?? view?.task.createdAt;
+  // the whole run: every website's share of its steps, averaged
+  const overall = view?.sites.length ? Math.round(view.sites.reduce((n, x) => n + progressOf(x).pct, 0) / view.sites.length) : 0;
+  const overallState = !view ? "running" : counts?.failed ? "failed" : counts?.review ? "review" : running ? "running" : overall === 100 ? "done" : "todo";
   const ended = view && !running ? view.sites.map((s) => s.finishedAt).filter(Boolean).sort().at(-1) : undefined;
 
   return (
@@ -108,12 +131,15 @@ export default function RunPage() {
               if (!(await confirmAction({ title: `Approve all ${waiting} change${waiting === 1 ? "" : "s"}?`, description: "Every change waiting in this run goes ahead on its website. Each one is kept in the site's history and can be reverted.", confirmLabel: "Approve all" }))) return;
               void after(api.autopilotApproveRun(taskId), "Approved; the run continues");
             }}><Lu.CircleCheck size={15} />Approve all <span className="num">{waiting}</span></button>}
-            {running > 0 && <button type="button" className="btn" onClick={async () => {
-              if (!(await confirmAction({ title: "Stop this run?", description: "Every website still running stops after its current step. What is done stays done.", confirmLabel: "Stop", destructive: true }))) return;
-              void after(api.stopTask(taskId), "Stopping");
-            }}><Lu.Square size={14} />Stop run</button>}
+            <RunControls view={view} taskId={taskId} after={after} />
           </>} />
 
+        {view && (
+          <div className="run-overall">
+            <RunBar pct={overall} state={overallState} label="Progress of the whole run" />
+            <span className="num">{overall}%</span>
+          </div>
+        )}
         {!view ? <div className="run-grid"><Skeleton className="run-jobs-skel" /><Skeleton className="run-detail-skel" /></div> : (
           <div className="run-grid">
             <nav className="run-jobs" aria-label="Websites in this run">
@@ -125,6 +151,7 @@ export default function RunPage() {
                     <span className={cx("run-job-ico", st)}><RunIcon state={st} /></span>
                     <span className="run-job-name"><b>{s.siteName}</b><small>{STATE[st] ?? st}{s.approvals.length ? <> · <span className="num">{s.approvals.length}</span> to review</> : null}</small></span>
                     <span className="run-job-time num">{s.startedAt ? took(s.startedAt, isLive(s) ? undefined : s.finishedAt) : ""}</span>
+                    <RunBar pct={progressOf(s).pct} state={st} label={`Progress on ${s.siteName}`} />
                   </button>
                 );
               })}
@@ -162,12 +189,28 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
         <span className={cx("run-chip", st)}><RunIcon state={st} />{STATE[st] ?? st}</span>
         <span className="grow" />
         {s.startedAt && <span className="run-site-time num">{clock(s.startedAt)}{s.finishedAt && !isLive(s) ? <> – {clock(s.finishedAt)}</> : null} · {took(s.startedAt, isLive(s) ? undefined : s.finishedAt)}</span>}
-        {isLive(s) && <button type="button" className="btn sm" onClick={() => void after(api.stopTask(taskId, { siteIds: [s.siteId] }), `Stopping ${s.siteName}`)}><Lu.Square size={13} />Stop</button>}
-        {(s.state === "failed" || s.state === "stopped") && <button type="button" className="btn sm" onClick={() => void after(api.startTask(taskId, { siteIds: [s.siteId] }), `Running ${s.siteName} again`)}><Lu.RefreshCw size={14} />Retry</button>}
+        <SiteControls s={s} taskId={taskId} after={after} />
         {chat && <Tip content="Talk to the agent about this run"><a className="btn ghost sm" href={chat}><Lu.MessageCircle size={14} />Open as chat</a></Tip>}
       </header>
 
-      {s.approvals.length > 0 && (
+      {(() => {
+        const p = progressOf(s);
+        const now = s.steps.findIndex((x) => x.status === "in_progress");
+        return (
+          <div className="run-site-prog">
+            <span className="num">
+              {st === "done" ? (p.total ? `All ${p.total} steps done` : "Done")
+                : p.total ? <>Step {now >= 0 ? now + 1 : Math.min(p.done + 1, p.total)} of {p.total}{now >= 0 ? `: ${s.steps[now].content}` : ""}</>
+                : st === "todo" || st === "queued" ? "Not started" : "Starting"}
+            </span>
+            <b className="num">{p.pct}%</b>
+          </div>
+        );
+      })()}
+
+      {st === "stopped" && <p className="run-paused"><Lu.Pause size={14} />Paused{s.approvals.length ? <> with <span className="num">{s.approvals.length}</span> change{s.approvals.length === 1 ? "" : "s"} waiting for review</> : null}. Press Resume to carry on from here.</p>}
+
+      {s.approvals.length > 0 && st !== "stopped" && (
         <div className="run-review" role="region" aria-label="Waiting for your review">
           <div className="run-review-head">
             <Lu.TriangleAlert size={16} />
@@ -264,4 +307,49 @@ function LogLine({ l }: { l: RunLogLine }) {
   if (l.kind === "error") return <div className="run-log-line is-bad">{t}<span className="run-log-mark" aria-hidden="true"><Lu.CircleAlert size={13} /></span><span className="run-log-what">{l.text}</span></div>;
   const words: Record<string, string> = { completed: "Finished", failed: "Stopped with an error", paused: "Paused", waiting_approval: "Waiting for review", stopped: "Stopped" };
   return <div className="run-log-line is-status">{t}<span className="run-log-mark" aria-hidden="true"><Lu.Activity size={13} /></span><span className="run-log-what">{words[l.text ?? ""] ?? l.text}{l.detail ? ` · ${l.detail}` : ""}</span></div>;
+}
+
+type After = (p: Promise<unknown>, ok: string) => Promise<void>;
+
+/**
+ * What can be done to one website's run. Pause keeps its session where it is (nothing is undone); Resume and Retry
+ * continue from that point; Run again starts a finished website from the beginning.
+ */
+function SiteControls({ s, taskId, after }: { s: RunSite; taskId: string; after: After }) {
+  const st = stateOf(s);
+  const one = { siteIds: [s.siteId] };
+  if (st === "running" || st === "queued" || (st === "review" && s.approvals.length))
+    return <button type="button" className="btn sm" onClick={() => void after(api.stopTask(taskId, one), `Pausing ${s.siteName}`)}><Lu.Pause size={13} />Pause</button>;
+  if (st === "stopped")
+    return <button type="button" className="btn primary sm" onClick={() => void after(api.startTask(taskId, one), `Resuming ${s.siteName}`)}><Lu.CirclePlay size={14} />Resume</button>;
+  if (st === "failed")
+    return <button type="button" className="btn primary sm" onClick={() => void after(api.startTask(taskId, one), `Retrying ${s.siteName}`)}><Lu.RefreshCw size={14} />Retry</button>;
+  if (st === "done")
+    return <button type="button" className="btn sm" onClick={() => void after(api.startTask(taskId, { ...one, again: true }), `Running ${s.siteName} again`)}><Lu.RefreshCw size={14} />Run again</button>;
+  if (st === "todo")
+    return <button type="button" className="btn primary sm" onClick={() => void after(api.startTask(taskId, one), `Starting ${s.siteName}`)}><Lu.CirclePlay size={14} />Start</button>;
+  return null;
+}
+
+/** The whole run: pause what is going, resume what was paused, retry what failed, or start the routine again. */
+function RunControls({ view, taskId, after }: { view: RunView; taskId: string; after: After }) {
+  const ids = (f: (s: RunSite) => boolean) => view.sites.filter(f).map((s) => s.siteId);
+  const live = ids((s) => { const st = stateOf(s); return st === "running" || st === "queued" || st === "review"; });
+  const paused = ids((s) => stateOf(s) === "stopped");
+  const failed = ids((s) => stateOf(s) === "failed");
+  const todo = ids((s) => stateOf(s) === "todo");
+  const finished = !live.length && !paused.length && !todo.length;
+  return <>
+    {live.length > 0 && <button type="button" className="btn" onClick={async () => {
+      if (!(await confirmAction({ title: "Pause this run?", description: "Every website stops after its current step and keeps its place. Nothing done is undone; press Resume to carry on, or leave it paused to stop here.", confirmLabel: "Pause" }))) return;
+      void after(api.stopTask(taskId, { siteIds: live }), "Pausing the run");
+    }}><Lu.Pause size={14} />Pause run</button>}
+    {paused.length > 0 && <button type="button" className="btn primary" onClick={() => void after(api.startTask(taskId, { siteIds: paused }), "Resuming")}><Lu.CirclePlay size={15} />Resume <span className="num">{paused.length}</span></button>}
+    {todo.length > 0 && <button type="button" className="btn primary" onClick={() => void after(api.startTask(taskId, { siteIds: todo }), "Starting")}><Lu.CirclePlay size={15} />Start <span className="num">{todo.length}</span></button>}
+    {failed.length > 0 && <button type="button" className="btn" onClick={() => void after(api.startTask(taskId, { siteIds: failed }), "Retrying the failed websites")}><Lu.RefreshCw size={14} />Retry failed <span className="num">{failed.length}</span></button>}
+    {finished && view.task.routineId && <button type="button" className="btn" onClick={async () => {
+      try { const t = await api.runRoutine(view.task.routineId!); toast.success("New run started"); navigate(`/runs/${encodeURIComponent(t.id)}`); }
+      catch (e) { toast.error((e as Error).message); }
+    }}><Lu.CirclePlay size={15} />Run routine again</button>}
+  </>;
 }

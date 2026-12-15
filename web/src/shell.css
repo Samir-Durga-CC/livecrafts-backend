@@ -731,3 +731,42 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 .hp-run-go { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 500; white-space: nowrap; }
 .hp-run:hover .hp-run-go { text-decoration: underline; }
 .hp-tile time.hp-meta { margin-top: 4px; }
+
+/* run progress: the whole run, each website, the chosen website */
+.run-bar { display: block; height: 6px; border-radius: 999px; background: var(--inset); overflow: hidden; }
+.run-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--info); transition: width var(--dur-slow) var(--ease-out); }
+.run-bar.done > span { background: var(--success); }
+.run-bar.review > span { background: var(--warning); }
+.run-bar.failed > span, .run-bar.stopped > span { background: var(--danger); }
+.run-bar.todo > span, .run-bar.queued > span { background: var(--fg-4); }
+.run-overall { display: flex; align-items: center; gap: 12px; margin: -8px 0 16px; }
+.run-overall .run-bar { flex: 1; height: 8px; }
+.run-overall .num { font-size: 13px; font-weight: 600; color: var(--fg-2); min-width: 40px; text-align: right; }
+.run-job .run-bar { grid-column: 2 / 4; height: 4px; margin-top: 2px; }
+.run-site-prog { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; font-size: 13px; color: var(--fg-2); }
+.run-site-prog > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-site-prog b { color: var(--fg); font-weight: 600; }
+.run-site-prog .run-bar { grid-column: 1 / -1; }
+
+/* the steps carry the progress as a vertical rail: a line through the step icons, filled green for the steps done,
+   blue into the step in progress, grey for what is still to come */
+.run-step { position: relative; }
+.run-step::before, .run-step::after { content: ""; position: absolute; left: 22px; width: 2px; z-index: 1; pointer-events: none; }
+.run-step::before { top: 0; bottom: 0; background: var(--line-strong); }
+.run-step:first-child::before { top: 21px; }
+.run-step:last-child::before { bottom: auto; height: 21px; }
+.run-step:only-child::before { display: none; }
+.run-step::after { top: 0; height: 0; transition: height var(--dur-slow) var(--ease-out); }
+.run-step.completed::after { height: 100%; background: var(--success); }
+.run-step.in_progress::after { height: 21px; background: var(--info); }
+.run-step:first-child::after { top: 21px; }
+.run-step:first-child.completed::after { height: calc(100% - 21px); }
+.run-step:first-child.in_progress::after { height: 0; }
+.run-step:last-child.completed::after { height: 21px; }
+.run-step-ico { position: relative; z-index: 2; height: 20px; border-radius: 50%; background: var(--surface); }
+.run-step-head:hover .run-step-ico { background: var(--hover); }
+.run-step .run-log { padding-left: 30px; }
+.run-step.completed .run-step-ico { color: var(--success); }
+.run-paused { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--inset); color: var(--fg-2); font-size: 13px; }
+.run-bar.stopped > span { background: var(--fg-3); }
+.run-job-ico.stopped { color: var(--fg-3); }
