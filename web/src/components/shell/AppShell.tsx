@@ -6,7 +6,7 @@ import type { AccountInfo } from "../../types";
 import { Sheet, UiRoot, cx, useMediaQuery, useTheme, type ThemePref } from "../ui";
 import { useShellMaybe } from "./ShellContext";
 
-export type NavKey = "dashboard" | "chats" | "chat" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library";
+export type NavKey = "dashboard" | "chats" | "chat" | "autopilot" | "team" | "support" | "tasks" | "admin" | "usage" | "library";
 type Me = { root: boolean; account: AccountInfo | null } | null;
 
 const NAV: Array<{ key: NavKey; href: string; label: string; icon: ReactNode; staff?: boolean; group?: "library" }> = [

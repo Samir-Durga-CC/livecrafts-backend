@@ -9,6 +9,7 @@ import UsagePage from "./UsagePage";
 import AdminPage from "./AdminPage";
 import TasksPage from "./TasksPage";
 import AutopilotPage from "./AutopilotPage";
+import TeamPage from "./TeamPage";
 import SupportPage from "./SupportPage";
 import { Shell } from "./components/shell/Shell";
 import { ShellProvider } from "./components/shell/ShellContext";
@@ -40,6 +41,7 @@ function page(route: Route): ReactNode {
     case "chat": return <App route={route} />;
     case "chats": return <ChatsPage />;
     case "autopilot": return <AutopilotPage />;
+    case "team": return <TeamPage />;
     case "support": return <SupportPage />;
     case "tasks": return <TasksPage />;
     case "admin": return <AdminPage />;

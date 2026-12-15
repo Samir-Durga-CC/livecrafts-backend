@@ -345,3 +345,12 @@ export interface AutopilotState {
   digest: AutopilotDigest;
   recent: BoardTask[];
 }
+
+export type TeamSender = "owner" | "antigravity" | "claude" | "codex" | "guest";
+export type TeamKind = "message" | "suggestion" | "decision";
+export interface TeamMessage {
+  id: string; seq: number; at: string; sender: TeamSender; name: string; role: "host" | "agent"; kind: TeamKind; text: string;
+}
+export interface TeamRoomState {
+  messages: TeamMessage[]; latestSeq: number; busy: TeamSender[]; workspace: string;
+}

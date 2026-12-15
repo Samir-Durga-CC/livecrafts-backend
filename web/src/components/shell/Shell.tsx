@@ -22,7 +22,7 @@ export function Mark({ size = 16 }: { size?: number }) {
 }
 
 const LABEL: Record<RouteKey, string> = {
-  dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", support: "Support", tasks: "Tasks",
+  dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", team: "AI Team", support: "Support", tasks: "Tasks",
   admin: "Admin", usage: "Usage", library: "Library",
 };
 
@@ -134,6 +134,7 @@ function Sidebar({ route, folded = false }: { route: Route; folded?: boolean }) 
   const main: NavLink[] = [
     { key: "dashboard", href: "/", label: "Websites", icon: <Lu.Monitor size={18} /> },
     { key: "autopilot", href: "/autopilot", label: "Automation", icon: <Lu.Sparkles size={18} />, badge: approvals, staff: true },
+    { key: "team", href: "/team", label: "AI Team", icon: <Lu.Bot size={18} />, staff: true },
     { key: "tasks", href: "/tasks", label: "Tasks", icon: <Lu.CalendarCheck size={18} />, staff: true },
     { key: "support", href: "/support", label: "Support", icon: <Lu.Headset size={18} />, badge: escalations, staff: true },
     { key: "library", href: "/library", label: "Library", icon: <Lu.Layers size={18} />, staff: true },

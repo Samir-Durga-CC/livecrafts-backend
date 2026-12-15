@@ -10,11 +10,12 @@ import { toast } from "./components/ui";
  *
  * Kept in localStorage (last 60), so a reload does not lose what happened while the person was away.
  */
-export type Section = "chat" | "autopilot" | "escalation" | "health" | "changes" | "browser";
+export type Section = "chat" | "autopilot" | "escalation" | "team" | "health" | "changes" | "browser";
 export const SECTION_LABEL: Record<Section, string> = {
   chat: "Chats",
   autopilot: "Automation",
   escalation: "Escalations",
+  team: "AI Team",
   health: "Health",
   changes: "Changes",
   browser: "Browser",

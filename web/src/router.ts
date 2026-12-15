@@ -6,12 +6,13 @@ import { useEffect, useState } from "react";
  * catches clicks on links to these pages and moves here instead. Anything else (API downloads, other origins, links
  * with a target, modifier-clicks) is left to the browser.
  */
-export type RouteKey = "dashboard" | "chat" | "chats" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library";
+export type RouteKey = "dashboard" | "chat" | "chats" | "autopilot" | "team" | "support" | "tasks" | "admin" | "usage" | "library";
 
 const PAGES: Array<[RegExp, RouteKey]> = [
   [/^\/chat\/?$/, "chat"],
   [/^\/chats\/?$/, "chats"],
   [/^\/autopilot\/?$/, "autopilot"],
+  [/^\/team\/?$/, "team"],
   [/^\/support\/?$/, "support"],
   [/^\/tasks\/?$/, "tasks"],
   [/^\/admin\/?$/, "admin"],
