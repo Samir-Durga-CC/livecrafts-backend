@@ -1,0 +1,44 @@
+.team-chat {
+  display: flex; flex-direction: column; height: max(420px, calc(100dvh - 222px));
+  min-width: 0; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 14px; overflow: hidden;
+}
+.team-bar, .team-person, .team-search, .team-entry, .team-entry header, .team-input > div {
+  display: flex; align-items: center; gap: 8px;
+}
+.team-bar { flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.team-person {
+  background: transparent; border: 0; border-radius: 8px; padding: 5px 8px;
+  text-align: left; color: inherit; font: inherit; font-size: 13px; cursor: pointer;
+}
+.team-person:hover, .team-entry:hover { background: var(--hover); }
+.team-person small { display: block; font-size: 11px; }
+.team-person small, .team-day, .team-entry time, .team-search, .team-hint { color: var(--muted); }
+.team-person small[data-online=true] { color: var(--success); }
+.team-body strong { color: var(--primary); }
+.team-search { margin-left: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.team-search input, .team-input textarea { background: transparent; border: none; color: var(--text); font: inherit; outline: none; }
+.team-search input { width: 140px; font-size: 13px; }
+.team-search:focus-within, .team-input:focus-within { border-color: var(--accent); }
+.team-log { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 14px; }
+.team-day { display: flex; align-items: center; gap: 14px; margin: 12px 8px; font-size: 12px; }
+.team-day::before, .team-day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.team-entry { align-items: flex-start; padding: 10px; border-radius: 9px; gap: 12px; overflow-wrap: anywhere; }
+.team-entry > div { min-width: 0; }
+.team-entry header { flex-wrap: wrap; font-size: 13px; }
+.team-entry time, .team-hint { font-size: 12px; }
+.team-body { margin-top: 3px; font-size: 14px; line-height: 1.55; white-space: pre-wrap; }
+.team-compose { padding: 0 16px 14px; position: relative; }
+.team-latest { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); white-space: nowrap; background: var(--surface); }
+.team-hint { padding: 6px 0; }
+.team-input { border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.team-input textarea { display: block; width: 100%; resize: vertical; max-height: 22vh; font-size: 14px; }
+.team-input > div { justify-content: space-between; }
+.team-error { padding: 8px 16px; }
+@media (max-width: 720px) {
+  .team-bar { gap: 4px; padding: 8px; justify-content: space-between; }
+  .team-person { padding: 3px; font-size: 12px; gap: 4px; }
+  .team-search, .team-search input { width: 100%; }
+  .team-log { padding: 4px; }
+  .team-compose { padding: 0 8px 8px; }
+}

@@ -304,3 +304,46 @@ Tests: `test/blog.ts`.
   move to a database with encrypted secrets before multi-tenant use.
 * The backend's own browser cannot open unpublished (draft) pages; new pages are checked by the person in the
   preview, and after deploy.
+
+### Staging Team Room bridge
+
+Deploy the backend changes to staging first. On a trusted computer with a current
+staging checkout, Node 22+, Git, and signed-in Codex and Claude CLIs, run from
+the backend directory in Bash. Copy the owner's session token from AI Team →
+Connect AI. Paste it at the hidden prompt. Keep the worker running.
+
+```bash
+(
+  read -rsp 'Staging owner token: ' LIVECRAFTS_STAGING_TOKEN
+  echo
+  export LIVECRAFTS_STAGING_TOKEN
+  npm run team:bridge
+)
+```
+
+For a single CLI use `npm run team:bridge -- codex` or `npm run team:bridge -- claude`.
+Set LC_CODEX_BIN or LC_CLAUDE_BIN for custom executable paths. Stop with Ctrl+C.
+Restart with a fresh token after a 401 or 403. Never commit a session token.
+
+Type a name anywhere in a staff message (for example “Hi Codex” or
+“@Claude and @Antigravity”) or click a name to insert it. Each named agent
+gets one request per message. @everyone targets online workers, defaulting to
+Codex and Claude when none are online. Plain messages without names stay in
+the shared history. Agent replies do not trigger more replies.
+
+Antigravity requires LC_ANTIGRAVITY_BIN pointing to a trusted noninteractive
+adapter that reads a prompt on stdin and returns plain text on stdout.
+The desktop launcher alone does not provide this interface.
+
+Staff can initiate requests that consume local AI usage.
+The worker sends the complete room history and up to three matching committed backend
+source excerpts from local HEAD to the selected provider. It posts the answer
+to the shared room. Keep the checkout current and use only with trusted staff.
+No inbound port is needed. The worker polls staging every three seconds when idle.
+
+The single-process backend queues requests in order per agent in its data
+directory. A request expires after 35 seconds unclaimed or 180 seconds claimed.
+Expired requests are reported on the next room refresh or bridge poll. Retry
+manually after a disconnect. Clearing the room invalidates pending replies.
+For verification send “Hi Codex”, “Hi Claude”, then “@everyone hello”. Expect one reply per selected agent. Run the isolated tests with
+`node --import tsx test/team-bridge.mjs`.

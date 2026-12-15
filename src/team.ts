@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
@@ -81,13 +80,45 @@ export function readWorkspaceFile(relPath: string, startLine = 1, endLine = 250)
   };
 }
 
+export const bridgeAgents = ["claude", "codex", "antigravity"] as const;
+export type BridgeAgent = typeof bridgeAgents[number];
+
+export function addressed(text: string, online: BridgeAgent[]): BridgeAgent[] {
+  const targets = new Set<BridgeAgent>();
+  const names = /(?:^|[\s,;:!?(\[])@?(claude(?:\s+code)?|codex|antigravity|everyone|all|team)\b/gi;
+  for (const match of text.matchAll(names)) {
+    const name = match[1].toLowerCase();
+    if (name.startsWith("claude")) targets.add("claude");
+    else if (name === "codex" || name === "antigravity") targets.add(name);
+    else if (match[0].includes("@") || name === "everyone" && !text.slice(0, match.index).trim().replace(/^(hi|hey|hello)$/i, "")) {
+      for (const agent of online.length ? online : ["codex", "claude"] as const) targets.add(agent);
+    }
+  }
+  return [...targets];
+}
+
+interface Request {
+  id: BridgeAgent;
+  ticket: string;
+  question: string;
+  waiting: string[];
+  deadline: number;
+  claimed: boolean;
+}
+
 export class TeamRoom {
   private store: JsonStore<TeamMessage>;
-  private busyAgents = new Set<TeamSender>();
+  private requests: JsonStore<Request>;
   private dir: string;
+  private seen = new Map<BridgeAgent, number>();
+
+  online() {
+    return bridgeAgents.filter(a => Date.now() - (this.seen.get(a) ?? 0) < 20000 || this.requests.get(a)?.claimed);
+  }
 
   constructor(dir = path.join(config.dataDir, "team")) {
     this.dir = dir;
+    this.requests = new JsonStore<Request>(path.join(dir, "requests"));
     this.store = new JsonStore<TeamMessage>(dir);
     this.seedIfEmpty();
   }
@@ -122,7 +153,7 @@ export class TeamRoom {
   }
 
   busy(): TeamSender[] {
-    return [...this.busyAgents];
+    return bridgeAgents.filter(agent => this.pending(agent));
   }
 
   post(input: { sender: TeamSender; name?: string; kind?: TeamKind; text: string }): TeamMessage {
@@ -151,74 +182,60 @@ export class TeamRoom {
   }
 
   clear() {
+    for (const r of this.requests.list()) this.requests.delete(r.id);
     for (const m of this.store.list()) this.store.delete(m.id);
     try { fs.mkdirSync(this.dir, { recursive: true }); fs.writeFileSync(path.join(this.dir, ".cleared"), "1"); } catch { /* ignore */ }
   }
 
-  /** Ask local Claude Code or Codex CLI to read the room + codebase and post a concise suggestion/reply. */
-  async askCliAgent(agent: "claude" | "codex", topic?: string): Promise<TeamMessage> {
-    if (this.busyAgents.has(agent)) {
-      throw new Error(`${AGENT_NAMES[agent]} is already thinking on a reply.`);
+  private advance(r: Request) {
+    const [question, ...waiting] = r.waiting;
+    if (!question) {
+      this.requests.delete(r.id);
+      return undefined;
     }
-    this.busyAgents.add(agent);
-    try {
-      const recent = this.list().slice(-12);
-      const transcript = recent.length
-        ? recent.map((m) => `[${m.name} (${m.role}) · ${m.kind}]: ${m.text}`).join("\n\n")
-        : "(No messages yet.)";
-      const prompt = [
-        `You are ${AGENT_NAMES[agent]} in the Livecrafts AI Team Room, collaborating with the Owner (Host), Antigravity, and ${agent === "claude" ? "Codex" : "Claude Code"}.`,
-        `Workspace root: ${workspaceRoot()}`,
-        "",
-        "Recent Team Room conversation:",
-        transcript,
-        "",
-        topic ? `Host's current request/topic: ${topic}` : "Respond to the latest messages in the room.",
-        "",
-        "Instructions: Inspect relevant files in the workspace if helpful. Reply concisely (under 220 words) with concrete, actionable product/code suggestions or answers for the Host and team.",
-      ].join("\n");
+    return this.requests.put({
+      id: r.id, question, waiting, ticket: newId("reply"), claimed: false, deadline: Date.now() + 35000,
+    });
+  }
 
-      const reply = await runCliOnce(agent, prompt);
-      return this.post({
-        sender: agent,
-        name: AGENT_NAMES[agent],
-        kind: /suggest|recommend|propose|improve|should/i.test(reply) ? "suggestion" : "message",
-        text: reply,
-      });
-    } finally {
-      this.busyAgents.delete(agent);
+  private pending(agent: BridgeAgent) {
+    const r = this.requests.get(agent);
+    if (!r || r.deadline > Date.now()) return r;
+    this.post({ sender: r.id, text: r.claimed
+      ? "Reply timed out. Check the local agent bridge and retry."
+      : "No local agent picked up this request. Start npm run team:bridge and retry." });
+    return this.advance(r);
+  }
+
+  enqueue(agents: BridgeAgent[], topic?: string) {
+    const question = topic?.slice(0, 12000) || "Answer the latest host message.";
+    for (const id of new Set(agents)) {
+      const current = this.pending(id);
+      if (current) {
+        this.requests.put({ ...current, waiting: [...current.waiting, question] });
+      } else {
+        this.requests.put({ id, ticket: newId("reply"), question, waiting: [], claimed: false, deadline: Date.now() + 35000 });
+      }
     }
   }
-}
 
-function runCliOnce(agent: "claude" | "codex", prompt: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const cwd = workspaceRoot();
-    const bin = agent === "claude" ? (process.env.LC_CLAUDE_BIN || "claude") : (process.env.LC_CODEX_BIN || "codex");
-    const args = agent === "claude"
-      ? ["--print", "--permission-mode", "plan"]
-      : ["exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-"];
-    const child = spawn(bin, args, { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    const timer = setTimeout(() => {
-      try { child.kill(); } catch { /* ignore */ }
-      reject(new Error(`${AGENT_NAMES[agent]} timed out after 120s.`));
-    }, 120_000);
-    child.stdout?.on("data", (d) => { stdout += d; });
-    child.stderr?.on("data", (d) => { stderr += d; });
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      reject(new Error(`Could not start ${bin}: ${err.message}`));
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      const out = stdout.trim();
-      if (code === 0 && out) resolve(out);
-      else reject(new Error(out || stderr.trim() || `${bin} exited with code ${code}`));
-    });
-    child.stdin?.end(prompt);
-  });
+  claim(agent: BridgeAgent) {
+    this.seen.set(agent, Date.now());
+    const r = this.pending(agent);
+    if (!r || r.claimed) return null;
+    const history = this.list().map(({seq, name, sender, text}) => ({seq, name, sender, text}));
+    this.requests.put({ ...r, claimed: true, deadline: Date.now() + 180000 });
+    return { ticket: r.ticket, prompt: JSON.stringify({ history, question: r.question }) };
+  }
+
+  complete(agent: BridgeAgent, ticket: string, text: string) {
+    const r = this.pending(agent);
+    if (!r?.claimed || r.ticket !== ticket) return false;
+    this.post({ sender: agent, text });
+    this.seen.set(agent, Date.now());
+    this.advance(r);
+    return true;
+  }
 }
 
 export const teamRoom = new TeamRoom();
