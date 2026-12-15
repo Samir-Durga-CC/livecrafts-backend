@@ -1,5 +1,5 @@
 /** Autopilot: schedule, digest, multi-task routines, report, and escalations. */
-import { autonomyBrief, buildDigest, buildRoutineReport, nextRun, needsYou, routineKindsOf } from "../src/autopilot.js";
+import { autonomyBrief, buildDigest, buildRoutineReport, KINDS, nextRun, needsYou, routineKindsOf, SPEED_GUARD } from "../src/autopilot.js";
 import { formatJiraWorklog } from "../src/board.js";
 let failed = 0;
 const ok = (c: unknown, w: string) => { console.log(`  ${c ? "ok " : "FAIL"} ${w}`); if (!c) failed++; };
@@ -23,5 +23,12 @@ const ab = autonomyBrief("auto-safe", kinds);
 ok(ab.includes("minor and patch plugin updates") && ab.includes("image optimisation"), "autonomyBrief merges safe fixes across tasks");
 const rep = buildRoutineReport([task], (id) => `Site ${id.toUpperCase()}`);
 ok(rep.counts.healthy === 1 && rep.counts.needsReview === 1 && rep.counts.issues === 1 && rep.counts.approvals === 2 && rep.rows.length === 3, "buildRoutineReport counts and rows");
+
+// Health and speed routines work through the Health tab and undo a fix that made the site slower
+for (const k of ["health-fix", "speed"] as const) {
+  const b = KINDS[k].brief;
+  ok(b.includes("health_cycle") && b.includes("mark_finding") && b.includes(SPEED_GUARD), `${k} brief uses the Health tab and the speed guard`);
+}
+ok(/LOWER/.test(SPEED_GUARD) && SPEED_GUARD.includes("revert_change") && SPEED_GUARD.includes("pagespeed_compare"), "speed guard examines and rolls back");
 
 console.log(failed ? `\n${failed} FAILED` : "\nall autopilot checks passed"); process.exit(failed ? 1 : 0);

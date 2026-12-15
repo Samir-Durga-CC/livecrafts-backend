@@ -47,13 +47,24 @@ export interface Routine {
 export const routineKindsOf = (r: Pick<Routine, "kind" | "kinds">): RoutineKind[] =>
   r.kinds?.length ? r.kinds : [r.kind];
 
+/**
+ * A fix must not make the site slower. After the recheck, a lower score is examined and undone, not just reported.
+ */
+export const SPEED_GUARD = "SPEED GUARD: if the recheck's phone or desktop score is more than 3 points LOWER than the before, do not leave it: " +
+  "examine why with pagespeed_compare (which metric got worse, which of your changes it points to), roll back the change that caused it " +
+  "(revert_change, or the plugin rollback), run health_cycle 'recheck' again, and report 'rolled back <change>: score fell from <before> to <after>'. " +
+  "If you cannot tell which change caused it, roll back this run's changes one at a time, newest first, rechecking after each.";
+
 export const KINDS: Record<RoutineKind, { label: string; brief: string; safe: string[] }> = {
   "health-fix": { label: "Health check + fix", safe: ["image optimisation", "page cache", "lazy loading"],
-    brief: "1) Run a health check of the site (errors, speed, broken links, forms, SSL, outdated plugins) and list all fix suggestions. 2) Fix every issue within your capability and verify each fix. 3) Re-run the health check afterwards to confirm the site is clean before finishing. 4) If anything is beyond your capability or unsafe, stop on that item and state what failed, what you tried, and what needs support." },
+    brief: "Work through the Health tab, so the person sees every step there: 1) health_cycle step 'check' - speed (phone + desktop), plugins and the findings; keep its reportId as the BEFORE. " +
+      "2) For each finding you can fix safely, in order of impact: mark_finding 'progress' first, then fix it (drafts or approval as the autonomy below says), verify it, then mark_finding 'fixed'. " +
+      "Leave a finding you cannot fix untouched and say why. 3) health_cycle step 'recheck' with the beforeReportId. " +
+      SPEED_GUARD + " 4) If anything is beyond your capability or unsafe, stop on that item and state what failed, what you tried, and what needs support." },
   "plugin-updates": { label: "Plugin updates", safe: ["minor and patch plugin updates"],
     brief: "Update plugins one at a time, smallest updates first. After each update check the pages and forms; if anything breaks, roll that update back and note the plugin and version." },
   speed: { label: "Speed check", safe: ["image optimisation", "page cache", "deferring scripts"],
-    brief: "Measure mobile PageSpeed (median of 3), fix the biggest causes, measure again and report before → after." },
+    brief: "health_cycle step 'check' (the BEFORE, shown on the Health tab), fix the biggest speed findings one at a time with mark_finding 'progress' then 'fixed', then health_cycle step 'recheck' and report before → after. " + SPEED_GUARD },
   "vuln-scan": { label: "Security scan", safe: ["updating a plugin with a published security fix (minor/patch)"],
     brief: "Compare the installed WordPress core, plugins and theme with known vulnerabilities. Update where a fixed version exists; report what has no fix yet." },
   "broken-links": { label: "Broken links", safe: [],
