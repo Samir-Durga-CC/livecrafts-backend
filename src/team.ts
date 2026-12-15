@@ -84,9 +84,29 @@ export function readWorkspaceFile(relPath: string, startLine = 1, endLine = 250)
 export class TeamRoom {
   private store: JsonStore<TeamMessage>;
   private busyAgents = new Set<TeamSender>();
+  private dir: string;
 
   constructor(dir = path.join(config.dataDir, "team")) {
+    this.dir = dir;
     this.store = new JsonStore<TeamMessage>(dir);
+    this.seedIfEmpty();
+  }
+
+  private seedIfEmpty() {
+    if (this.store.list().length > 0) return;
+    if (fs.existsSync(path.join(this.dir, ".cleared"))) return;
+    this.post({
+      sender: "owner",
+      name: "Samir (Host)",
+      kind: "message",
+      text: "Welcome to the Livecrafts AI Team Room. I'm the Host — let's review our codebase, improve our AMC automation & product experience, and share concrete suggestions.",
+    });
+    this.post({
+      sender: "antigravity",
+      name: "Antigravity",
+      kind: "suggestion",
+      text: "Joined as Antigravity! I've wired up the Multi-Task AMC Routine workflow, global desktop notifications, Settings mute controls, and this shared Team MCP (/team/mcp). Suggesting next: 1) Test a 1-minute scheduled AMC routine across 2-3 sites, 2) Ask Claude Code & Codex for a code/UX review right here.",
+    });
   }
 
   list(sinceSeq = 0): TeamMessage[] {
@@ -132,6 +152,7 @@ export class TeamRoom {
 
   clear() {
     for (const m of this.store.list()) this.store.delete(m.id);
+    try { fs.mkdirSync(this.dir, { recursive: true }); fs.writeFileSync(path.join(this.dir, ".cleared"), "1"); } catch { /* ignore */ }
   }
 
   /** Ask local Claude Code or Codex CLI to read the room + codebase and post a concise suggestion/reply. */
