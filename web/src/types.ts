@@ -70,7 +70,14 @@ export interface AssistantInfo { botName?: string; welcome?: string; instruction
 
 export interface DiffData { label: string; language: string; before: string; after: string }
 
+/** A session started by the task board for one site of a task; `routineId` = an Automation routine run. */
+export interface JobOrigin { kind: "automation" | "board"; taskId: string; taskKey: string; routineId?: string; title: string }
+/** An Automation run session: it lives on its run's page, not in Chat history. */
+export const isRun = (j: { origin?: JobOrigin | null }) => j.origin?.kind === "automation";
+
 export interface JobSummary {
+  /** Set when the task board started it (see JobOrigin). */
+  origin?: JobOrigin | null;
   id: string; siteId: string; /** Always set: the site's own project when the session named none. */ projectId: string; prompt: string; title?: string; status: JobStatus; pending: Pending[];
   result?: string; error?: string; createdAt: string; updatedAt: string; lastEventSeq: number; changes?: ChangeRecord[];
   approvalMode?: ApprovalMode; model?: string | null; requestSeq?: number;
@@ -80,7 +87,8 @@ export interface JobSummary {
   plan?: (JobPlanView & { requestId: number; updatedAt: string }) | null;
   /** When the current run started; what it is doing this moment (the tool still running). */
   runStartedAt?: string | null;
-  activity?: { tool: string; since: string } | null;
+  /** What a busy session is doing this moment, and on what (a plugin, a page…). */
+  activity?: { tool: string; detail?: string; since: string } | null;
   usage?: { input: number; output: number; calls: number } | null;
 }
 
@@ -353,4 +361,25 @@ export interface TeamMessage {
 }
 export interface TeamRoomState {
   messages: TeamMessage[]; latestSeq: number; busy: TeamSender[]; workspace: string;
+}
+
+/** One Automation run as its page shows it (GET /autopilot/runs/:taskId; built in src/runView.ts). */
+export interface RunStep { content: string; status: PlanItemStatus | string; startedAt?: string; endedAt?: string }
+export interface RunLogLine {
+  ts: string; seq: number;
+  kind: "tool" | "text" | "approval" | "answer" | "status" | "error";
+  tool?: string; detail?: string; ok?: boolean; running?: boolean; ms?: number; text?: string;
+}
+export interface RunSite {
+  siteId: string; siteName: string; siteUrl?: string;
+  state: RunState; jobId?: string; jobStatus?: string;
+  startedAt?: string; finishedAt?: string; attempts: number;
+  changes: number; error?: string; result?: string;
+  steps: RunStep[]; log: RunLogLine[];
+  approvals: Array<{ approvalId: string; toolCallId: string; toolName: string; input: unknown; current?: unknown; seq?: number }>;
+  activity?: { tool: string; detail?: string; since: string } | null;
+}
+export interface RunView {
+  task: { id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string };
+  sites: RunSite[];
 }

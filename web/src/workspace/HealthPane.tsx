@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { Icon } from "../icons";
+import { Icon, Lu } from "../icons";
+import { runHref } from "../router";
+import { doingLabel } from "../components/Messages";
 import { Badge, Skeleton, confirmAction, cx, toast } from "../components/ui";
 import { PHASE_TEXT, updatable, type PluginInfo, type PluginList } from "../plugins";
 import { RATING_LABEL, reportHtml, savingsLabel, scoreTone, whenLabel, type SpeedFix, type SpeedReport, type SpeedRun, type SpeedRunSummary } from "../speed";
 import { CycleStrip, HistoryTable, Kpi, SpeedChart, pointsOf } from "./HealthViz";
-import type { Site, SiteStatus } from "../types";
+import type { JobSummary, Site, SiteStatus } from "../types";
 import { healthFindings, type Finding } from "../../../src/shared/healthFindings";
 
 /** One finding the person can act on - the same list the agent's site_health returns (src/shared/healthFindings.ts). */
@@ -126,13 +128,30 @@ export const CYCLE_PROMPT = "Run the full site health cycle with health_cycle: c
  * they cost, the plugins waiting for an update, Core Web Vitals and what the site is built with. Every finding has a
  * button that hands it to the assistant; the assistant reads the same summary with every message.
  */
-export function HealthPane({ site, health, onAsk, busy }: {
+export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
   site?: Site;
   health: ReturnType<typeof useHealth>;
   onAsk: (prompt: string) => void;
   busy: boolean;
+  /** An Automation run working on this site right now: Health follows it instead of looking idle. */
+  run?: JobSummary;
 }) {
   const { data: d, loading, reload, testSpeed, mark } = health;
+  const runLive = !!run && (run.status === "running" || run.status === "queued");
+  const runAsks = run?.status === "waiting_approval";
+  const busy = chatBusy || runLive || runAsks;
+  const act = runLive ? run!.activity : null;
+  const pluginTool = act && /(^|_)(update|rollback|install|activate|deactivate)_plugin$/.test(act.tool.replace(/^livecraft_/, "")) ? act : null;
+  const runPlan = run?.plan?.items ?? [];
+  const runStep = runPlan.findIndex((i) => i.status === "in_progress");
+  // when the run finishes a tool that changes plugins or speed, read them again so this page shows the new state
+  const lastTool = useRef("");
+  useEffect(() => {
+    const key = act ? `${act.tool}|${act.detail ?? ""}` : "";
+    if (lastTool.current && lastTool.current !== key && /plugin|pagespeed|health/.test(lastTool.current)) void reload();
+    lastTool.current = key;
+  }, [act?.tool, act?.detail]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (run && !runLive && !runAsks) void reload(); }, [run?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   const fix = (s: Suggestion) => { void mark(s, "progress"); onAsk(s.prompt); };
   const [updating, setUpdating] = useState<string>("");
   const suggestions = useMemo(() => suggestionsOf(d), [d]);
@@ -184,7 +203,22 @@ export function HealthPane({ site, health, onAsk, busy }: {
         </div>
       </header>
 
-      <CycleStrip data={d} suggestions={suggestions.length} outdated={old.length} busy={busy} />
+      {(runLive || runAsks) && run?.origin && (
+        <a className={cx("hp-run", runAsks && "asks")} href={runHref(run.origin.taskId, run.siteId)}>
+          {runAsks ? <Icon.Alert size={15} /> : <span className="spin" aria-hidden="true" />}
+          <span className="grow">
+            <b>{runAsks ? `${run.origin.title} is waiting for your review` : `${run.origin.title} is working on this site`}</b>
+            <small>
+              {runAsks ? `${run.pending.length || 1} change${run.pending.length === 1 ? "" : "s"} to approve before it continues`
+                : <>{runStep >= 0 ? <span className="num">Step {runStep + 1} of {runPlan.length}: {runPlan[runStep].content}</span> : "Starting"}{act ? <> · {doingLabel(act.tool)}{act.detail ? ` ${act.detail}` : ""}</> : null}</>}
+            </small>
+          </span>
+          <span className="hp-run-go">{runAsks ? "Review" : "View run"}<Lu.ArrowRight size={14} /></span>
+        </a>
+      )}
+
+      <CycleStrip data={d} suggestions={suggestions.length} outdated={old.length} busy={busy}
+        fixing={runLive ? (act ? `${doingLabel(act.tool)}${act.detail ? ` ${act.detail}` : ""}` : "Automation is working") : runAsks ? "Waiting for your review" : undefined} />
 
       <section className="hp-strip" aria-label="Summary">
         {loading && !d.checkedAt ? Array.from({ length: 4 }, (_, i) => <div key={i} className="hp-tile"><Skeleton style={{ width: "60%" }} /><Skeleton style={{ height: 26, width: "40%" }} /></div>) : (
@@ -277,7 +311,9 @@ export function HealthPane({ site, health, onAsk, busy }: {
                 <span role="cell" className="mono num">{p.version} → {p.update!.version}</span>
                 <span role="cell">{p.update!.compatible ? <Badge tone="outline">Compatible</Badge> : <Badge tone="warning"><Icon.Alert size={12} />Not marked compatible</Badge>}</span>
                 <span role="cell" className="hp-act">
-                  {updatable(p) && d.plugins!.canModify
+                  {pluginTool && (pluginTool.detail === p.plugin || pluginTool.detail === p.plugin.split("/")[0] || pluginTool.detail === p.name)
+                    ? <Badge tone="info"><span className="spin" />Updating</Badge>
+                    : updatable(p) && d.plugins!.canModify
                     ? <button type="button" className="btn sm" disabled={!!updating} onClick={() => void updateOne(p)}>{updating === p.plugin ? <><span className="spin" />Updating</> : "Update"}</button>
                     : <span className="hp-meta">{d.plugins!.blocked || "Update in wp-admin"}</span>}
                 </span>

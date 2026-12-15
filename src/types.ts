@@ -81,11 +81,18 @@ export interface JobPlan {
   source: "agent" | "opencode";
 }
 
+export interface JobOrigin { kind: "automation" | "board"; taskId: string; taskKey: string; routineId?: string; title: string }
+
 export interface Job {
   id: string;
   siteId: string;
   /** The project this session belongs to (projects.ts); unset = the site's default project. */
   projectId?: string;
+  /**
+   * Started by the task board for one site of a task (an Automation routine run when `routineId` is set), not by a
+   * person typing: the app shows it on the run's page instead of in Chat history.
+   */
+  origin?: JobOrigin;
   /** The Livecrafts account that sent the latest request (its usage, limits and instructions apply). */
   accountId?: string;
   accountName?: string;

@@ -109,12 +109,18 @@ menu opened inside a dialog lands on top of it, and its Cancel doesn't close the
 - **Routes are client-side** (`src/router.ts`): `/` is the Websites dashboard, `/` with chat params (`site`, `job`,
   `layout`…) or `/chat` is the chat, `/chats`, `/autopilot`, `/support`, `/tasks`, `/admin`, `/model-usage`,
   `/library` (tabs Templates, Components, Section usage: `?tab=components|sections`; `/templates` and
-  `/section-usage` open their tab). Plain `<a href>` links to these are caught and switch pages without a reload;
+  `/section-usage` open their tab), `/runs/<taskId>?site=` (one Automation run). Plain `<a href>` links to these are caught and switch pages without a reload;
   `navigate(url)` does it from code. `?embed=1` loads the widget and `/components` the gallery, both outside the shell.
 - A page renders `<AppShell active="…"><div className="page route-enter">…</div></AppShell>`: inside the shell that
   is only the scrolling area (`.app-scroll`); `.page.wide` for boards that need the full width. A page's own title
   and actions go in the top bar with `<HeaderSlot side="left|right">` (the chat puts its site switcher, title and
   actions there). Keep the address in step with `replaceUrl()`, not `history.replaceState`.
+- **Automation runs are not chats.** A session the task board starts carries `origin` (`isRun(j)` in `types.ts` for
+  Automation): it stays out of Chat history, the Chats page, the chat's background strip and the dashboard's chat
+  approvals, and every link to it goes to its run page (`runHref()` in `router.ts`). `RunPage.tsx` reads like a CI run:
+  websites on the left, then for one site its review panel (the chat's own approval card), steps with times, each
+  step's log, the report. "Open as chat" is the only way into the session. Health follows a run on its site (a bar,
+  the plugin it is updating, a reload when it finishes).
 - **A report bar ends a page that sums something up** (`components/ReportBar.tsx`: Websites, Library tabs, Settings'
   WordPress sites, Automation): one sentence of real figures from the page's own data and at most two actions. No
   data, no bar.

@@ -22,6 +22,7 @@ import { replaceUrl, type Route } from "./router";
 import { markRead, notify } from "./notify";
 import { installApp, isInstalled, toggleFullscreen, useCanInstall } from "./install";
 import type { ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, SubagentRun, TerminalEntry } from "./types";
+import { isRun } from "./types";
 import { WRITE_TOOLS, groupRequests, prefs, titleOf, writeCount, type RequestGroup } from "./util";
 import { BrowserPane } from "./workspace/BrowserPane";
 import { PreviewPane } from "./workspace/PreviewPane";
@@ -69,7 +70,10 @@ export default function App({ route }: { route: Route }) {
   const [pick, setPick] = useState<string>(() => localStorage.getItem("lc_model") ?? "");
   const [baseLedger, setBaseLedger] = useState<ChangeRecord[]>([]);
   const [navigate, setNavigate] = useState<{ url: string; n: number } | undefined>();
-  const backgroundJobs = shell.background.jobs;
+  // Automation runs report on their run page; the chat's strip is for this person's own other chats
+  const backgroundJobs = shell.background.jobs.filter((j) => !isRun(j));
+  // an Automation run busy on this site (or waiting for a review): the Health tab follows it
+  const siteRun = siteId ? shell.jobs.find((j) => isRun(j) && j.siteId === siteId && (j.status === "running" || j.status === "queued" || j.status === "waiting_approval")) : undefined;
   const speedRuns: SpeedRunSummary[] = shell.background.speedRuns;
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
@@ -496,7 +500,7 @@ export default function App({ route }: { route: Route }) {
         <span className="grow" />
         <Tip content="Close the panel"><button type="button" className="icon-btn ws-pane-close" aria-label="Close the panel" onClick={() => setLayout("chat")}><Icon.Close size={16} /></button></Tip>
       </div>
-      <TabsPanel value="health" className="ws-panel"><HealthPane site={site} health={healthData} onAsk={ask} busy={working || waiting} /></TabsPanel>
+      <TabsPanel value="health" className="ws-panel"><HealthPane site={site} health={healthData} onAsk={ask} busy={working || waiting} run={siteRun} /></TabsPanel>
       <TabsPanel value="changes" className="ws-panel scroll">
         <div className="ws-pad"><RequestChanges jobId={jobId} groups={groups} busy={working} onRevert={revert} onOpen={openInPreview} /></div>
       </TabsPanel>

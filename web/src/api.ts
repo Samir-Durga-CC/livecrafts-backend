@@ -1,6 +1,6 @@
 import type { FixStatus, SpeedRun, SpeedRunSummary } from "./speed";
 import type { PluginActionResult, PluginHistoryEntry, PluginJob, PluginList } from "./plugins";
-import type { AutopilotState, BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, Routine, RoutineReport, TeamMessage, TeamRoomState, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
+import type { AutopilotState, BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, Routine, RoutineReport, RunView, TeamMessage, TeamRoomState, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
 
 const TOKEN_KEY = "lc_token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY) ?? "";
@@ -97,6 +97,10 @@ export const api = {
   autopilot: () => request<AutopilotState>("GET", "/autopilot"),
   autopilotReport: (routineId?: string) =>
     request<RoutineReport>("GET", `/autopilot/report${routineId ? `?routineId=${encodeURIComponent(routineId)}` : ""}`),
+  autopilotRun: (taskId: string) => request<RunView>("GET", `/autopilot/runs/${encodeURIComponent(taskId)}`),
+  /** Approve what one run (or one website of it) is waiting for. */
+  autopilotApproveRun: (taskId: string, siteId?: string) =>
+    request<{ approved: number; errors: string[] }>("POST", "/autopilot/approve-all", { taskId, ...(siteId ? { siteId } : {}) }),
   autopilotApproveAll: (routineId?: string) =>
     request<{ approved: number; errors: string[] }>("POST", "/autopilot/approve-all", routineId ? { routineId } : {}),
   autopilotAsk: (b: { prompt: string; routineId?: string; siteIds?: string[] }) =>

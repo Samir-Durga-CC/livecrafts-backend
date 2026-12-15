@@ -1,0 +1,267 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import { AppShell } from "./components/shell/AppShell";
+import { useShell } from "./components/shell/ShellContext";
+import { Approval, doingLabel, doneLabel } from "./components/Messages";
+import { Markdown } from "./components/Markdown";
+import { ErrorNote } from "./components/ErrorNote";
+import { EmptyState, PageHeader, Skeleton, Tip, confirmAction, cx, toast, usePoll } from "./components/ui";
+import { SiteGlyph } from "./components/shell/Shell";
+import { RunIcon } from "./AutopilotPage";
+import { Lu } from "./icons";
+import { replaceUrl, useRoute } from "./router";
+import type { RunLogLine, RunSite, RunStep, RunView } from "./types";
+
+/**
+ * /runs/<taskId>?site=<siteId> - one Automation run, read like a CI run: its websites on the left (one job each), and
+ * for the chosen one what waits for your review, the steps with their times, each step's log, and the report.
+ * Runs work in the background; nothing here is a chat. "Open as chat" is there for when you want to talk to the agent.
+ */
+
+const STATE: Record<string, string> = { todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed", stopped: "Stopped" };
+const host = (url?: string) => (url ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "");
+const clock = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
+const day = (iso?: string) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+export function span(ms: number) {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+const took = (from?: string, to?: string) => (from ? span((to ? Date.parse(to) : Date.now()) - Date.parse(from)) : "");
+/** The state a person cares about, from the session itself when it is newer than the board's last look. */
+const stateOf = (s: RunSite): RunSite["state"] =>
+  s.approvals.length ? "review"
+    : (s.jobStatus === "running" || s.jobStatus === "queued") && (s.state === "review" || s.state === "running") ? "running"
+    : s.jobStatus === "completed" && (s.state === "review" || s.state === "running") ? "done"
+    : s.jobStatus === "failed" && (s.state === "review" || s.state === "running") ? "failed"
+    : s.state;
+const isLive = (s: RunSite) => { const st = stateOf(s); return st === "running" || st === "queued"; };
+
+export default function RunPage() {
+  const shell = useShell();
+  const route = useRoute();
+  const taskId = route.path.split("/")[2] ?? "";
+  const [view, setView] = useState<RunView | null>(null);
+  const [error, setError] = useState("");
+  const [picked, setPicked] = useState(() => new URLSearchParams(location.search).get("site") ?? "");
+
+  const load = useCallback(async () => {
+    try { setView(await api.autopilotRun(taskId)); setError(""); }
+    catch (e) { setError((e as Error).message); }
+  }, [taskId]);
+  useEffect(() => { setView(null); void load(); }, [load]);
+  const live = !!view?.sites.some(isLive);
+  usePoll(() => { void load(); }, live ? 3_000 : 15_000, [live, load]);
+
+  // the site in the address, else the first that needs you, else the first
+  const site = useMemo(() => {
+    if (!view) return undefined;
+    return view.sites.find((s) => s.siteId === picked)
+      ?? view.sites.find((s) => s.approvals.length) ?? view.sites.find((s) => s.state === "failed") ?? view.sites.find(isLive) ?? view.sites[0];
+  }, [view, picked]);
+  // keep looking at the same website when its state changes (approving it must not jump to the next one)
+  useEffect(() => { if (site && !picked) setPicked(site.siteId); }, [site?.siteId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (site) replaceUrl(`/runs/${encodeURIComponent(taskId)}?site=${encodeURIComponent(site.siteId)}`); }, [site?.siteId, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const after = async (p: Promise<unknown>, ok: string) => {
+    try { await p; toast.success(ok); } catch (e) { toast.error((e as Error).message); }
+    void load(); shell.refreshJobs();
+  };
+  const waiting = view?.sites.reduce((n, s) => n + s.approvals.length, 0) ?? 0;
+  const running = view?.sites.filter(isLive).length ?? 0;
+
+  if (error && !view) return (
+    <AppShell active="autopilot"><div className="page route-enter">
+      <EmptyState icon={<Lu.CircleAlert size={22} />} title="This run could not be opened" description={error}
+        action={<a className="btn" href="/autopilot"><Lu.ArrowRight size={15} />Back to Automation</a>} />
+    </div></AppShell>
+  );
+
+  const counts = view ? {
+    done: view.sites.filter((s) => s.state === "done").length,
+    failed: view.sites.filter((s) => s.state === "failed").length,
+    review: view.sites.filter((s) => s.approvals.length).length,
+  } : null;
+  const started = view?.sites.map((s) => s.startedAt).filter(Boolean).sort()[0] ?? view?.task.createdAt;
+  const ended = view && !running ? view.sites.map((s) => s.finishedAt).filter(Boolean).sort().at(-1) : undefined;
+
+  return (
+    <AppShell active="autopilot">
+      <div className="page wide route-enter run-page">
+        <a className="run-back" href="/autopilot"><Lu.ArrowRight size={14} className="flip" />Automation</a>
+        <PageHeader title={view?.task.title ?? "Run"}
+          description={view && counts ? (
+            <span className="run-sum">
+              <span className="num">{view.sites.length} website{view.sites.length === 1 ? "" : "s"}</span>
+              <span>Started {day(started)}</span>
+              {running ? <span className="num">{running} running · {took(started)}</span> : ended ? <span className="num">Took {took(started, ended)}</span> : null}
+              {counts.done > 0 && <span className="run-sum-ok num">{counts.done} done</span>}
+              {counts.review > 0 && <span className="run-sum-warn num">{counts.review} waiting for review</span>}
+              {counts.failed > 0 && <span className="run-sum-bad num">{counts.failed} failed</span>}
+            </span>
+          ) : "Loading"}
+          actions={view && <>
+            {waiting > 0 && <button type="button" className="btn primary" onClick={async () => {
+              if (!(await confirmAction({ title: `Approve all ${waiting} change${waiting === 1 ? "" : "s"}?`, description: "Every change waiting in this run goes ahead on its website. Each one is kept in the site's history and can be reverted.", confirmLabel: "Approve all" }))) return;
+              void after(api.autopilotApproveRun(taskId), "Approved; the run continues");
+            }}><Lu.CircleCheck size={15} />Approve all <span className="num">{waiting}</span></button>}
+            {running > 0 && <button type="button" className="btn" onClick={async () => {
+              if (!(await confirmAction({ title: "Stop this run?", description: "Every website still running stops after its current step. What is done stays done.", confirmLabel: "Stop", destructive: true }))) return;
+              void after(api.stopTask(taskId), "Stopping");
+            }}><Lu.Square size={14} />Stop run</button>}
+          </>} />
+
+        {!view ? <div className="run-grid"><Skeleton className="run-jobs-skel" /><Skeleton className="run-detail-skel" /></div> : (
+          <div className="run-grid">
+            <nav className="run-jobs" aria-label="Websites in this run">
+              {view.sites.map((s) => {
+                const st = stateOf(s);
+                return (
+                  <button key={s.siteId} type="button" className={cx("run-job", s.siteId === site?.siteId && "on")} aria-current={s.siteId === site?.siteId ? "true" : undefined}
+                    onClick={() => setPicked(s.siteId)}>
+                    <span className={cx("run-job-ico", st)}><RunIcon state={st} /></span>
+                    <span className="run-job-name"><b>{s.siteName}</b><small>{STATE[st] ?? st}{s.approvals.length ? <> · <span className="num">{s.approvals.length}</span> to review</> : null}</small></span>
+                    <span className="run-job-time num">{s.startedAt ? took(s.startedAt, isLive(s) ? undefined : s.finishedAt) : ""}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            {site && <SiteRun key={site.siteId} taskId={taskId} s={site} onChanged={load} after={after} />}
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}
+
+function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; onChanged: () => void; after: (p: Promise<unknown>, ok: string) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const st = stateOf(s);
+  const steps: RunStep[] = s.steps.length ? s.steps
+    : [{ content: "Run", status: isLive(s) ? "in_progress" : s.state === "done" ? "completed" : "pending", startedAt: s.startedAt, endedAt: isLive(s) ? undefined : s.finishedAt }];
+  const answer = async (approvalId: string, approved: boolean, reason?: string) => {
+    if (!s.jobId) return;
+    setBusy(true);
+    try { await api.approve(s.jobId, approvalId, approved, reason); toast.success(approved ? "Approved; the run continues" : "Rejected; the agent moves on"); }
+    catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(false); onChanged(); }
+  };
+  const chat = s.jobId ? `/?site=${encodeURIComponent(s.siteId)}&job=${encodeURIComponent(s.jobId)}` : "";
+
+  return (
+    <section className="run-detail" aria-label={s.siteName}>
+      <header className="run-site">
+        <SiteGlyph name={s.siteName} />
+        <div className="run-site-name">
+          <h2>{s.siteName}</h2>
+          <small className="mono">{host(s.siteUrl)}</small>
+        </div>
+        <span className={cx("run-chip", st)}><RunIcon state={st} />{STATE[st] ?? st}</span>
+        <span className="grow" />
+        {s.startedAt && <span className="run-site-time num">{clock(s.startedAt)}{s.finishedAt && !isLive(s) ? <> – {clock(s.finishedAt)}</> : null} · {took(s.startedAt, isLive(s) ? undefined : s.finishedAt)}</span>}
+        {isLive(s) && <button type="button" className="btn sm" onClick={() => void after(api.stopTask(taskId, { siteIds: [s.siteId] }), `Stopping ${s.siteName}`)}><Lu.Square size={13} />Stop</button>}
+        {(s.state === "failed" || s.state === "stopped") && <button type="button" className="btn sm" onClick={() => void after(api.startTask(taskId, { siteIds: [s.siteId] }), `Running ${s.siteName} again`)}><Lu.RefreshCw size={14} />Retry</button>}
+        {chat && <Tip content="Talk to the agent about this run"><a className="btn ghost sm" href={chat}><Lu.MessageCircle size={14} />Open as chat</a></Tip>}
+      </header>
+
+      {s.approvals.length > 0 && (
+        <div className="run-review" role="region" aria-label="Waiting for your review">
+          <div className="run-review-head">
+            <Lu.TriangleAlert size={16} />
+            <div><b>Waiting for your review</b><p>The run is paused here. Approve to let each change go ahead, or reject it and the agent moves on to the next task. Nothing goes live until you decide.</p></div>
+            {s.approvals.length > 1 && <button type="button" className="btn primary sm" disabled={busy}
+              onClick={() => void after(api.autopilotApproveRun(taskId, s.siteId), `Approved ${s.approvals.length} changes`)}>Approve all <span className="num">{s.approvals.length}</span></button>}
+          </div>
+          <div className="run-review-list">
+            {s.approvals.map((a) => (
+              <Approval key={a.approvalId} busy={busy} onAnswer={(ok, reason) => void answer(a.approvalId, ok, reason)}
+                item={{ kind: "approval", seq: a.seq ?? 0, approvalId: a.approvalId, tool: a.toolName, input: a.input, current: a.current }} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {s.state === "failed" && s.error && <ErrorNote text={s.error} />}
+
+      <ol className="run-steps">
+        {steps.map((step, i) => <Step key={`${i}-${step.content}`} step={step} n={i + 1} log={logFor(s.log, steps, i)}
+          open={step.status === "in_progress" || (s.state === "failed" && i === lastStarted(steps))} />)}
+      </ol>
+
+      {!isLive(s) && s.result && (
+        <section className="run-report">
+          <h3><Lu.FileText size={15} />Report</h3>
+          <Markdown text={s.result} />
+        </section>
+      )}
+      {s.state === "todo" && <p className="cell-muted">This website has not started yet.</p>}
+    </section>
+  );
+}
+
+const lastStarted = (steps: RunStep[]) => {
+  for (let i = steps.length - 1; i >= 0; i--) if (steps[i].startedAt) return i;
+  return 0;
+};
+
+/** The log lines of step i: from its start to the next step's start (the first step also gets what came before). */
+function logFor(log: RunLogLine[], steps: RunStep[], i: number): RunLogLine[] {
+  if (steps.length === 1) return log;
+  const from = i === 0 ? -Infinity : Date.parse(steps[i].startedAt ?? "") || Infinity;
+  const nextStart = steps.slice(i + 1).map((s) => Date.parse(s.startedAt ?? "")).find((t) => Number.isFinite(t));
+  const to = i === steps.length - 1 ? Infinity : (nextStart ?? Infinity);
+  return log.filter((l) => { const t = Date.parse(l.ts); return t >= from && t < to; });
+}
+
+function Step({ step, n, log, open: openFirst }: { step: RunStep; n: number; log: RunLogLine[]; open: boolean }) {
+  const [open, setOpen] = useState(openFirst);
+  useEffect(() => { if (openFirst) setOpen(true); }, [openFirst]);
+  const st = step.status;
+  const failed = log.some((l) => l.kind === "error" || (l.kind === "tool" && l.ok === false));
+  return (
+    <li className={cx("run-step", st, open && "open")}>
+      <button type="button" className="run-step-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="run-step-ico" aria-hidden="true">
+          {st === "completed" ? <Lu.CircleCheck size={16} /> : st === "in_progress" ? <span className="spin xs" /> : st === "cancelled" ? <Lu.Square size={13} /> : <Lu.CircleDashed size={16} />}
+        </span>
+        <span className="run-step-n num">{n}</span>
+        <span className="run-step-text">{step.content}</span>
+        {failed && <span className="badge badge-danger">Had errors</span>}
+        <span className="run-step-time num">{step.startedAt ? <>{clock(step.startedAt)} · {took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</> : st === "pending" ? "Waiting" : ""}</span>
+        <Lu.ChevronDown size={15} className="run-step-caret" />
+      </button>
+      {open && (
+        <div className="run-log" role="log" aria-label={`Log of step ${n}`}>
+          {log.length === 0 ? <p className="run-log-empty">{st === "pending" ? "Starts after the steps above." : "No activity recorded for this step."}</p>
+            : log.map((l) => <LogLine key={l.seq} l={l} />)}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function LogLine({ l }: { l: RunLogLine }) {
+  const [more, setMore] = useState(false);
+  const t = <time className="run-log-t num">{clock(l.ts)}</time>;
+  if (l.kind === "tool") return (
+    <div className={cx("run-log-line", l.running ? "is-running" : l.ok === false ? "is-bad" : "is-ok")}>
+      {t}
+      <span className="run-log-mark" aria-hidden="true">{l.running ? <span className="spin xs" /> : l.ok === false ? <Lu.CircleAlert size={13} /> : <Lu.CircleCheck size={13} />}</span>
+      <span className="run-log-what">
+        {l.running ? doingLabel(l.tool ?? "") : doneLabel(l.tool ?? "")}{l.detail && <span className="mono run-log-detail"> {l.detail}</span>}
+        {l.text && (more || l.ok === false) && <span className="run-log-out">{l.text}</span>}
+      </span>
+      {l.text && l.ok !== false && <button type="button" className="run-log-more" onClick={() => setMore((m) => !m)}>{more ? "Less" : "Output"}</button>}
+      {l.ms != null && <span className="run-log-ms num">{span(l.ms) || "<1s"}</span>}
+    </div>
+  );
+  if (l.kind === "text") return <div className="run-log-line is-say">{t}<span className="run-log-mark" aria-hidden="true"><Lu.Bot size={13} /></span><span className="run-log-what">{(l.text ?? "").replace(/\*\*|__|`/g, "")}</span></div>;
+  if (l.kind === "approval") return <div className="run-log-line is-ask">{t}<span className="run-log-mark" aria-hidden="true"><Lu.TriangleAlert size={13} /></span><span className="run-log-what">Asked for approval: {doingLabel(l.tool ?? "")}{l.detail && <span className="mono run-log-detail"> {l.detail}</span>}</span></div>;
+  if (l.kind === "answer") return <div className={cx("run-log-line", l.ok ? "is-ok" : "is-bad")}>{t}<span className="run-log-mark" aria-hidden="true">{l.ok ? <Lu.CircleCheck size={13} /> : <Lu.CircleAlert size={13} />}</span><span className="run-log-what">{l.ok ? "Approved" : "Rejected"}{l.text ? ` · ${l.text}` : ""}</span></div>;
+  if (l.kind === "error") return <div className="run-log-line is-bad">{t}<span className="run-log-mark" aria-hidden="true"><Lu.CircleAlert size={13} /></span><span className="run-log-what">{l.text}</span></div>;
+  const words: Record<string, string> = { completed: "Finished", failed: "Stopped with an error", paused: "Paused", waiting_approval: "Waiting for review", stopped: "Stopped" };
+  return <div className="run-log-line is-status">{t}<span className="run-log-mark" aria-hidden="true"><Lu.Activity size={13} /></span><span className="run-log-what">{words[l.text ?? ""] ?? l.text}{l.detail ? ` · ${l.detail}` : ""}</span></div>;
+}

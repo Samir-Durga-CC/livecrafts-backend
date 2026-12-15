@@ -6,7 +6,7 @@ import { ReportBar } from "./components/ReportBar";
 import { SiteGlyph } from "./components/shell/Shell";
 import { useShell } from "./components/shell/ShellContext";
 import { elapsed, useTick } from "./components/TaskCard";
-import { navigate } from "./router";
+import { navigate, runHref } from "./router";
 import { ago } from "./util";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { api, buildTimeline } from "./api";
@@ -314,7 +314,7 @@ export default function AutopilotPage() {
               <TabsList>
                 <TabsTab value="routines"><Lu.CalendarCheck size={15} />Routines<span className="count num">{routines.length}</span></TabsTab>
                 <TabsTab value="needs"><Lu.CircleAlert size={15} />Needs you{needCount > 0 && <span className="count num">{needCount}</span>}</TabsTab>
-                <TabsTab value="activity"><Lu.ScrollText size={15} />Activity<span className="count num">{data.recent.length}</span></TabsTab>
+                <TabsTab value="activity"><Lu.ScrollText size={15} />Runs<span className="count num">{data.recent.length}</span></TabsTab>
                 <TabsIndicator />
               </TabsList>
 
@@ -357,7 +357,7 @@ export default function AutopilotPage() {
                         <div className="att-body">
                           <b className="att-name">{a.title}</b>
                           <small className="att-meta"><span className="att-site">{siteName(a.siteId)}</span>{a.taskKey} · {a.pending} fix{a.pending === 1 ? "" : "es"} waiting for your OK</small>
-                          {a.jobId && <div className="att-acts"><a className="btn sm" href={chatHref(a.siteId, a.jobId)}>Review</a></div>}
+                          <div className="att-acts"><a className="btn sm" href={runHref(a.taskId, a.siteId)}>Review</a></div>
                         </div>
                       </li>
                     ))}
@@ -370,7 +370,7 @@ export default function AutopilotPage() {
                           <ErrorNote text={e.what} compact className="ap-err" />
                           <div className="att-acts">
                             <a className="btn sm" href="/support">Open in Support</a>
-                            {e.jobId && <a className="btn ghost sm" href={chatHref(e.siteId, e.jobId)}>Inspect chat</a>}
+                            <a className="btn ghost sm" href={runHref(e.taskId, e.siteId)}>View run</a>
                           </div>
                         </div>
                       </li>
@@ -389,9 +389,9 @@ export default function AutopilotPage() {
                       <tbody>
                         {data.recent.map((t) => (
                           <tr key={t.id}>
-                            <td><b>{t.title}</b><div className="tpl-sub mono">{t.key}{t.jira && <> · <a href={t.jira.url} target="_blank" rel="noreferrer">{t.jira.key}</a></>}</div></td>
+                            <td><a className="ap-run-link" href={runHref(t.id)}><b>{t.title}</b></a><div className="tpl-sub mono">{t.key}{t.jira && <> · <a href={t.jira.url} target="_blank" rel="noreferrer">{t.jira.key}</a></>}</div></td>
                             <td><div className="ap-chips">{t.runs.map((r) => (
-                              <a key={r.siteId} href={r.jobId ? chatHref(r.siteId, r.jobId) : "/tasks"} className={cx("run-chip", r.state)}>
+                              <a key={r.siteId} href={runHref(t.id, r.siteId)} className={cx("run-chip", r.state)}>
                                 <RunIcon state={r.state} />{siteName(r.siteId)}<span className="sr-only">: {RUN_LABEL[r.state]}</span>
                               </a>
                             ))}</div></td>
@@ -433,7 +433,7 @@ export default function AutopilotPage() {
   );
 }
 
-function RunIcon({ state }: { state: RunState }) {
+export function RunIcon({ state }: { state: RunState }) {
   if (state === "running") return <span className="spin xs" aria-hidden="true" />;
   if (state === "done") return <Lu.CircleCheck size={13} />;
   if (state === "failed") return <Lu.CircleAlert size={13} />;
@@ -548,8 +548,9 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
                       <td className="rt-row-acts">
                         {live(run) && <button type="button" className="btn ghost sm" onClick={() => void act(() => api.stopTask(task.id, { siteIds: [run.siteId] }), `Stopped on ${siteName(run.siteId)}`)}><Lu.Square size={12} />Stop</button>}
                         {(run.state === "failed" || run.state === "stopped") && <button type="button" className="btn ghost sm" onClick={() => void act(() => api.startTask(task.id, { siteIds: [run.siteId], again: true }), `Running again on ${siteName(run.siteId)}`)}><Lu.RefreshCw size={13} />Retry</button>}
-                        {run.state === "review" && run.jobId && <a className="btn sm" href={chatHref(run.siteId, run.jobId)}>Review</a>}
-                        {run.state === "done" && run.jobId && <a className="btn ghost sm" href={chatHref(run.siteId, run.jobId)}><Lu.FileText size={13} />Report</a>}
+                        {run.state === "review" ? <a className="btn sm" href={runHref(task.id, run.siteId)}>Review</a>
+                          : run.state === "done" ? <a className="btn ghost sm" href={runHref(task.id, run.siteId)}><Lu.FileText size={13} />Report</a>
+                          : run.jobId ? <a className="btn ghost sm" href={runHref(task.id, run.siteId)}><Lu.ScrollText size={13} />Logs</a> : null}
                       </td>
                     </tr>
                   );
@@ -599,12 +600,12 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
                     </button>
                   )}
                   {focus.state === "review" && focus.jobId && (
-                    <a className="btn primary sm" href={chatHref(focus.siteId, focus.jobId)}>Review</a>
+                    <a className="btn primary sm" href={runHref(task.id, focus.siteId)}>Review</a>
                   )}
                   {focus.jobId && (
-                    <button type="button" className="btn sm rt-logs" onClick={() => onViewLogs(focus.jobId!, siteName(focus.siteId))}>
+                    <a className="btn sm rt-logs" href={runHref(task.id, focus.siteId)}>
                       <Lu.ScrollText size={14} />View logs
-                    </button>
+                    </a>
                   )}
                 </div>
               </>;
@@ -719,7 +720,7 @@ function ReportModal({ open, onClose, routineId, onChanged }: {
                         <div>{plain(row.summary).slice(0, 180)}</div>
                         {row.issue && <div className="rt-err" style={{ marginTop: 2 }}>{humanizeError(row.issue).title || row.issue}</div>}
                       </td>
-                      <td>{row.jobId && <a className="btn ghost sm" href={chatHref(row.siteId, row.jobId)}>Open</a>}</td>
+                      <td><a className="btn ghost sm" href={runHref(row.taskId, row.siteId)}>Open</a></td>
                     </tr>
                   ))}
                 </tbody>

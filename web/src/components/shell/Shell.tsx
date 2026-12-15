@@ -3,8 +3,8 @@ import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicat
 import { api, setToken } from "../../api";
 import { Icon, Lu } from "../../icons";
 import { markRead, registerServiceWorker } from "../../notify";
-import { navigate, catchLinks, type Route, type RouteKey } from "../../router";
-import type { JobSummary } from "../../types";
+import { navigate, catchLinks, runHref, type Route, type RouteKey } from "../../router";
+import { isRun, type JobSummary } from "../../types";
 import { ago } from "../../util";
 import { BackgroundPanel } from "../BackgroundPanel";
 import { InstructionsDialog, PasswordDialog } from "../AccountDialogs";
@@ -22,7 +22,7 @@ export function Mark({ size = 16 }: { size?: number }) {
 }
 
 const LABEL: Record<RouteKey, string> = {
-  dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", team: "AI Team", support: "Support", tasks: "Tasks",
+  dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", run: "Automation run", team: "AI Team", support: "Support", tasks: "Tasks",
   admin: "Admin", usage: "Usage", library: "Library",
 };
 
@@ -95,7 +95,13 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
       {shell.backgroundOpen && (
         <BackgroundPanel initial={shell.background} titles={shell.titles} recent={shell.jobs}
           currentJobId={route.key === "chat" ? new URLSearchParams(route.search).get("job") ?? undefined : undefined}
-          onOpen={(id) => { shell.closeBackground(); shell.openChat({ jobId: id }); }} onClose={shell.closeBackground} />
+          onOpen={(id) => {
+            shell.closeBackground();
+            // an Automation run opens on its run page, a chat as a chat
+            const j = [...shell.background.jobs, ...shell.jobs].find((x) => x.id === id);
+            if (j?.origin?.kind === "automation") navigate(runHref(j.origin.taskId, j.siteId));
+            else shell.openChat({ jobId: id });
+          }} onClose={shell.closeBackground} />
       )}
       <ShellDialogs />
       <UiRoot />
@@ -148,7 +154,7 @@ function Sidebar({ route, folded = false }: { route: Route; folded?: boolean }) 
   if (folded) main.splice(1, 0, { key: "chats", href: "/chats", label: "All conversations", icon: <Lu.Messages size={18} /> });
   const allowed = (n: NavLink) => !shell.client || !n.staff;
   const link = (n: NavLink) => {
-    const on = n.key === "settings" ? settingsOn : route.key === n.key && !settingsOn;
+    const on = n.key === "settings" ? settingsOn : (route.key === n.key || (route.key === "run" && n.key === "autopilot")) && !settingsOn;
     const label = n.badge ? `${n.label}, ${n.badge} waiting` : n.label;
     const a = (
       <a key={n.key} href={n.href} className={cx("sb-link", on && "on")} aria-current={on ? "page" : undefined} aria-label={folded ? label : undefined}>
@@ -254,7 +260,8 @@ function ChatTree({ route }: { route: Route }) {
 
   if (!shell.loaded) return <div className="sb-group" aria-hidden="true"><div className="sb-label">Chat history</div>{[0, 1, 2].map((i) => <div key={i} className="sb-chat-skel skeleton" />)}</div>;
 
-  const sorted = [...shell.jobs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  // Automation runs live on their run page (Automation › run), not here
+  const sorted = shell.jobs.filter((j) => !isRun(j)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const pinned = sorted.filter((j) => shell.pinned.includes(j.id));
   const projectOf = new Map(shell.projects.map((p) => [p.id, p]));
   const live = (j: JobSummary) => busy(j) || j.status === "waiting_approval";

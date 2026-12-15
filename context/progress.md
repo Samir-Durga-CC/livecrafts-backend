@@ -51,6 +51,15 @@ Samir's brief: the web app should feel like a premium coding agent for developer
   run per site (status chip, step progress, Stop / Retry / Review / Report), a live panel (% and the run's task
   list, View logs) and a run report. `components/ReportBar.tsx`, `siteChecks.ts` shared. Not yet seen live: the
   Automation live panel during a running site (the preview's mock model finishes routine runs at once).
+- **Automation runs like CI (later the same day, Samir: "too messy", one chat per site in Chat history):** sessions
+  started by the task board carry `Job.origin` (`board.ts` `originOf`; older ones answered by `board.originForJob`),
+  are named after the run, and leave Chat history. `src/runView.ts` + `GET /autopilot/runs/:taskId` (steps with
+  start/end from plan events, a log of paired tool calls, open approvals); `approve-all` takes `taskId`/`siteId`.
+  Web: `/runs/<taskId>?site=` (`RunPage.tsx`): websites left, review panel (approve / reject / approve all), steps
+  with times and logs, report. Automation's Review/Report/Logs/Runs and the dashboard link there. Health: a run bar,
+  plugin "Updating" badge from the run's current tool, the cycle strip stays in order, speed tiles show when they
+  were measured. Test `test/run-view.ts`. Preview model has a routine scenario (3 steps, one approval). Not seen:
+  the plugin "Updating" badge (the preview has no plugin updates).
 - Local preview: `test/preview.ts` (fake site + scripted model; "fail", "slow", "steps"; now 3 sites, one offline),
   `.claude/launch.json` "livecrafts-preview" on port 8799. Checked at 1280 and 375, light and dark.
 - **Next (planned with Samir):** phase 2 edit-in-place (backend rewind endpoint), tool-step cards with Retry,

@@ -44,6 +44,7 @@ import { handleAutopilotRoutes } from "./autopilotRoutes.js";
 import { handleTeamRoutes } from "./teamRoutes.js";
 import { autopilot } from "./autopilot.js";
 import { board } from "./board.js";
+import { inputDetail } from "./runView.js";
 import { documents, extractText } from "./documents.js";
 import { defaultProjectId, projects } from "./projects.js";
 import { diffOf } from "./changes.js";
@@ -93,16 +94,16 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       return null;
     } catch (e) { return (e as Error).message; }
   };
-  const publicJob = (j: Job) => ({ id: j.id, siteId: j.siteId, projectId: j.projectId ?? (j.siteId ? defaultProjectId(j.siteId) : ""), prompt: j.prompt, title: j.title, status: j.status, pending: j.pending, result: j.result, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, lastEventSeq: j.events.at(-1)?.seq ?? 0, changes: j.changes ?? [],
+  const publicJob = (j: Job) => ({ id: j.id, siteId: j.siteId, projectId: j.projectId ?? (j.siteId ? defaultProjectId(j.siteId) : ""), prompt: j.prompt, title: j.origin?.title ?? board.originForJob(j.id)?.title ?? j.title, origin: j.origin ?? board.originForJob(j.id) ?? null, status: j.status, pending: j.pending, result: j.result, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, lastEventSeq: j.events.at(-1)?.seq ?? 0, changes: j.changes ?? [],
     approvalMode: j.approvalMode ?? "every", model: j.model ?? null, layoutPicker: j.layoutPicker !== false, requestSeq: j.requestSeq ?? 1, pageUrl: j.pageUrl ?? null, actor: j.actor ?? null, usage: j.usage ?? null,
     plan: j.plan && j.plan.requestId === (j.requestSeq ?? 1) ? j.plan : null, runStartedAt: j.runStartedAt ?? null, activity: activityOf(j) });
   /** What a busy chat is doing this moment (the newest tool still running), for the background list. */
-  const activityOf = (j: Job): { tool: string; since: string } | null => {
+  const activityOf = (j: Job): { tool: string; detail?: string; since: string } | null => {
     if (j.status !== "running") return null;
     for (let i = j.events.length - 1; i >= Math.max(0, j.events.length - 40); i--) {
       const e = j.events[i];
       if (e.type === "tool_end" || e.type === "text" || e.type === "status") return null;
-      if (e.type === "tool_start") return { tool: String(e.data.tool ?? ""), since: e.ts };
+      if (e.type === "tool_start") return { tool: String(e.data.tool ?? ""), detail: inputDetail(e.data.input), since: e.ts };
     }
     return null;
   };

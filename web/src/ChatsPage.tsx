@@ -3,7 +3,7 @@ import { Icon } from "./icons";
 import { useShell } from "./components/shell/ShellContext";
 import { AppShell } from "./components/shell/AppShell";
 import { Badge, EmptyState, PageHeader, Segmented, Skeleton, Tip, cx } from "./components/ui";
-import type { JobSummary } from "./types";
+import { isRun, type JobSummary } from "./types";
 import { ago, groupJobs } from "./util";
 
 type Show = "all" | "active" | "attention";
@@ -19,19 +19,20 @@ export default function ChatsPage() {
   const [site, setSite] = useState("");
   const [show, setShow] = useState<Show>("all");
   const name = (id: string) => shell.sites.find((s) => s.id === id)?.name ?? (id ? "Removed site" : "New website");
-  const list = useMemo(() => shell.jobs.filter((j) => {
+  const chats = useMemo(() => shell.jobs.filter((j) => !isRun(j)), [shell.jobs]); // runs are on Automation
+  const list = useMemo(() => chats.filter((j) => {
     if (site && (site === "_none" ? j.siteId : j.siteId !== site)) return false;
     if (show === "active" && !(j.status === "running" || j.status === "queued" || j.status === "waiting_approval")) return false;
     if (show === "attention" && !(j.status === "waiting_approval" || j.status === "failed" || j.status === "interrupted" || j.status === "paused")) return false;
     return !q || `${shell.titleOf(j)} ${j.prompt}`.toLowerCase().includes(q.toLowerCase());
-  }), [shell.jobs, q, site, show, shell.titles]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [chats, q, site, show, shell.titles]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = groupJobs(list, shell.pinned);
-  const hasNoSite = shell.jobs.some((j) => !j.siteId);
+  const hasNoSite = chats.some((j) => !j.siteId);
 
   return (
     <AppShell active="chats">
       <div className="page route-enter chats">
-        <PageHeader title="Chats" description={shell.loaded ? <span className="num">{shell.jobs.length} chat{shell.jobs.length === 1 ? "" : "s"} across {shell.sites.length} website{shell.sites.length === 1 ? "" : "s"}</span> : "Loading"}
+        <PageHeader title="Chats" description={shell.loaded ? <span className="num">{chats.length} chat{chats.length === 1 ? "" : "s"} across {shell.sites.length} website{shell.sites.length === 1 ? "" : "s"}</span> : "Loading"}
           actions={<button type="button" className="btn primary" onClick={() => shell.openChat({})}><Icon.Plus size={15} />New session</button>} />
         <div className="chats-bar">
           <input className="input chats-search" type="search" placeholder="Search chats" aria-label="Search chats" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -46,9 +47,9 @@ export default function ChatsPage() {
         {!shell.loaded ? (
           <div className="chat-list">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="chat-skel" />)}</div>
         ) : !list.length ? (
-          <EmptyState compact icon={<Icon.Chat size={22} />} title={shell.jobs.length ? "No chat matches" : "No chats yet"}
-            description={shell.jobs.length ? "Try other words, or show every website." : "Start a session: ask for a change on a site, or describe a new one."}
-            action={shell.jobs.length ? <button type="button" className="btn" onClick={() => { setQ(""); setSite(""); setShow("all"); }}>Clear the filters</button> : undefined} />
+          <EmptyState compact icon={<Icon.Chat size={22} />} title={chats.length ? "No chat matches" : "No chats yet"}
+            description={chats.length ? "Try other words, or show every website." : "Start a session: ask for a change on a site, or describe a new one."}
+            action={chats.length ? <button type="button" className="btn" onClick={() => { setQ(""); setSite(""); setShow("all"); }}>Clear the filters</button> : undefined} />
         ) : groups.map((g) => (
           <section key={g.label} className="chat-group" aria-label={g.label}>
             <h2 className="dash-h2">{g.label}</h2>

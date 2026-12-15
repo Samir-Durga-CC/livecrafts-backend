@@ -3,6 +3,7 @@ import { jiraOwner } from "./adminRoutes.js";
 import { isStaff } from "./auth.js";
 import { autopilot, AutopilotError, buildDigest, buildRoutineReport, KINDS, needsYou } from "./autopilot.js";
 import { board } from "./board.js";
+import { buildRunView } from "./runView.js";
 import { JiraClient } from "./jira.js";
 import { secrets } from "./secrets.js";
 import { catalogText, MOTION_PRESETS, SECTIONS } from "./design/sections.js";
@@ -16,6 +17,8 @@ import { compileThemeJson, lintCss, lintTokens, parseDesignMd, TokenError } from
  *   PATCH  /autopilot/routines/:id       update
  *   DELETE /autopilot/routines/:id       delete
  *   POST   /autopilot/routines/:id/run   run now (a board task, started)
+ *   GET    /autopilot/runs/:taskId       one run for its page: per site steps with times, log, changes waiting
+ *   POST   /autopilot/approve-all        { routineId? | taskId?, siteId? } approve what is waiting
  * /design:
  *   GET    /design/catalog               sections and motion presets
  *   POST   /design/tokens                { md, css? } → tokens, theme.json, lint issues
@@ -35,6 +38,11 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
       const tasks = board.list().filter((t) => t.labels.includes("autopilot"));
       return send(res, 200, { routines: autopilot.list(), kinds: KINDS, ...needsYou(tasks), digest: buildDigest(tasks, siteName), recent: tasks.slice(-30).reverse() }), true;
     }
+    if (req.method === "GET" && /^\/autopilot\/runs\/[\w-]+$/.test(url.pathname)) {
+      const t = board.get(url.pathname.split("/").pop()!);
+      if (!t || !t.labels.includes("autopilot")) return send(res, 404, { error: "No such run." }), true;
+      return send(res, 200, buildRunView(t, (id) => c.runner.get(id), (id) => c.sites.get(id))), true;
+    }
     if (route === "GET /autopilot/report") {
       const tasks = board.list().filter((t) => t.labels.includes("autopilot"));
       const routineId = url.searchParams.get("routineId") || undefined;
@@ -45,8 +53,11 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
     if (route === "POST /autopilot/approve-all") {
       const b = await readJson(req).catch(() => ({} as Record<string, unknown>));
       const routineId = typeof b.routineId === "string" ? b.routineId : undefined;
-      const tasks = board.list().filter((t) => t.labels.includes("autopilot") && (!routineId || t.labels.includes(`routine:${routineId}`)));
-      const { approvals } = needsYou(tasks);
+      // one run (taskId), one site of it (taskId + siteId), one routine, or everything waiting
+      const taskId = typeof b.taskId === "string" ? b.taskId : undefined;
+      const siteId = typeof b.siteId === "string" ? b.siteId : undefined;
+      const tasks = board.list().filter((t) => t.labels.includes("autopilot") && (!routineId || t.labels.includes(`routine:${routineId}`)) && (!taskId || t.id === taskId));
+      const approvals = needsYou(tasks).approvals.filter((a) => !siteId || a.siteId === siteId);
       let approved = 0;
       const errors: string[] = [];
       for (const a of approvals) {
@@ -56,7 +67,7 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
           if (!job || job.status !== "waiting_approval") continue;
           for (const p of job.pending) {
             if (p.approved === undefined) {
-              c.runner.respond(job.id, p.approvalId, true, "Approved via Autopilot batch approve");
+              c.runner.respond(job.id, p.approvalId, true, "Approved with the rest of the run");
               approved++;
             }
           }

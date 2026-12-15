@@ -41,6 +41,12 @@ const DOING: Record<string, string> = {
   install_plugin: "Installing plugin", activate_plugin: "Activating plugin", deactivate_plugin: "Deactivating plugin", update_plugin: "Updating plugin", rollback_plugin: "Rolling back plugin",
   wp_admin_open: "Opening wp-admin", wp_admin_act: "Working in wp-admin", wp_admin_save: "Saving in wp-admin", section_markup: "Preparing a section",
 };
+/** What a finished tool call did, in words ("Updated plugin"). */
+export function doneLabel(tool: string): string {
+  const t = cleanToolName(tool).replace(/^livecraft_/, "");
+  return DONE[t] ?? doingLabel(t);
+}
+
 const DONE: Record<string, string> = {
   get_page_map: "Read the page", read_target: "Checked a stored value", find_text: "Searched the database",
   set_content: "Updated content", verify_page: "Verified the live page", upload_media_from_chat: "Uploaded the image",
@@ -268,7 +274,7 @@ function Collapsible({ code }: { code: string }) {
   );
 }
 
-function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<TimelineItem, { kind: "approval" }>; onAnswer: (approved: boolean, reason?: string) => void; busy: boolean; onBrowser?: () => void }) {
+export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<TimelineItem, { kind: "approval" }>; onAnswer: (approved: boolean, reason?: string) => void; busy: boolean; onBrowser?: () => void }) {
   const [note, setNote] = useState("");
   const [denying, setDenying] = useState(false);
   const i = item.input ?? {};

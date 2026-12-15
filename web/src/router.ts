@@ -6,12 +6,14 @@ import { useEffect, useState } from "react";
  * catches clicks on links to these pages and moves here instead. Anything else (API downloads, other origins, links
  * with a target, modifier-clicks) is left to the browser.
  */
-export type RouteKey = "dashboard" | "chat" | "chats" | "autopilot" | "team" | "support" | "tasks" | "admin" | "usage" | "library";
+export type RouteKey = "dashboard" | "chat" | "chats" | "autopilot" | "team" | "support" | "tasks" | "admin" | "usage" | "library" | "run";
 
 const PAGES: Array<[RegExp, RouteKey]> = [
   [/^\/chat\/?$/, "chat"],
   [/^\/chats\/?$/, "chats"],
   [/^\/autopilot\/?$/, "autopilot"],
+  // one Automation run, like a CI run: /runs/<taskId>?site=<siteId> (not under /autopilot, which is the API)
+  [/^\/runs\/[\w-]+\/?$/, "run"],
   [/^\/team\/?$/, "team"],
   [/^\/support\/?$/, "support"],
   [/^\/tasks\/?$/, "tasks"],
@@ -32,6 +34,9 @@ export function routeOf(pathname: string, search: string): RouteKey | null {
   for (const [re, key] of PAGES) if (re.test(pathname)) return key;
   return null;
 }
+
+/** The page of one Automation run, opened on one of its websites. */
+export const runHref = (taskId: string, siteId?: string) => `/runs/${encodeURIComponent(taskId)}${siteId ? `?site=${encodeURIComponent(siteId)}` : ""}`;
 
 const EVENT = "lc:route";
 const QUIET = "lc:url";

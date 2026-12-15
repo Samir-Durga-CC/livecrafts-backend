@@ -17,7 +17,7 @@ import { secrets } from "./secrets.js";
 import { Bridge } from "./bridge.js";
 import { connectEnabledMcpTools, type McpToolBundle } from "./mcpClients.js";
 import { log, recordUsage, tokensOf } from "./usage.js";
-import type { ApprovalMode, Job, JobEvent, JobPlan, JobStatus, PendingApproval, Site } from "./types.js";
+import type { ApprovalMode, Job, JobEvent, JobOrigin, JobPlan, JobStatus, PendingApproval, Site } from "./types.js";
 import { APPROVAL_MODES } from "./types.js";
 import { WRITE_TOOLS, compactMap } from "./tools.js";
 import { compactMessages, measure } from "./chatContext.js";
@@ -51,6 +51,8 @@ export interface RequestOptions {
   voice?: boolean;
   /** false = do not offer the layout picker in this conversation; the assistant chooses the layout itself. */
   layoutPicker?: boolean;
+  /** Started by the task board / an Automation routine (see Job.origin). */
+  origin?: JobOrigin;
   /** The sender may use the assistant's own wp-admin browser (decided by the server from who is asking). */
   wpAdmin?: boolean;
 }
@@ -148,7 +150,8 @@ export class JobRunner {
       approvalMode: cleanMode(opts.approvalMode) ?? (secrets.fullAccess() ? "auto" : "request"), requestSeq: 1, model: opts.model || undefined, pageUrl: opts.pageUrl || undefined, voice: opts.voice || undefined,
       layoutPicker: opts.layoutPicker === false ? false : undefined,
       actorToken: opts.actor?.token, actor: opts.actor ? { name: opts.actor.name, login: opts.actor.login } : undefined,
-      accountId: opts.account?.id, accountName: opts.account?.name, projectId: opts.projectId || undefined, wpAdmin: opts.wpAdmin || undefined };
+      accountId: opts.account?.id, accountName: opts.account?.name, projectId: opts.projectId || undefined, wpAdmin: opts.wpAdmin || undefined,
+      origin: opts.origin, title: opts.origin?.title };
     this.jobs.put(job);
     this.emit(job, "user", { text: prompt, fileIds, requestId: 1, approvalMode: job.approvalMode });
     this.emit(job, "status", { status: "queued" });
@@ -683,6 +686,7 @@ export class JobRunner {
 
   /** Derive a short, relevant, unique title from the conversation (skipping vague greetings like "hi"). */
   private deriveTitle(job: Job): string {
+    if (job.origin) return job.origin.title; // a run is named after its task / routine, not its prompt
     const GREETING = /^(hi|hello|hey|yo|hiya|good\s*(morning|afternoon|evening)|thanks?|thank\s*you|ok|okay|test|testing)[\s!.,?]*$/i;
     const clean = (raw: string) => {
       const noComments = raw.split("Comments on elements of the page")[0] ?? raw;

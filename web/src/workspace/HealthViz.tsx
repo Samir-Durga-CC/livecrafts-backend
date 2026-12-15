@@ -28,16 +28,19 @@ const WORD = { good: "Good", ok: "Needs work", bad: "Poor", none: "Not measured"
 // ---------------------------------------------------------------- the health cycle
 
 /** Check → Find issues → Fix → Re-check → Compare, each step's state read from the data on this page. */
-export function CycleStrip({ data, suggestions, outdated, busy }: { data: HealthData; suggestions: number; outdated: number; busy: boolean }) {
+export function CycleStrip({ data, suggestions, outdated, busy, fixing }: { data: HealthData; suggestions: number; outdated: number; busy: boolean; fixing?: string }) {
   const runs = data.history.length;
   const checked = !!data.checkedAt && (!!data.run || !!data.plugins);
   const steps: Array<{ label: string; detail: string; state: "done" | "now" | "todo" }> = [
     { label: "Check", detail: data.testing && !data.run ? "Testing speed…" : checked ? `Checked ${whenLabel(data.checkedAt!).toLowerCase()}` : "Not checked yet", state: data.testing && !data.run ? "now" : checked ? "done" : "todo" },
     { label: "Find issues", detail: checked ? (suggestions ? `${suggestions} found` : "Nothing urgent") : "After the check", state: checked ? "done" : "todo" },
-    { label: "Fix", detail: busy ? "The assistant is working" : outdated ? `${outdated} plugin${outdated === 1 ? "" : "s"} to update` : suggestions ? "Ready to fix" : "Nothing to fix", state: busy ? "now" : checked && !suggestions ? "done" : "todo" },
+    { label: "Fix", detail: busy ? fixing ?? "The assistant is working" : outdated ? `${outdated} plugin${outdated === 1 ? "" : "s"} to update` : suggestions ? "Ready to fix" : "Nothing to fix", state: busy ? "now" : checked && !suggestions ? "done" : "todo" },
     { label: "Re-check", detail: data.testing && data.run ? "Testing speed…" : runs >= 2 ? `${runs} checks so far` : "After a fix", state: data.testing && data.run ? "now" : runs >= 2 ? "done" : "todo" },
     { label: "Compare", detail: runs >= 2 ? "Before → now below" : "Needs two checks", state: runs >= 2 ? "done" : "todo" },
   ];
+  // In order: while a step is going on, the steps after it wait for it (they do not show an older "done").
+  const now = steps.findIndex((s) => s.state === "now");
+  if (now >= 0) for (const s of steps.slice(now + 1)) { s.state = "todo"; s.detail = `After ${steps[now].label.toLowerCase()}`; }
   return (
     <ol className="hc-strip" aria-label="Health cycle">
       {steps.map((st, i) => (
@@ -54,8 +57,10 @@ export function CycleStrip({ data, suggestions, outdated, busy }: { data: Health
 // ---------------------------------------------------------------- a score tile: now, the change since the check before, a sparkline
 
 export function Kpi({ label, device, history, fallback }: { label: string; device: Device; history: SpeedRunSummary[]; fallback?: SpeedReport }) {
-  const pts = pointsOf(history).map((p) => p[device]).filter((v): v is number => v !== null);
+  const all = pointsOf(history).filter((p) => p[device] !== null);
+  const pts = all.map((p) => p[device] as number);
   const now = pts.at(-1) ?? fallback?.scores.performance ?? null;
+  const at = all.at(-1)?.at ?? fallback?.fetchedAt;
   const before = pts.length >= 2 ? pts.at(-2)! : null;
   const delta = now !== null && before !== null ? now - before : null;
   const tone = scoreTone(now);
@@ -74,6 +79,7 @@ export function Kpi({ label, device, history, fallback }: { label: string; devic
         <Badge tone={TONE[tone]}>{tone === "good" ? <Icon.CircleCheck size={12} /> : tone === "none" ? null : <Icon.Alert size={12} />}{WORD[tone]}</Badge>
         {pts.length >= 2 && <Spark values={pts} device={device} />}
       </span>
+      {at && <time className="hp-meta num" dateTime={at} title={new Date(at).toLocaleString()}>Measured {new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time>}
     </div>
   );
 }

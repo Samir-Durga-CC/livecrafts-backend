@@ -41,6 +41,20 @@ const model = mockModel(async ({ prompt }: any) => {
   const out = lastTool?.output?.value ?? lastTool?.output;
   const wanted = user.match(/\bto\s+["“]?(.+?)["”]?\s*$/i)?.[1];
 
+  // An Automation routine run (its prompt carries the routine checklist): three steps a few seconds apart, a read,
+  // one change that waits for approval (routines on "ask"), then a report - enough to see the run page live.
+  if (/AMC ROUTINE CHECKLIST/.test(user)) {
+    const RS = ["Run the health check", "Update plugins one by one", "Verify and summarize"];
+    const step = (n: number) => call("update_plan", { intro: "Weekly maintenance", items: RS.map((content, i) => ({ content, status: i < n ? "completed" : i === n ? "in_progress" : "pending" })) });
+    await sleep(2500);
+    if (plans === 0) return step(0);
+    if (!ran.includes("get_page_map")) return call("get_page_map", {});
+    if (plans === 1) return step(1);
+    if (!ran.includes("make_change")) return call("make_change", { kind: "acf.field", target: "field_hero_title", value: "Fresh from the weekly check", reason: "Refresh the hero title (routine test change)" });
+    if (plans === 2) return step(2);
+    if (plans === 3) return step(3);
+    return say("**Weekly check finished.**\n\n- Health check: the home page loads, no errors.\n- Updates: the hero title change was approved and saved as a draft.\n- Nothing needs your attention.");
+  }
   if (/^\s*fail\b/i.test(user)) {
     if (!plans) return plan(0);
     throw new Error(PROVIDER_ERROR);

@@ -11,7 +11,8 @@ import { elapsed, useTick } from "./components/TaskCard";
 import { AppShell } from "./components/shell/AppShell";
 import { EmptyState, PageHeader, Segmented, Skeleton, StatTile, Tip, cx, toast } from "./components/ui";
 import { navigate } from "./router";
-import type { JobSummary, Site } from "./types";
+import { isRun, type JobSummary, type Site } from "./types";
+import { runHref } from "./router";
 import { useChecks, type Check } from "./siteChecks";
 import { ago } from "./util";
 
@@ -57,14 +58,14 @@ export default function DashboardPage() {
 
   const needs: Need[] = useMemo(() => {
     const out: Need[] = [];
-    for (const j of jobs) if (j.status === "waiting_approval")
+    for (const j of jobs) if (j.status === "waiting_approval" && !isRun(j)) // runs come in below, from Automation
       out.push({ key: `ok-${j.id}`, tone: "warning", kind: "approve", title: shell.titleOf(j), detail: `${j.pending.length || 1} change${j.pending.length > 1 ? "s" : ""} waiting for your OK`, site: siteName(j.siteId) || "New website", action: "Review", go: () => navigate(chatUrl(j)) });
     for (const e of autopilot?.escalations ?? [])
       out.push({ key: `esc-${e.taskId}-${e.siteId}`, tone: e.severity === "P1" ? "danger" : "warning", kind: "escalated", title: e.title, detail: `${e.severity} · ${humanizeError(e.what).title}`, site: siteName(e.siteId), action: "Open in Support", go: () => navigate("/support"),
-        alt: e.jobId ? { label: "Inspect chat", go: () => navigate(`/?site=${encodeURIComponent(e.siteId)}&job=${encodeURIComponent(e.jobId!)}`) } : undefined });
+        alt: { label: "View run", go: () => navigate(runHref(e.taskId, e.siteId)) } });
     for (const a of autopilot?.approvals ?? [])
-      out.push({ key: `apr-${a.taskId}-${a.siteId}`, tone: "warning", kind: "approve", title: a.title, detail: `Automation · ${a.pending} change${a.pending === 1 ? "" : "s"} to approve`, site: siteName(a.siteId), action: "Review", go: () => navigate(a.jobId ? `/?site=${encodeURIComponent(a.siteId)}&job=${encodeURIComponent(a.jobId)}` : "/autopilot") });
-    for (const j of jobs) if ((j.status === "failed" || j.status === "interrupted") && Date.now() - Date.parse(j.updatedAt) < DAY)
+      out.push({ key: `apr-${a.taskId}-${a.siteId}`, tone: "warning", kind: "approve", title: a.title, detail: `Automation · ${a.pending} change${a.pending === 1 ? "" : "s"} to approve`, site: siteName(a.siteId), action: "Review", go: () => navigate(runHref(a.taskId, a.siteId)) });
+    for (const j of jobs) if ((j.status === "failed" || j.status === "interrupted") && !isRun(j) && Date.now() - Date.parse(j.updatedAt) < DAY)
       out.push({ key: `fail-${j.id}`, tone: "danger", kind: "failed", title: shell.titleOf(j), detail: j.error ? humanizeError(j.error).title : "The run stopped before it finished.", site: siteName(j.siteId) || "New website", action: "Open", go: () => navigate(chatUrl(j)),
         alt: { label: "Retry", go: () => { api.resume(j.id).then(() => { toast.success("Running again"); shell.refreshJobs(); }).catch((e) => toast.error((e as Error).message)); } } });
     for (const s of sites) { const c = live.get(s.id); if (c && (c.error || c.status?.ok === false)) out.push({ key: `down-${s.id}`, tone: "danger", kind: "offline", title: `Livecrafts cannot reach ${s.name}`, detail: "Check that the site is up and the Livecrafts plugin is active.", site: host(s.url), action: "Check connection", go: () => shell.openDialog("sites"), alt: { label: "Visit site", go: () => window.open(s.url, "_blank", "noopener") } }); }
@@ -265,6 +266,11 @@ function SiteThumb({ site, v, down, small }: { site: Site; v: number; down?: boo
   );
 }
 
+/** Where a session opens: an Automation run on its run page, a chat in the chat. */
+function sessionHref(j: JobSummary, open: string) {
+  return j.origin?.kind === "automation" ? runHref(j.origin.taskId, j.siteId) : `${open}&job=${encodeURIComponent(j.id)}`;
+}
+
 function SiteMenu({ site, open, onRefreshThumb }: { site: Site; open: string; onRefreshThumb: () => void }) {
   const shell = useShell();
   return (
@@ -312,9 +318,9 @@ function SiteCard({ site, check, list, asking, working, paused, down, v, onRefre
         </dl>
         <div className="site-card-agent"><AgentCell asking={asking} working={working} paused={paused} /></div>
         <div className="site-card-foot">
-          {last ? <a href={`${open}&job=${encodeURIComponent(last.id)}`} className="cell-link" title={shell.titleOf(last)}><Lu.Clock size={13} /><span className="num">{ago(last.updatedAt)}</span><span className="site-card-last">{shell.titleOf(last)}</span></a>
+          {last ? <a href={sessionHref(last, open)} className="cell-link" title={shell.titleOf(last)}><Lu.Clock size={13} /><span className="num">{ago(last.updatedAt)}</span><span className="site-card-last">{shell.titleOf(last)}</span></a>
             : <span className="cell-muted">No chats yet</span>}
-          <a href={asking ? `${open}&job=${encodeURIComponent(asking.id)}` : open} className={cx("btn sm", asking && "primary")}>{asking ? "Review" : "Open"}</a>
+          <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm", asking && "primary")}>{asking ? "Review" : "Open"}</a>
         </div>
       </div>
     </article>
@@ -345,7 +351,7 @@ function SiteRow({ site, check, list, asking, working, paused, down, v, onRefres
       <td data-label="Phone speed"><Speed check={check} /></td>
       <td data-label="Agent"><AgentCell asking={asking} working={working} paused={paused} /></td>
       <td data-label="Last activity">
-        {last ? <a href={`${open}&job=${encodeURIComponent(last.id)}`} className="cell-link" title={shell.titleOf(last)}><span className="num">{ago(last.updatedAt)}</span><small className="cell-sub">{shell.titleOf(last)}</small></a>
+        {last ? <a href={sessionHref(last, open)} className="cell-link" title={shell.titleOf(last)}><span className="num">{ago(last.updatedAt)}</span><small className="cell-sub">{shell.titleOf(last)}</small></a>
           : <span className="cell-muted">No chats yet</span>}
       </td>
       <td className="site-acts">

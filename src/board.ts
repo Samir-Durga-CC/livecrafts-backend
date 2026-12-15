@@ -5,7 +5,7 @@ import { JiraClient } from "./jira.js";
 import type { JobRunner } from "./jobs.js";
 import { secrets } from "./secrets.js";
 import { JsonStore, newId } from "./store.js";
-import type { ApprovalMode, Job, Site } from "./types.js";
+import type { ApprovalMode, Job, JobOrigin, Site } from "./types.js";
 import { log } from "./usage.js";
 
 /**
@@ -138,6 +138,17 @@ export class Board {
     return this.store.list().filter((t) => archived || !t.archived).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
   get(id: string) { return this.store.get(id); }
+
+  private origins?: { at: number; map: Map<string, JobOrigin> };
+  /** Which task (or Automation routine run) started a session; for sessions made before Job.origin existed. */
+  originForJob(jobId: string): JobOrigin | undefined {
+    if (!this.origins || Date.now() - this.origins.at > 5_000) {
+      const map = new Map<string, JobOrigin>();
+      for (const t of this.list(true)) for (const r of t.runs) if (r.jobId) map.set(r.jobId, originOf(t));
+      this.origins = { at: Date.now(), map };
+    }
+    return this.origins.map.get(jobId);
+  }
   /** Every task linked to this Jira issue. */
   linked(jiraKey: string) { return this.store.list().find((t) => t.jira?.key === jiraKey && !t.archived); }
 
@@ -349,6 +360,7 @@ export class Board {
         const job = this.runner!.create(site.id, promptOf(t), contextOf(t, site, t.runs.length), [], {
           approvalMode: t.approvalMode, model: t.model, layoutPicker: false,
           account: acc ? { id: acc.id, name: acc.name } : undefined,
+          origin: originOf(t),
         });
         r.jobId = job.id;
       }
@@ -477,6 +489,12 @@ export function formatJiraWorklog(t: BoardTask, siteName: (id: string) => string
     return `• ${name}: ${r.state}${chat}`;
   });
   return `${header}\n\n${lines.join("\n")}`;
+}
+
+/** What a run's session belongs to: an Automation routine run (label `routine:<id>`), else a board task. */
+function originOf(t: BoardTask): JobOrigin {
+  const routineId = t.labels.find((l) => l.startsWith("routine:"))?.slice(8);
+  return { kind: t.labels.includes("autopilot") ? "automation" : "board", taskId: t.id, taskKey: t.key, title: t.title, ...(routineId ? { routineId } : {}) };
 }
 
 function promptOf(t: BoardTask) {
