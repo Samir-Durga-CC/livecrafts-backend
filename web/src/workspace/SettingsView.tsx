@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
-import { Icon } from "../icons";
+import { Icon, Lu } from "../icons";
+import { ReportBar } from "../components/ReportBar";
+import { SiteGlyph } from "../components/shell/Shell";
+import { useChecks } from "../siteChecks";
 import { Segmented, Switch, Tip, confirmAction, toast, useMediaQuery, useTheme, type ThemePref } from "../components/ui";
 import { api, type PluginRelease } from "../api";
 import { ConnectionsSection } from "../components/Connections";
@@ -14,16 +17,16 @@ import { LAYOUTS, prefsWs, type Layout } from "./layout";
 export type SettingsSection = "general" | "agent" | "models" | "mcp" | "voice" | "design" | "browser" | "sites" | "account" | "screens";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: (p: { size?: number }) => ReactNode; group: string }[] = [
-  { id: "general", label: "General", icon: Icon.Settings, group: "Workspace" },
-  { id: "agent", label: "AI agent", icon: Icon.Sparkle, group: "Workspace" },
-  { id: "sites", label: "Sites", icon: Icon.Globe, group: "Workspace" },
-  { id: "models", label: "AI connections", icon: Icon.Key, group: "Integrations" },
-  { id: "mcp", label: "MCP servers", icon: Icon.Plug, group: "Integrations" },
-  { id: "voice", label: "Voice", icon: Icon.Mic, group: "Integrations" },
-  { id: "design", label: "Image and Figma", icon: Icon.Image, group: "Integrations" },
-  { id: "browser", label: "Browser, hosting, speed", icon: Icon.Window, group: "Integrations" },
-  { id: "account", label: "Account", icon: Icon.Users, group: "You" },
-  { id: "screens", label: "All screens", icon: Icon.Grid, group: "You" },
+  { id: "general", label: "General", icon: Lu.Cog, group: "Workspace" },
+  { id: "agent", label: "AI agent", icon: Lu.Bot, group: "Workspace" },
+  { id: "sites", label: "WordPress sites", icon: Lu.WordPress, group: "Workspace" },
+  { id: "models", label: "AI connections", icon: Lu.KeyRound, group: "Integrations" },
+  { id: "mcp", label: "MCP servers", icon: Lu.Plug, group: "Integrations" },
+  { id: "voice", label: "Voice", icon: Lu.Mic, group: "Integrations" },
+  { id: "design", label: "Image and Figma", icon: Lu.Image, group: "Integrations" },
+  { id: "browser", label: "Browser, hosting, speed", icon: Lu.AppWindow, group: "Integrations" },
+  { id: "account", label: "Account", icon: Lu.UserRound, group: "You" },
+  { id: "screens", label: "All screens", icon: Lu.LayoutGrid, group: "You" },
 ];
 
 /**
@@ -117,27 +120,7 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
         </TabsPanel>
 
         <TabsPanel value="sites" className="st-panel">
-          <Section title="Connected sites" actions={<><button type="button" className="btn sm" onClick={onManageSites}>Manage</button><button type="button" className="btn primary sm" onClick={onAddSite}><Icon.Plus size={14} />Connect a site</button></>}>
-            {sites.length === 0 ? <p className="hp-note">No sites yet. Connect one with the Livecrafts plugin installed.</p> : (
-              <ul className="st-sites">
-                {sites.map((s) => (
-                  <li key={s.id}>
-                    <Icon.Globe size={15} />
-                    <span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "")}</small></span>
-                    {s.hosting ? <span className="badge badge-success">Hosting linked</span> : <span className="badge badge-outline">No hosting</span>}
-                    <Tip content={`Disconnect ${s.name}`}>
-                      <button type="button" className="btn ghost sm" onClick={async () => {
-                        if (!(await confirmAction({ title: `Disconnect ${s.name}?`, description: `The assistant can no longer change ${s.url.replace(/^https?:\/\//, "")}. Nothing on the site itself is changed, and you can connect it again any time.`, confirmLabel: "Disconnect", destructive: true }))) return;
-                        try { await api.deleteSite(s.id); toast.success(`${s.name} disconnected`); onSites(); }
-                        catch (e) { toast.error((e as Error).message); }
-                      }}>Disconnect</button>
-                    </Tip>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Section>
-          <PluginSection />
+          <SitesPanel sites={sites} onAddSite={onAddSite} onManageSites={onManageSites} onSites={onSites} />
         </TabsPanel>
 
         <TabsPanel value="models" className="st-panel"><ConnectionsSection /></TabsPanel>
@@ -176,15 +159,98 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
 }
 
 /** The newest Livecrafts plugin from the update feed: its version, and the zip to upload in WordPress. */
-function PluginSection() {
+const host = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+/** "1.2.10" vs "1.2.9": numeric parts compared in order. */
+const older = (a: string, b: string) => {
+  const x = a.split(/[.-]/).map((n) => parseInt(n, 10) || 0), y = b.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  return false;
+};
+
+/**
+ * WordPress sites: how to connect one (the plugin, then the site), every connected site with its live connection and
+ * plugin version, and one line that sums it up.
+ */
+function SitesPanel({ sites, onAddSite, onManageSites, onSites }: { sites: Site[]; onAddSite: () => void; onManageSites: () => void; onSites: () => void }) {
   const [rel, setRel] = useState<PluginRelease | null>(null);
+  const [relErr, setRelErr] = useState("");
+  const live = useChecks(sites);
+  useEffect(() => { api.pluginRelease().then(setRel, (e) => setRelErr((e as Error).message)); }, []);
+  const checked = sites.filter((s) => live.get(s.id));
+  const down = checked.filter((s) => { const c = live.get(s.id)!; return !!c.error || c.status?.ok === false; });
+  const outdated = rel ? checked.filter((s) => { const v = live.get(s.id)?.status?.plugin; return v && older(v, rel.version); }) : [];
+  return (
+    <>
+      <section className="wp-hero" aria-labelledby="wp-hero-title">
+        <span className="wp-hero-mark" aria-hidden="true"><Lu.WordPress size={26} /></span>
+        <div className="wp-hero-body">
+          <h3 id="wp-hero-title">Connect a WordPress site</h3>
+          <p>The Livecrafts plugin lets the agent see and change a site safely: every change is a draft first and can be undone.</p>
+          <ol className="wp-steps">
+            <li><span className="num">1</span>Download the plugin</li>
+            <li><span className="num">2</span>In WordPress: Plugins › Add New › Upload, then Activate</li>
+            <li><span className="num">3</span>Connect the site here with its address</li>
+          </ol>
+          <PluginDownload rel={rel} err={relErr} onConnect={onAddSite} />
+        </div>
+      </section>
+
+      <Section title="Connected sites" actions={<>
+        <button type="button" className="btn ghost sm" onClick={live.recheck}><Lu.RefreshCw size={14} />Check again</button>
+        <button type="button" className="btn sm" onClick={onManageSites}>Manage</button>
+      </>}>
+        {sites.length === 0 ? <p className="hp-note">No sites yet. Install the plugin on a site, then connect it above.</p> : (
+          <div className="table-wrap st-sites-wrap">
+            <table className="table-v st-sites-table">
+              <thead><tr><th>Website</th><th>Connection</th><th>Plugin</th><th>Hosting</th><th><span className="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                {sites.map((s) => {
+                  const c = live.get(s.id);
+                  const bad = !!c && (!!c.error || c.status?.ok === false);
+                  const v = c?.status?.plugin;
+                  return (
+                    <tr key={s.id}>
+                      <td><span className="st-site"><SiteGlyph name={s.name} /><span><b>{s.name}</b><small className="mono">{host(s.url)}</small></span></span></td>
+                      <td>{!c ? <span className="cell-muted"><span className="spin" aria-hidden="true" />Checking</span>
+                        : bad ? <span className="net bad"><span className="net-dot" aria-hidden="true" />Can’t reach</span>
+                        : <span className="net ok"><span className="net-dot" aria-hidden="true" />Online{c.status?.ms ? <span className="num cell-muted"> {c.status.ms} ms</span> : null}</span>}</td>
+                      <td>{v ? <span className="st-ver"><span className="mono">{v}</span>{rel && older(v, rel.version) && <span className="badge badge-warning">Update to {rel.version}</span>}</span> : <span className="cell-muted">–</span>}</td>
+                      <td>{s.hosting ? <span className="badge badge-success">Linked</span> : <span className="cell-muted">Not linked</span>}</td>
+                      <td className="st-site-acts">
+                        <Tip content={`Disconnect ${s.name}`}>
+                          <button type="button" className="btn ghost sm" onClick={async () => {
+                            if (!(await confirmAction({ title: `Disconnect ${s.name}?`, description: `The assistant can no longer change ${host(s.url)}. Nothing on the site itself is changed, and you can connect it again any time.`, confirmLabel: "Disconnect", destructive: true }))) return;
+                            try { await api.deleteSite(s.id); toast.success(`${s.name} disconnected`); onSites(); }
+                            catch (e) { toast.error((e as Error).message); }
+                          }}>Disconnect</button>
+                        </Tip>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      {sites.length > 0 && (
+        <ReportBar icon={<Lu.Activity size={17} />} title="Connection report" tone={down.length ? "danger" : outdated.length ? "warning" : checked.length === sites.length ? "success" : undefined}
+          actions={down.length > 0 && <button type="button" className="btn sm" onClick={onManageSites}>Fix connection</button>}>
+          {checked.length < sites.length ? <>Checking <span className="num">{sites.length - checked.length}</span> of <span className="num">{sites.length}</span> sites…</>
+            : <><span className="num">{sites.length}</span> site{sites.length === 1 ? "" : "s"} connected: <b className="num">{sites.length - down.length}</b> online{down.length ? <>, <b className="num">{down.length}</b> can’t be reached ({down.map((s) => s.name).join(", ")})</> : ""}.</>}
+          {outdated.length > 0 && <> <span className="num">{outdated.length}</span> plugin{outdated.length === 1 ? " is" : "s are"} older than {rel!.version}: update {outdated.length === 1 ? "it" : "them"} from the site’s health report (Plugins).</>}
+          {checked.length === sites.length && !down.length && !outdated.length && " Every plugin is up to date."}
+        </ReportBar>
+      )}
+    </>
+  );
+}
+
+function PluginDownload({ rel, err, onConnect }: { rel: PluginRelease | null; err: string; onConnect: () => void }) {
   const [zipUrl, setZipUrl] = useState("");
-  const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api.pluginRelease().then(setRel, (e) => setErr((e as Error).message));
-    api.pluginZipUrl().then(setZipUrl).catch(() => {});
-  }, []);
+  useEffect(() => { api.pluginZipUrl().then(setZipUrl).catch(() => {}); }, []);
   const download = async () => {
     setBusy(true);
     try { const v = await api.downloadPlugin(); toast.success(`Downloaded livecrafts.zip${v ? ` (${v})` : ""}`); }
@@ -193,34 +259,33 @@ function PluginSection() {
   };
   const zipName = rel?.version ? `livecrafts-${rel.version}.zip` : "livecrafts.zip";
   return (
-    <Section title="WordPress plugin">
-      <Row label={rel ? `Livecrafts ${rel.version}` : err ? "Livecrafts plugin" : "Checking the newest version…"}
-        hint={err ? `The update feed did not answer: ${err}` : rel
-          ? `Newest on the ${rel.channel} channel${rel.lastUpdated ? `, released ${rel.lastUpdated.slice(0, 10)}` : ""}. Needs WordPress ${rel.requires}+ and PHP ${rel.requiresPhp}+. Click Download, then drag ${zipName} from your Downloads bar onto WordPress: Plugins › Add New › Upload.`
-          : "The zip to install on a site."}>
-        <div className="qs-actions">
-          <button type="button" className="btn sm" onClick={() => void download()} disabled={busy || (!rel && !err)} data-pending={busy || undefined}>
-            <Icon.Download size={14} />{busy ? "Downloading…" : `Download ${zipName}`}
-          </button>
-          <a
-            href={zipUrl || "#"}
-            download={zipName}
-            draggable={!!zipUrl}
-            onDragStart={(e) => {
-              if (!zipUrl) return;
-              e.dataTransfer.effectAllowed = "copy";
-              e.dataTransfer.setData("DownloadURL", `application/zip:${zipName}:${zipUrl}`);
-            }}
-            onClick={(e) => { if (!zipUrl) { e.preventDefault(); void download(); } }}
-            className={`qs-drag${zipUrl ? "" : " disabled"}`}
-            title="Drag onto Desktop or a folder"
-          >
-            <Icon.Plug size={14} />
-            <span>Drag to Desktop</span>
-          </a>
-        </div>
-      </Row>
-    </Section>
+    <>
+      <div className="wp-hero-acts">
+        <button type="button" className="btn" onClick={() => void download()} disabled={busy || (!rel && !err)} data-pending={busy || undefined}>
+          <Lu.Download size={15} />{busy ? "Downloading…" : `Download ${zipName}`}
+        </button>
+        <a
+          href={zipUrl || "#"}
+          download={zipName}
+          draggable={!!zipUrl}
+          onDragStart={(e) => {
+            if (!zipUrl) return;
+            e.dataTransfer.effectAllowed = "copy";
+            e.dataTransfer.setData("DownloadURL", `application/zip:${zipName}:${zipUrl}`);
+          }}
+          onClick={(e) => { if (!zipUrl) { e.preventDefault(); void download(); } }}
+          className={`qs-drag${zipUrl ? "" : " disabled"}`}
+          title="Drag onto Desktop or a folder"
+        >
+          <Lu.Plug size={14} />
+          <span>Drag to Desktop</span>
+        </a>
+        <button type="button" className="btn primary" onClick={onConnect}><Lu.Link size={15} />Connect a site</button>
+      </div>
+      <small className="wp-hero-note">{err ? `The update feed did not answer: ${err}` : rel
+        ? `Livecrafts ${rel.version}, newest on the ${rel.channel} channel${rel.lastUpdated ? `, released ${rel.lastUpdated.slice(0, 10)}` : ""}. Needs WordPress ${rel.requires}+ and PHP ${rel.requiresPhp}+.`
+        : "Checking the newest version…"}</small>
+    </>
   );
 }
 

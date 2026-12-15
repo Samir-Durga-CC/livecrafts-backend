@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import type { Site, TemplateRow, TemplatesReport } from "./types";
+import { Segmented } from "./components/ui";
 
 /**
  * The component gallery: every section the assistant can build, each one ISOLATED in its own frame with the code
@@ -29,10 +30,39 @@ html,body{margin:0;padding:0;background:#fff;}
 body>*{max-width:100%}</style>
 </head><body>${r.html}</body></html>`;
 
+/** The standalone gallery page (/components): its own header and site picker around the gallery. */
 export default function ComponentsPage() {
   const params = new URLSearchParams(location.search);
   const [sites, setSites] = useState<Site[]>([]);
   const [siteId, setSiteId] = useState(params.get("site") ?? localStorage.getItem("lc_site") ?? "");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.sites()
+      .then((s) => { setSites(s); if (!siteId && s[0]) setSiteId(s[0].id); })
+      .catch((e) => setError(e instanceof ApiError && e.status === 401
+        ? "The backend asks for its token: open the main app once and enter it, then reload."
+        : (e as Error).message));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="tpl-page cmp-page">
+      <header className="tpl-head">
+        <a className="tpl-back" href={`/library?tab=components${siteId ? `&site=${siteId}` : ""}`}>← Livecrafts</a>
+        <h1>Components</h1>
+        <span className="grow" />
+        {sites.length > 1 && (
+          <select value={siteId} onChange={(e) => { setSiteId(e.target.value); localStorage.setItem("lc_site", e.target.value); }} aria-label="Site">
+            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        )}
+      </header>
+      {error && <div className="tpl-note bad">{error}</div>}
+      {siteId && <ComponentsGallery siteId={siteId} site={sites.find((s) => s.id === siteId)} />}
+    </div>
+  );
+}
+
+/** Every component, rendered by one website (its fonts and colours), with a width switch and the code beside it. */
+export function ComponentsGallery({ siteId, site }: { siteId: string; site?: Site }) {
   const [report, setReport] = useState<TemplatesReport | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -41,14 +71,16 @@ export default function ComponentsPage() {
   const [shown, setShown] = useState<Record<string, Rendered>>({});
   const [code, setCode] = useState<string>("");
   const asked = useRef<Set<string>>(new Set());
-
+  // how wide a card is decides how far a desktop page is shrunk to fit it
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(1200);
   useEffect(() => {
-    api.sites()
-      .then((s) => { setSites(s); if (!siteId && s[0]) setSiteId(s[0].id); })
-      .catch((e) => setError(e instanceof ApiError && e.status === 401
-        ? "The backend asks for its token: open the main app once and enter it, then reload."
-        : (e as Error).message));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setRoom(Math.max(280, e.contentRect.width - 2)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const load = useCallback(() => {
     if (!siteId) return;
@@ -74,33 +106,19 @@ export default function ComponentsPage() {
     for (const t of rows) render(t.id, variant[t.id] ?? (t.variants ?? [])[0] ?? "");
   }, [rows, variant, report, render]);
 
-  const site = sites.find((s) => s.id === siteId);
   const snippet = (t: TemplateRow, v: string) => {
     const attrs = v ? ` variant="${v}"` : "";
     return t.list ? `[${t.shortcode}${attrs} heading="…"]\n  [ai_item …]\n[/${t.shortcode}]` : `[${t.shortcode}${attrs} heading="…"]`;
   };
 
   return (
-    <div className="tpl-page cmp-page">
-      <header className="tpl-head">
-        <a className="tpl-back" href={`/${siteId ? `?site=${siteId}` : ""}`}>← Livecrafts</a>
-        <h1>Components</h1>
+    <div className="cmp-gallery" ref={box}>
+      <div className="tb-bar">
+        <Segmented<Width> size="sm" aria-label="Screen size" value={width} onValueChange={setWidth}
+          items={[{ value: "desktop", label: "Desktop" }, { value: "tablet", label: "Tablet" }, { value: "mobile", label: "Phone" }]} />
         <span className="grow" />
-        {sites.length > 1 && (
-          <select value={siteId} onChange={(e) => { setSiteId(e.target.value); localStorage.setItem("lc_site", e.target.value); }} aria-label="Site">
-            {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        )}
-        <div className="cmp-widths" role="tablist" aria-label="Screen size">
-          {(Object.keys(WIDTHS) as Width[]).map((w) => (
-            <button key={w} role="tab" aria-selected={width === w} className={width === w ? "on" : ""} onClick={() => setWidth(w)}>
-              {w === "desktop" ? "Desktop" : w === "tablet" ? "Tablet" : "Phone"}
-            </button>
-          ))}
-        </div>
-        <button className="tpl-btn" onClick={load} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
-      </header>
-
+        <button type="button" className="btn sm" onClick={load} disabled={loading}>{loading ? <span className="spin xs" /> : null}{loading ? "Loading…" : "Refresh"}</button>
+      </div>
       {error && <div className="tpl-note bad">{error}</div>}
       {report && !report.active && <div className="tpl-note warn">{report.note ?? "The template library is not active on this site."}</div>}
 
@@ -135,7 +153,7 @@ export default function ComponentsPage() {
                         ))}
                       </div>
                     )}
-                    <button className="tpl-btn" onClick={() => setCode(code === key ? "" : key)}>{code === key ? "Preview" : "Code"}</button>
+                    <button type="button" className="btn sm" onClick={() => setCode(code === key ? "" : key)}>{code === key ? "Preview" : "Code"}</button>
                   </header>
 
                   {code === key ? (
@@ -155,7 +173,7 @@ export default function ComponentsPage() {
                           className="cmp-frame"
                           sandbox="allow-same-origin"
                           srcDoc={docFor(r, WIDTHS[width])}
-                          style={{ width: WIDTHS[width], height: (tall ? 620 : 300) / scaleFor(width), transform: `scale(${scaleFor(width)})` }}
+                          style={{ width: WIDTHS[width], height: (tall ? 620 : 300) / scaleFor(width, room), transform: `scale(${scaleFor(width, room)})` }}
                         />
                       )}
                     </div>
@@ -171,8 +189,7 @@ export default function ComponentsPage() {
 }
 
 /** A 1280px desktop page has to be shrunk to sit in a card; a phone frame is shown at its real size. */
-function scaleFor(width: Width): number {
-  if (width === "mobile") return 1;
-  const room = Math.min(window.innerWidth - 120, 1340);
-  return Math.min(1, room / WIDTHS[width]);
+function scaleFor(width: Width, room: number): number {
+  if (width === "mobile" && room >= WIDTHS.mobile) return 1;
+  return Math.min(1, Math.min(room, 1340) / WIDTHS[width]);
 }

@@ -1,0 +1,88 @@
+/**
+ * UI PREVIEW - the real backend and web UI with a fake site and a scripted stand-in for the model, to look at the chat's
+ * states without any real WordPress site or AI key:
+ *   cd web && npx vite build && cd .. && node --import tsx test/preview.ts   ->  http://127.0.0.1:8799
+ *
+ * Say (in a chat on "Aero (preview)"):
+ *   "fail ..."   a task list, then the provider error that killed a real health check (Retry, stopped card)
+ *   "slow ..."   a task list, then a 60 s wait (press Pause or Stop: the card must stop spinning)
+ *   "steps ..."  a task list ticked off one step at a time, then an answer
+ *   anything else: the demo's rules ("change the hero title to Welcome", "what changed?", "revert it")
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+process.env.LC_DATA_DIR = process.env.LC_DATA_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "lc-preview-"));
+process.env.LC_VERIFY_CHANGES = "0";
+const { JsonStore } = await import("../src/store.js");
+const { FileStore } = await import("../src/files.js");
+const { buildAgent } = await import("../src/agent.js");
+const { JobRunner } = await import("../src/jobs.js");
+const { createApp } = await import("../src/server.js");
+const { secrets } = await import("../src/secrets.js");
+const { mockModel, call, say } = await import("./mockModel.js");
+const { startFakeSite } = await import("./fakeSite.js");
+
+const fake = await startFakeSite();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const textOf = (m: any) => (typeof m?.content === "string" ? m.content : (m?.content ?? []).map((p: any) => p.text ?? "").join(" "));
+const PROVIDER_ERROR = 'Type validation failed: Value: {"type":"error","error":{"message":"No tool output found for function call call_5d25d0b505984707a374fc9835f37257.","type":"invalid_request_error","param":"input","code":"validation_error"}}. Error message: [ { "code": "invalid_union", "errors": [ [ { "code": "invalid_value", "values": [ "response.output_text.delta" ], "path": [ "type" ], "message": "Invalid input: expected \\"response.output_text.delta\\"" } ] ] } ]';
+const STEPS = ["Check sandbox environment", "Install WordPress and configure database", "Start and verify WordPress", "Open the website preview"];
+const plan = (done: number, intro = "Set up an isolated WordPress sandbox for preview and development.") =>
+  call("update_plan", { intro, items: STEPS.map((content, i) => ({ content, status: i < done ? "completed" : i === done ? "in_progress" : "pending" })) });
+
+const model = mockModel(async ({ prompt }: any) => {
+  const user = textOf([...prompt].reverse().find((m: any) => m.role === "user"));
+  const after = prompt.findLastIndex((m: any) => m.role === "user");
+  const ran = prompt.slice(after).filter((m: any) => m.role === "tool").map((m: any) => m.content?.[0]?.toolName);
+  const plans = ran.filter((t: string) => t === "update_plan").length;
+  const lastTool = [...prompt].reverse().find((m: any) => m.role === "tool")?.content?.[0];
+  const out = lastTool?.output?.value ?? lastTool?.output;
+  const wanted = user.match(/\bto\s+["“]?(.+?)["”]?\s*$/i)?.[1];
+
+  if (/^\s*fail\b/i.test(user)) {
+    if (!plans) return plan(0);
+    throw new Error(PROVIDER_ERROR);
+  }
+  if (/^\s*slow\b/i.test(user)) {
+    if (!plans) return plan(0);
+    await sleep(60_000);
+    return say("Finished the slow step.");
+  }
+  if (/^\s*steps\b/i.test(user)) {
+    if (plans < STEPS.length + 1) { await sleep(1500); return plan(plans, "Run the four setup steps one by one."); }
+    return say("All four steps are done. The preview is ready.");
+  }
+
+  if (!ran.length) {
+    if (/what changed|history|status/i.test(user)) return call("site_status", {});
+    if (/revert|undo/i.test(user)) return call("site_history", { limit: 5 });
+    if (wanted && /heading/i.test(user)) return call("make_change", { kind: "el.setting", target: "abc123:title", value: wanted, reason: `Change the Elementor heading to “${wanted}”` });
+    if (wanted && /title/i.test(user)) return call("make_change", { kind: "acf.field", target: "field_hero_title", value: wanted, reason: `Change the hero title to “${wanted}”` });
+    return call("get_page_map", {});
+  }
+  const last = ran.at(-1);
+  if (last === "make_change") return say(out?.ok === false ? `The site refused: ${out.error}` : `Done - **${out?.change?.summary}**.\n\nIt is a **draft**: you see it on the site, visitors do not until you press **Deploy**.`);
+  if (last === "site_status") return say(`**${out?.draftCount ?? 0} draft change(s)** waiting to be deployed.`);
+  if (last === "site_history") { const first = out?.changes?.find((c: any) => c.status !== "discarded"); return first ? call("revert_change", { changeId: first.id, reason: `Revert “${first.summary}”` }) : say("There is nothing to revert."); }
+  if (last === "revert_change") return say(out?.ok === false ? `Could not revert: ${out.error}` : `Reverted. ${out?.note ?? ""}`);
+  if (last === "get_page_map") return say(`Editable on this page:\n\n${(out?.values ?? []).map((v: any) => `- **${v.label}**: ${v.value}`).join("\n")}\n\nTry *“change the hero title to Welcome”*, *“fail”*, *“slow”* or *“steps”*.`);
+  return say("Done.");
+}, { delayMs: 20 });
+
+const sites = new JsonStore<any>(path.join(process.env.LC_DATA_DIR!, "sites"));
+const jobs = new JsonStore<any>(path.join(process.env.LC_DATA_DIR!, "jobs"));
+const files = new FileStore();
+if (!sites.get("site_preview")) sites.put({ id: "site_preview", name: "Aero (preview)", url: fake.url, username: "admin", appPassword: "demo demo demo", createdAt: new Date().toISOString() });
+else sites.put({ ...sites.get("site_preview"), url: fake.url });
+secrets.setSiteSecret("site_preview", fake.s.secret);
+// Two more, for the Websites dashboard: a second site on the same fake WordPress, and one nobody can reach.
+sites.put({ id: "site_preview2", name: "Northwind (preview)", url: fake.url, username: "admin", appPassword: "demo demo demo", createdAt: new Date().toISOString() });
+secrets.setSiteSecret("site_preview2", fake.s.secret);
+sites.put({ id: "site_offline", name: "Old shop (offline preview)", url: "http://127.0.0.1:9", username: "admin", appPassword: "demo demo demo", createdAt: new Date().toISOString() });
+const runner = new JobRunner(jobs, sites, buildAgent(files, { model, hostinger: null, browser: null }));
+const port = Number(process.env.PREVIEW_PORT ?? 8799);
+createApp(runner, sites, files).listen(port, "127.0.0.1", () => {
+  console.log(`\nLivecrafts PREVIEW  →  http://127.0.0.1:${port}\n  data: ${process.env.LC_DATA_DIR}\n  try: "fail" | "slow" | "steps" | "change the hero title to Welcome"\n`);
+});

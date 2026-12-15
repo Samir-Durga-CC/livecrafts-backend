@@ -21,6 +21,7 @@ import type { ApprovalMode, Job, JobEvent, JobPlan, JobStatus, PendingApproval, 
 import { APPROVAL_MODES } from "./types.js";
 import { WRITE_TOOLS, compactMap } from "./tools.js";
 import { compactMessages, measure } from "./chatContext.js";
+import { closeOpenToolCalls } from "./toolPairs.js";
 
 /** The system prompt + site context is built inside the agent; for the gauge, its usual size is close enough. */
 const SYSTEM_CHARS_ESTIMATE = 48_000;
@@ -929,6 +930,8 @@ export class JobRunner {
       const saveProgress =() => { job.partial = { steps: [...stepMessages], tools: [...toolResults] }; this.jobs.put(job); };
       let step = 0;
       let stepStart = Date.now();
+      // A tool call without a result makes the provider reject the whole chat: close any left open first.
+      job.messages = closeOpenToolCalls(job.messages);
       const result = await agent.stream({
         messages: job.messages,
         abortSignal: AbortSignal.any([AbortSignal.timeout(job.wpAdmin ? config.jobTimeoutBrowserMs : config.jobTimeoutMs), ctl.abort.signal]),

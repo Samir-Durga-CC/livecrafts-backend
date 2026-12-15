@@ -599,7 +599,7 @@ html:has(.tpl-page), body:has(.tpl-page) { overflow-y: auto; height: auto; }
 .more-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .more-chips span { font-size: 11.5px; color: var(--muted); background: var(--hover); border: 1px solid var(--line); border-radius: 99px; padding: 3px 9px; }
 .more-card input[aria-invalid="true"] { border-color: var(--bad); }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .w-tabs { overflow-x: auto; scrollbar-width: none; }
 .w-tabs button { flex: none; }
 

@@ -3,7 +3,7 @@
 Read this first when you pick up work in this repo (another agent, another session, or a person). Update it at the end of
 every session: what changed, what is verified, what is left. Keep it short and factual; details belong in commits.
 
-_Last updated: 2026-12-13 (on `staging`, see "Staging now" just below and "Session 2026-12-12"; older sections are from 2026-12-10/11)._
+_Last updated: 2026-12-15 (dashboard rebuild on `feat/dashboard-shell`, see "Session 2026-12-15"; before that 2026-12-13 on `staging`, see "Staging now" just below and "Session 2026-12-12"; older sections are from 2026-12-10/11)._
 
 ## Staging now (2026-12-13) — start here on any device
 
@@ -22,6 +22,41 @@ _Last updated: 2026-12-13 (on `staging`, see "Staging now" just below and "Sessi
   was shown in a chat screenshot on 2026-12-13: replace it after testing (railway.com/account/tokens, then
   `scripts/configure-staging.mts <token-file>`).
 - **CI note:** deploys were red from `4b541c5` to `b1a2bbe` (human-cursor timing on Linux), fixed in `b1a2bbe`.
+
+## Session 2026-12-15: dashboard rebuild, phases 0-1b (branch `feat/dashboard-shell` from `staging` `c252d81`, NOT committed)
+
+Samir's brief: the web app should feel like a premium coding agent for developers and non-technical clients. Only
+`staging` is the base (not `merge/ui-redesign`). Worktree: `.claude/worktrees/dashboard-recreation-878116/backend`.
+- **Phase 0 (chat basics):** header no longer scrolls away (`.sr-only` escaped `overflow: hidden`; frames are
+  `position: fixed`); task cards stop spinning when a run is paused, stopped or failed ("Paused at step 1 · 0 of 4
+  done"); errors read plainly with Retry and folded "Technical details" (`components/ErrorNote.tsx`, also on
+  Automation and Support); context meter shows its %. Backend: `src/toolPairs.ts` closes tool calls left without a
+  result before every model call (the "No tool output found for function call" failure); test `test/tool-pairs.ts`.
+- **Phase 1 (one shell):** `web/src/router.ts` (client-side pages), `components/shell/ShellContext.tsx` (shared data,
+  header slots), `components/shell/Shell.tsx` (one sidebar, fixed top bar and status line, background-work panel,
+  account dialogs, sign-in), `DashboardPage.tsx` (`/`: every website with connection, phone speed, what the agent is
+  doing, last activity; "Needs you" list), `ChatsPage.tsx` (`/chats`). The chat (`App.tsx`) lives in the shell:
+  its old sidebar is gone; projects moved into the site switcher. Background panel: step progress bars and
+  "Finished recently".
+- **Phase 1b (Samir's mockups: Library, Settings, Automation, Overview; "extract the good parts, don't copy"):**
+  icons are one Lucide outline family (`Lu` in `icons.tsx`, no new dependency); the sidebar nav is larger with a Pine
+  active tint, and chat history is a tree (website › project › chats, default project = no folder) plus "All
+  conversations" / Ctrl-Cmd K; the chat header is a breadcrumb (site / project / chat). Websites (`/`): stat tiles,
+  cards with a real picture of each home page (new `GET /sites/:id/thumbnail`, `siteThumbnail()` in
+  `src/browser.ts`: Playwright screenshot, cached a day in `data/thumbs`, never of an error page), a list view, a
+  "Needs your attention" panel with Review/Retry/Check actions, a "Last 24 hours" report bar. `/library` = tabs
+  Templates / Components / Section usage (old addresses open their tab). Settings › WordPress sites: setup card
+  (download plugin, connect), connected-sites table with live status and plugin version vs the feed, connection
+  report. Automation: per routine a header (schedule, next run, Pause/Resume, Edit, Run now, Stop all), the latest
+  run per site (status chip, step progress, Stop / Retry / Review / Report), a live panel (% and the run's task
+  list, View logs) and a run report. `components/ReportBar.tsx`, `siteChecks.ts` shared. Not yet seen live: the
+  Automation live panel during a running site (the preview's mock model finishes routine runs at once).
+- Local preview: `test/preview.ts` (fake site + scripted model; "fail", "slow", "steps"; now 3 sites, one offline),
+  `.claude/launch.json` "livecrafts-preview" on port 8799. Checked at 1280 and 375, light and dark.
+- **Next (planned with Samir):** phase 2 edit-in-place (backend rewind endpoint), tool-step cards with Retry,
+  composer shortcuts, queued messages; phase 3 Automation run detail with live logs and progress; phase 4 Connect a
+  site page (build new vs connect existing, stepper); phase 5 real multi-tenant workspaces (backend has none yet:
+  the sidebar's "Workspace" block is where the switcher goes).
 
 ## Session 2026-12-13 (late): design engine + Autopilot backend (on `staging`)
 

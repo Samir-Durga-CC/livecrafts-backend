@@ -267,7 +267,7 @@
 }
 
 /* ---------------------------------------------------------------- the frame of the other pages (AppShell) */
-.ashell { height: 100%; display: grid; grid-template-columns: 248px minmax(0, 1fr); background: var(--bg); }
+.ashell { position: fixed; inset: 0; overflow: clip; display: grid; grid-template-columns: 248px minmax(0, 1fr); background: var(--bg); }
 .ashell > .sidebar { border-right: 1px solid var(--line); min-height: 0; overflow: hidden; }
 .ashell-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .ashell-top { display: none; }
@@ -378,6 +378,10 @@
 .tc-mark.done { background: var(--success); color: var(--surface); }
 .tc-mark.done svg { stroke-width: 3; }
 .tc-mark.dropped { border: 1.5px solid var(--line-strong); color: var(--fg-4); }
+.tc-mark.halted { border: 1.5px solid var(--warning-line); background: var(--warning-bg); color: var(--warning); }
+.tc-mark.halted.failed { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger); }
+.tc-halt { color: var(--warning); font-weight: 500; }
+.tc-halt.failed { color: var(--danger); }
 .tc-foot { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--fg-3); }
 .tc-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-live .tc-now { color: var(--fg-2); }
@@ -446,7 +450,10 @@
 .c-foot .model-pill { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-foot .model-pill svg:first-child { display: none; }
 .c-foot .mode-pick .model-pill { background: none; }
-.c-foot .ctx-ring { width: 24px; height: 24px; }
+.c-foot .ctx-ring { width: auto; height: 24px; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px 0 4px; }
+.ctx-pct { font-size: 11.5px; color: var(--fg-3); }
+.ctx-ring.mid .ctx-pct { color: var(--warning); }
+.ctx-ring.high .ctx-pct { color: var(--danger); }
 .ws-dock .composer.cc { margin-bottom: 8px; }
 .ws-dock > .icon-btn { margin-bottom: 40px; }
 .embed .composer.cc .c-box { padding: 8px 8px 6px; border-radius: 14px; }
@@ -469,3 +476,26 @@
 .overlap-note > span { flex: 1; min-width: 0; }
 .overlap-note b { color: var(--fg); font-weight: 600; }
 .overlap-note .btn { flex: none; }
+/* ── Error note (ErrorNote): a plain sentence, a hint, the raw message folded away, Retry ── */
+.err-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--danger-line); border-radius: var(--r-lg); background: var(--danger-bg); color: var(--fg); min-width: 0; }
+.err-note.compact { padding: 8px 10px; gap: 8px; background: transparent; border-color: var(--line); }
+.err-ico { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--danger); }
+.err-body { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.err-title { font-size: 13.5px; font-weight: 500; line-height: 1.45; }
+.err-hint { font-size: 13px; color: var(--fg-2); line-height: 1.45; }
+.err-raw { margin-top: 4px; }
+.err-raw > summary { cursor: pointer; width: fit-content; font-size: 12.5px; color: var(--fg-3); list-style: none; display: inline-flex; align-items: center; gap: 4px; border-radius: var(--r-xs); }
+.err-raw > summary::-webkit-details-marker { display: none; }
+.err-raw > summary::before { content: "›"; display: inline-block; transition: transform var(--dur-fast) var(--ease-out); }
+.err-raw[open] > summary::before { transform: rotate(90deg); }
+.err-raw > summary:hover { color: var(--fg-2); }
+.err-raw > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.err-raw-box { position: relative; margin-top: 6px; }
+.err-raw-box pre { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; padding-right: 72px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--inset); font-size: 11.5px; line-height: 1.5; color: var(--fg-2); white-space: pre-wrap; word-break: break-word; }
+.err-copy { position: absolute; top: 6px; right: 6px; }
+.err-retry { flex: none; align-self: center; }
+.stopped-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--warning-line); border-radius: var(--r-lg); background: var(--warning-bg); font-size: 13px; color: var(--fg-2); }
+.stopped-row > svg { flex: none; color: var(--warning); }
+.stopped-row > span { flex: 1; min-width: 0; }
+.ap-err { margin-top: 6px; }
+.support-what { font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 64ch; }

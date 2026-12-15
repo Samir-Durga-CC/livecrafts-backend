@@ -24,7 +24,7 @@ export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded:
     <DialogFrame onClose={onClose} label="Connect a WordPress site">
       <form className="dialog" onSubmit={submit}>
         <h2>Connect a WordPress site</h2>
-        <p className="muted">The site needs the Livecrafts plugin (0.6+). We check the login before saving.</p>
+        <p className="muted">The site needs the Livecrafts plugin installed and active. We check the login before saving.</p>
         <label>Site name <input value={f.name} onChange={set("name")} placeholder="Aeromatic (optional)" /></label>
         <label>Site address <input required value={f.url} onChange={set("url")} placeholder="https://example.com" /></label>
         <label>WordPress username <input required value={f.username} onChange={set("username")} placeholder="admin" autoComplete="off" /></label>

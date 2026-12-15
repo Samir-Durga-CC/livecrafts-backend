@@ -404,6 +404,49 @@ export async function screenshotPage(siteUrl: string, a: { url?: string; selecto
   } finally { await page.close().catch(() => {}); }
 }
 
+/**
+ * A small picture of a site's home page, as a visitor sees it, for the Websites dashboard. One per site, taken at most
+ * once a day (or when asked to refresh) and kept in the data folder; a site the browser cannot see is not retried for
+ * ten minutes. Returns the file, or null when there is no picture and none could be taken.
+ */
+const THUMB_TTL = 24 * 3600_000;
+const thumbFails = new Map<string, number>();
+const thumbRuns = new Map<string, Promise<string | null>>();
+export async function siteThumbnail(siteId: string, siteUrl: string, fresh = false): Promise<string | null> {
+  if (!/^[\w-]+$/.test(siteId)) return null;
+  const dir = path.join(config.dataDir, "thumbs");
+  const file = path.join(dir, siteId + ".jpg");
+  const age = fs.existsSync(file) ? Date.now() - fs.statSync(file).mtimeMs : Infinity;
+  if (age < THUMB_TTL && !fresh) return file;
+  if ((thumbFails.get(siteId) ?? 0) > Date.now()) return age < Infinity ? file : null;
+  const running = thumbRuns.get(siteId);
+  if (running) return running;
+  const run = (async () => {
+    let page: Page | undefined;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      let status: number | null;
+      ({ page, status } = await openPage(siteUrl, undefined, "desktop"));
+      // no answer (the browser's own error page) or an error status: that is not a picture of the site
+      if (status === null || status >= 400) throw new Error(`home page answered ${status ?? "nothing"}`);
+      await page.waitForTimeout(600); // let entrance animations settle
+      const tmp = file + ".tmp";
+      await page.screenshot({ path: tmp, type: "jpeg", quality: 62, timeout: 20_000 });
+      fs.renameSync(tmp, file);
+      thumbFails.delete(siteId);
+      return file;
+    } catch {
+      thumbFails.set(siteId, Date.now() + 10 * 60_000);
+      return age < Infinity ? file : null; // an older picture beats none
+    } finally {
+      await page?.close().catch(() => {});
+      thumbRuns.delete(siteId);
+    }
+  })();
+  thumbRuns.set(siteId, run);
+  return run;
+}
+
 export function screenshotPath(id: string) {
   if (!/^shot_[a-f0-9]+$/.test(id)) return null;
   const f = path.join(config.dataDir, "screens", id + ".png");

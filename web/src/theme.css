@@ -153,7 +153,7 @@ code, .mono, pre, kbd { font-family: var(--mono); font-size: 12.5px; }
 .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum", "cv11"; }
 .font-display { font-family: var(--display); font-optical-sizing: auto; letter-spacing: -.02em; font-weight: 600; }
 .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px; border: 1px solid var(--line-strong); background: var(--inset); font: 500 11px var(--sans); color: var(--fg-3); }
 .thin-scroll { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 /* ui-sdk keeps a hidden native input beside each checkbox, switch and segmented control, placed absolutely: a scroll

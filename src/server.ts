@@ -49,7 +49,7 @@ import { callerName, canUseSite, verifyWidgetToken, type Caller } from "./auth.j
 import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
-import { analyzeDesign, closeBrowser, switchSteel, getInteractiveSessionInfo, screenshotPath, subscribeBrowserStream } from "./browser.js";
+import { analyzeDesign, closeBrowser, switchSteel, getInteractiveSessionInfo, screenshotPath, siteThumbnail, subscribeBrowserStream } from "./browser.js";
 import { BrowserApprovalRequired, runBrowserAction } from "./browserActions.js";
 import { BrowserPolicyError, type BrowserAction } from "./browserPolicy.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -395,6 +395,16 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         if (b.view !== "live") preview = await new Bridge(ss).previewToken().then((t) => t.token).catch(() => undefined);
         try { return send(res, 200, await snapshotPage(ss.url, { url: page, device }, { preview })); }
         catch (e) { return send(res, 502, { error: (e as Error).message }); }
+      }
+      // ---- the Websites dashboard's picture of a site's home page (the live site, as a visitor sees it; one a day)
+      const tn = url.pathname.match(/^\/sites\/([\w-]+)\/thumbnail$/);
+      if (tn && req.method === "GET") {
+        const ss = sites.get(tn[1]);
+        if (!ss || !canUseSite(caller, ss.id)) return send(res, 404, { error: "Unknown site" });
+        const f = await siteThumbnail(ss.id, ss.url, url.searchParams.get("fresh") === "1");
+        if (!f) return send(res, 404, { error: "No picture of this site yet: the server's browser could not open it." });
+        res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=3600" });
+        return void fs.createReadStream(f).pipe(res);
       }
       const pt = url.pathname.match(/^\/sites\/([\w-]+)\/preview-token$/);
       if (pt && req.method === "POST") { // the console preview shows the DRAFT view (what editors see) with a short-lived view-only token

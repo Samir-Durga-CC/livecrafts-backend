@@ -3,30 +3,25 @@ import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicat
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { PausedBar, type PauseKind } from "./components/PausedBar";
 import { ApiError, api, buildTimeline, followJob, getToken, lastStatus, ledgerFrom, setToken } from "./api";
-import { SignIn } from "./components/SignIn";
-import { InstructionsDialog, PasswordDialog } from "./components/AccountDialogs";
 import { ProjectDialog } from "./components/ProjectDialog";
-import { JiraDialog } from "./components/JiraDialog";
 import { DocumentsDialog } from "./components/DocumentsDialog";
 import { Composer, type Context } from "./components/Composer";
 import { BlogDialog } from "./components/BlogDialog";
-import { SiteDialog, TokenDialog } from "./components/Dialogs";
 import { Transcript } from "./components/Messages";
-import { Sidebar } from "./components/Sidebar";
-import { SitesDialog } from "./components/SitesDialog";
 import { RequestChanges } from "./components/RequestChanges";
 import { ModelPicker, shortLabel } from "./components/ModelPicker";
-import { Icon } from "./icons";
-import { Badge, Modal, confirmAction, Segmented, Sheet, Tip, UiRoot, cx, setTheme as saveTheme, toast, useMediaQuery, useTheme } from "./components/ui";
+import { Icon, Lu } from "./icons";
+import { Badge, Modal, Segmented, Tip, cx, toast, useMediaQuery } from "./components/ui";
 import type { SpeedRunSummary } from "./speed";
-import { NotificationBell } from "./components/NotificationBell";
 import { QuickStartCard } from "./components/QuickStartCard";
 import { ContextMeter } from "./components/ContextMeter";
 import { DeployDialog } from "./components/DeployDialog";
-import { BackgroundPanel } from "./components/BackgroundPanel";
-import { markRead, notify, registerServiceWorker, unreadBy, useNotes, type Section } from "./notify";
+import { HeaderSlot, useShell } from "./components/shell/ShellContext";
+import { Mark } from "./components/shell/Shell";
+import { replaceUrl, type Route } from "./router";
+import { markRead, notify } from "./notify";
 import { installApp, isInstalled, toggleFullscreen, useCanInstall } from "./install";
-import type { AccountInfo, Project, ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, Site, SubagentRun, TerminalEntry } from "./types";
+import type { ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, SubagentRun, TerminalEntry } from "./types";
 import { WRITE_TOOLS, groupRequests, prefs, titleOf, writeCount, type RequestGroup } from "./util";
 import { BrowserPane } from "./workspace/BrowserPane";
 import { PreviewPane } from "./workspace/PreviewPane";
@@ -37,7 +32,6 @@ import { SettingsView, type SettingsSection } from "./workspace/SettingsView";
 import { ApprovalMenu } from "./workspace/ApprovalMenu";
 import { LAYOUTS, commentsMessage, isLayout, isPaneTab, prefsWs, type Device, type ElementComment, type Layout, type PaneTab } from "./workspace/layout";
 
-const params = new URLSearchParams(location.search);
 const STATUS_TEXT: Record<string, string> = {
   idle: "Ready", queued: "Starting", running: "Working", waiting_approval: "Needs your approval", paused: "Paused",
   completed: "Done", failed: "Failed", interrupted: "Interrupted",
@@ -48,23 +42,24 @@ const STATUS_TONE: Record<string, "default" | "info" | "warning" | "success" | "
 const fresh = (ts: string) => Date.now() - Date.parse(ts) < 15_000;
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-/** The Livecrafts mark: a pointer and the dot it places. */
-function Mark() {
-  return <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.2 2.4 12.6 7 8.4 8.3 6.6 12.6z" fill="currentColor" /><circle cx="12.3" cy="12.3" r="1.7" fill="currentColor" /></svg>;
-}
-
-export default function App() {
+/**
+ * The chat page: one conversation with a site (or a new website), the browser pane beside it, and Settings. It lives
+ * inside the shell (sidebar, top bar, status line); its site switcher, title and actions go in the top bar's slots.
+ */
+export default function App({ route }: { route: Route }) {
+  const shell = useShell();
+  // The address this page opened with; later links reach it as route changes (see "Links into the chat" below).
+  const [params] = useState(() => new URLSearchParams(location.search));
   const [health, setHealth] = useState<{ model: string; authRequired: boolean; fullAccess?: boolean; themeWrites?: boolean; allowCli?: boolean; fullAccessSource?: "env" | "saved" | "default" } | null>(null);
-  const [sites, setSites] = useState<Site[]>([]);
+  const sites = shell.sites;
   const [siteId, setSiteId] = useState<string>(params.get("site") ?? "");
-  const [jobs, setJobs] = useState<JobSummary[]>([]);
+  const jobs = shell.jobs;
   const [jobId, setJobId] = useState<string>(params.get("job") ?? "");
   const [events, setEvents] = useState<JobEvent[]>([]);
   const [live, setLive] = useState(true);
-  const [dialog, setDialog] = useState<"" | "site" | "sites" | "token" | "instructions" | "password" | "jira">("");
-  const [me, setMe] = useState<{ root: boolean; account: AccountInfo | null } | null>(null);
-  const [signIn, setSignIn] = useState<string | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const setDialog = shell.openDialog;
+  const me = shell.me;
+  const projects = shell.projects;
   const [projectId, setProjectId] = useState<string>(params.get("project") ?? "");
   const [projectDialog, setProjectDialog] = useState<"" | "new" | string>("");
   const [docsFor, setDocsFor] = useState("");
@@ -74,16 +69,15 @@ export default function App() {
   const [pick, setPick] = useState<string>(() => localStorage.getItem("lc_model") ?? "");
   const [baseLedger, setBaseLedger] = useState<ChangeRecord[]>([]);
   const [navigate, setNavigate] = useState<{ url: string; n: number } | undefined>();
-  const [backgroundJobs, setBackgroundJobs] = useState<JobSummary[]>([]);
-  const [inspecting, setInspecting] = useState(false);
-  const [speedRuns, setSpeedRuns] = useState<SpeedRunSummary[]>([]);
+  const backgroundJobs = shell.background.jobs;
+  const speedRuns: SpeedRunSummary[] = shell.background.speedRuns;
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [draft, setDraft] = useState<{ text: string; n: number } | undefined>();
-  const [titles, setTitles] = useState(prefs.titles());
-  const [pinned, setPinned] = useState(prefs.pins());
+  const titles = shell.titles;
+  const pinned = shell.pinned;
   const [ctx, setCtx] = useState<Context>({ pageUrl: params.get("page") ?? undefined, selectedTarget: params.get("target") ?? undefined });
 
   // ---- the workspace's shape
@@ -95,8 +89,8 @@ export default function App() {
   const [sbOpen, setSbOpen] = useState(prefsWs.rail());
   const [drawer, setDrawer] = useState(false);
   const [driver, setDriver] = useState<"assistant" | "person" | null>(null);
-  const [view, setView] = useState<"work" | "settings" | "quickstart">("work");
-  const [settingsAt, setSettingsAt] = useState<SettingsSection>("general");
+  const [view, setView] = useState<"work" | "settings" | "quickstart">(() => (params.get("view") === "settings" ? "settings" : "work"));
+  const [settingsAt, setSettingsAt] = useState<SettingsSection>(() => (params.get("section") as SettingsSection | null) ?? "general");
   const [device, setDevice] = useState<Device>(() => (localStorage.getItem("lc_device") as Device) || "desktop");
   const [commenting, setCommenting] = useState(false);
   const [comments, setComments] = useState<ElementComment[]>([]);
@@ -105,7 +99,6 @@ export default function App() {
   const [wsTick, setWsTick] = useState(0);
   const [menu, setMenu] = useState<"" | "site" | "layout">("");
   const narrow = useMediaQuery("(max-width: 899px)");
-  const [theme] = useTheme();
   const mainRef = useRef<HTMLDivElement>(null);
 
   const setLayout = useCallback((l: Layout) => { setLayoutState(l); prefsWs.setLayout(l); if (l !== "chat") setMobilePane(true); else setMobilePane(false); }, []);
@@ -121,30 +114,30 @@ export default function App() {
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     q.set("layout", layout); q.set("tab", tab);
-    if (siteId) q.set("site", siteId); if (jobId) q.set("job", jobId); else q.delete("job");
-    history.replaceState(null, "", `${location.pathname}?${q.toString()}`);
-  }, [layout, tab, siteId, jobId]);
+    if (siteId) q.set("site", siteId); else q.delete("site");
+    if (jobId) q.set("job", jobId); else q.delete("job");
+    if (projectId) q.set("project", projectId); else q.delete("project");
+    if (view === "settings") { q.set("view", "settings"); q.set("section", settingsAt); } else { q.delete("view"); q.delete("section"); }
+    replaceUrl(`${location.pathname}?${q.toString()}`);
+  }, [layout, tab, siteId, jobId, projectId, view, settingsAt]);
+  // The Focus layout hides the shell's sidebar too.
+  useEffect(() => { shell.setFocus(layout === "focus" && !narrow); }, [layout, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => shell.setFocus(false), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const say = useCallback((t: string) => { toast(t); }, []);
   const guard = useCallback((e: unknown) => {
-    if (e instanceof ApiError && e.status === 401) { const had = !!getToken(); setToken(""); setSignIn(had ? "Your sign-in has ended. Sign in again." : ""); }
+    if (e instanceof ApiError && e.status === 401) { const had = !!getToken(); setToken(""); shell.requireSignIn(had ? "Your sign-in has ended. Sign in again." : ""); }
     else setProblem((e as Error).message);
-  }, []);
-  const refreshJobs = useCallback(() => {
-    api.jobs().then(setJobs).catch(() => {});
-    api.backgroundTasks().then((r) => { setBackgroundJobs(r.jobs ?? []); setSpeedRuns(r.speedRuns ?? []); }).catch(() => {});
-  }, []);
-  const refreshProjects = useCallback(() => { api.projects().then(setProjects).catch(() => {}); }, []);
-  const refreshSites = useCallback(() => { api.sites().then(setSites).catch(() => {}); refreshProjects(); }, [refreshProjects]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Chats, sites and projects are the shell's: loaded once for every page and kept fresh there.
+  const refreshJobs = shell.refreshJobs;
+  const refreshProjects = shell.refreshSites;
+  const refreshSites = shell.refreshSites;
 
   useEffect(() => {
-    api.health().then((h) => { setHealth(h); if (h.authRequired && !getToken()) setSignIn(""); }).catch((e) => setProblem("Cannot reach the backend: " + e.message));
-    api.me().then(setMe).catch(() => {});
-    api.sites().then((s) => { setSites(s); setSiteId((cur) => (cur && s.some((x) => x.id === cur) ? cur : "")); }).catch(guard);
-    refreshJobs(); refreshProjects();
-    const t = setInterval(() => { refreshJobs(); refreshProjects(); }, 5000);
-    return () => clearInterval(t);
-  }, [guard, refreshJobs, refreshProjects]);
+    api.health().then((h) => setHealth(h)).catch((e) => setProblem("Cannot reach the backend: " + e.message));
+    refreshJobs(); refreshSites();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!projects.length || (!siteId && !projectId)) return;
@@ -265,11 +258,10 @@ export default function App() {
   const title = job ? titleOf(job, titles) : "New chat";
 
   const healthData = useHealth(site, autoHealth && firstLook.current);
-  const notes = useNotes();
   const canInstall = useCanInstall();
 
   // ---- notifications: what changed while the person looked elsewhere (notify.ts). Each section counts its own.
-  const linkTo = (siteId_: string, job?: string, tab_?: string) => `${location.pathname}?site=${siteId_}${job ? `&job=${job}` : ""}${tab_ ? `&tab=${tab_}&layout=split` : ""}`;
+  const linkTo = (siteId_: string, job?: string, tab_?: string) => `/?site=${siteId_}${job ? `&job=${job}` : ""}${tab_ ? `&tab=${tab_}&layout=split` : ""}`;
   const seenStatus = useRef<Map<string, string> | null>(null);
   useEffect(() => {
     const prev = seenStatus.current;
@@ -296,22 +288,6 @@ export default function App() {
     }
     wasTesting.current = t;
   }, [healthData.data.testing]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    registerServiceWorker((url) => {
-      const q = new URL(url, location.origin).searchParams;
-      if (q.get("site")) setSiteId(q.get("site")!);
-      if (q.get("job")) setJobId(q.get("job")!);
-      const t = q.get("tab"); if (isPaneTab(t)) showTab(t);
-    });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const openNote = (url?: string, section?: Section) => {
-    if (section) markRead(section);
-    if (!url) return;
-    const q = new URL(url, location.origin).searchParams;
-    if (q.get("site") && q.get("site") !== siteId) setSiteId(q.get("site")!);
-    if (q.get("job")) { setJobId(q.get("job")!); setView("work"); }
-    const t = q.get("tab"); if (isPaneTab(t)) showTab(t);
-  };
   const suggestions = useMemo(() => suggestionsOf(healthData.data), [healthData.data]);
   // The dashboard follows the assistant: when one of the tools it shares with the Health tab finishes (a plugin update,
   // a speed test, a health check), read the site again - plugin list, speed history and all.
@@ -380,29 +356,28 @@ export default function App() {
     if (j && j.projectId !== projectId) openProject(j.projectId, true);
     setJobId(id); setView("work"); if (narrow) { setDrawer(false); setMobilePane(false); }
   };
-  /** Delete a chat from the history. What it changed on the site stays (drafts and published changes are separate). */
-  const deleteChat = async (id: string) => {
-    const j = jobs.find((x) => x.id === id);
-    const running = !!(j && (j.status === "running" || j.status === "queued"));
-    const ok = await confirmAction({
-      title: running ? "Stop and delete this chat?" : "Delete this chat?",
-      description: running
-        ? "This chat is currently running. Deleting it will stop the active run and remove it from your history."
-        : "The conversation is removed from your history. Changes it made to the site stay, and so do its drafts in Review changes.",
-      confirmLabel: running ? "Stop & delete" : "Delete chat",
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      await api.deleteJob(id);
-      if (pinned.includes(id)) setPinned(prefs.togglePin(id));
-      if (id === jobId) setJobId("");
-      setJobs((list) => list.filter((x) => x.id !== id));
-      toast("Chat deleted.");
-    } catch (e) { toast((e as Error).message); }
-  };
+  /** Delete a chat from the history (the shell asks first). What it changed on the site stays. */
+  const deleteChat = async (id: string) => { if (await shell.deleteChat(id) && id === jobId) setJobId(""); };
   const newChat = () => { setJobId(""); setSiteId(""); setProjectId(""); setView("work"); if (narrow) { setDrawer(false); setMobilePane(false); } };
-  const selectSite = (id: string) => { if (!id) { setSiteId(""); setProjectId(""); setJobId(""); setView("work"); return; } const p = projects.find((x) => x.siteId === id && x.isDefault); if (p) openProject(p.id); else { setSiteId(id); setJobId(""); } setView("work"); };
+  const selectSite = (id: string) => { if (!id) { setSiteId(""); setProjectId(""); setJobId(""); setView("work"); return; } const p = projects.find((x) => x.siteId === id && x.isDefault); if (p) openProject(p.id); else { setSiteId(id); setProjectId(""); setJobId(""); } setView("work"); };
+
+  // ---- Links into the chat: the sidebar, the dashboard, a notification or back/forward change the address; the page
+  // stays mounted and moves to what the address names (a chat, a site, a project, Settings, or a new chat).
+  const firstRoute = useRef(route.n);
+  useEffect(() => {
+    if (route.n === firstRoute.current) return;
+    const q = new URLSearchParams(route.search);
+    if (q.get("view") === "settings") { const sec = q.get("section"); if (sec) setSettingsAt(sec as SettingsSection); setView("settings"); return; }
+    const job_ = q.get("job"), site_ = q.get("site"), project_ = q.get("project");
+    if (job_) {
+      const j = jobs.find((x) => x.id === job_);
+      if (j) openJob(job_); else { if (site_) setSiteId(site_); setJobId(job_); setView("work"); }
+    } else if (project_ && projects.some((x) => x.id === project_)) { openProject(project_); setView("work"); }
+    else if (site_) { if (!sites.some((x) => x.id === site_)) refreshSites(); selectSite(site_); }
+    else newChat();
+    const t = q.get("tab"); if (isPaneTab(t)) showTab(t);
+    const l = q.get("layout"); if (isLayout(l) && !isPaneTab(t)) setLayout(l);
+  }, [route.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const swap = () => setSwapped((s) => { prefsWs.setSwapped(!s); return !s; });
   const resetSizes = () => { setChatW(0); prefsWs.setChatWidth(0); say("Pane sizes reset"); };
   const browserOnly = layout === "browser" || layout === "focus";
@@ -445,7 +420,6 @@ export default function App() {
   };
   const removeComment = (n: number) => setComments((cur) => cur.filter((x) => x.n !== n));
 
-  if (signIn !== null) return <SignIn reason={signIn || undefined} />;
   const signOut = async () => { await api.logout().catch(() => {}); setToken(""); location.reload(); };
   const host = site?.url.replace(/^https?:\/\//, "").replace(/\/$/, "") ?? "";
   const hd = healthData.data;
@@ -557,32 +531,11 @@ export default function App() {
   const showChat = view === "work" && (narrow ? !mobilePane || layout === "chat" : layout === "chat" || layout === "split");
   const showPane = view === "work" && (narrow ? mobilePane && layout !== "chat" : layout !== "chat");
   const both = showChat && showPane;
-  const sideOn = layout !== "focus" && !narrow;
-  const toggleSide = () => { if (layout === "focus") { setLayout("browser"); setSbOpen(true); prefsWs.setRail(true); return; } setSbOpen((o) => { prefsWs.setRail(!o); return !o; }); };
-  const navEntries = [
-    // Chat: the conversation on its own (the panel closes; Health or Site opens it again), ready to type in.
-    { key: "chats", label: "Chat", icon: <Icon.Chat size={17} />, on: view === "work" && showChat && !showPane, badge: unreadBy(notes, "chat") || undefined,
-      onClick: () => { markRead("chat"); setView("work"); setLayout("chat"); setDrawer(false); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ws-chat .composer textarea")?.focus()); } },
-    { key: "health", label: "Health", icon: <Icon.Gauge size={17} />, on: view === "work" && showPane && tab === "health", badge: suggestions.length, onClick: () => { setDrawer(false); showTab("health"); } },
-    { key: "preview", label: "Site", icon: <Icon.Eye size={17} />, on: view === "work" && showPane && tab === "browser", onClick: () => { setDrawer(false); showTab("browser"); } },
-  ];
-  const sidebar = (
-    <Sidebar sites={sites} site={site} jobs={jobs} jobId={jobId} titles={titles} pinned={pinned} model={model}
-      onSelectSite={selectSite} onAddSite={() => setDialog("site")} onManageSites={() => setDialog("sites")} onToken={() => setDialog("token")}
-      onIntegrations={() => { setSettingsAt("models"); setView("settings"); setDrawer(false); }}
-      onSelectJob={openJob} onNewChat={newChat} onTogglePin={(id) => setPinned(prefs.togglePin(id))} onHide={() => setDrawer(false)} onDeleteJob={(id) => void deleteChat(id)}
-      nav={navEntries} settingsOn={view === "settings"} onSettings={() => { setDrawer(false); setView((v) => (v === "settings" ? "work" : "settings")); }}
-      brand={narrow}
-      projects={projects} projectId={projectId} onSelectProject={(id) => openProject(id, id === projectId)} onNewSession={(id) => { openProject(id); if (narrow) setDrawer(false); }}
-      onNewProject={() => setProjectDialog("new")} onProjectSettings={(id) => setProjectDialog(id)} onProjectDocuments={setDocsFor}
-      me={me} onJira={() => setDialog("jira")} onInstructions={() => setDialog("instructions")} onPassword={() => setDialog("password")} onSignOut={() => void signOut()} />
-  );
+  const healthOn = view === "work" && showPane && tab === "health";
+  const siteOn = view === "work" && showPane && tab === "browser";
   return (
-    <div className={cx("ws", `ws-${layout}`, swapped && "ws-swapped", narrow && "ws-narrow")}>
-      <header className="ws-top">
-        {narrow ? <button type="button" className="icon-btn" aria-label="Menu" onClick={() => setDrawer(true)}><Icon.Menu size={18} /></button>
-          : <Tip content={sideOn && sbOpen ? "Collapse the sidebar" : "Expand the sidebar"}><button type="button" className="icon-btn" aria-label={sideOn && sbOpen ? "Collapse the sidebar" : "Expand the sidebar"} aria-expanded={sideOn && sbOpen} onClick={toggleSide}><Icon.Sidebar size={18} /></button></Tip>}
-        <a className="ws-brand" href="/" aria-label="Livecrafts home"><span className="ws-mark"><Mark /></span><span className="ws-brand-name">Livecrafts</span></a>
+    <div className={cx("ws in-shell", `ws-${layout}`, swapped && "ws-swapped", narrow && "ws-narrow")}>
+      <HeaderSlot side="left">
         <Menu open={menu === "site"} onOpenChange={(o) => setMenu(o ? "site" : "")}>
           <MenuTrigger className="ws-site" aria-label="Choose a site"><b>{site?.name ?? "No site"}</b>{host && <span className="ws-site-host mono">{host}</span>}<Icon.ChevronDown size={14} /></MenuTrigger>
           <MenuContent side="bottom" align="start" sideOffset={6} className="site-menu">
@@ -593,11 +546,32 @@ export default function App() {
                 {sites.map((s) => <MenuRadioItem key={s.id} value={s.id}><Icon.Globe size={15} /><span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</small></span><MenuItemIndicator><Icon.Check size={14} /></MenuItemIndicator></MenuRadioItem>)}
               </MenuRadioGroup>
             </MenuGroup>
-            <MenuSeparator />
-            <MenuItem onSelect={() => setDialog("site")}><Icon.Plus size={15} />Connect a site</MenuItem>
-            <MenuItem onSelect={() => setDialog("sites")}><Icon.Settings size={15} />Manage sites</MenuItem>
+            {site && projects.some((x) => x.siteId === siteId) && <>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>Projects on {site.name}</MenuGroupLabel>
+                <MenuRadioGroup value={projectId} onValueChange={(v) => { setMenu(""); openProject(String(v)); setView("work"); }}>
+                  {projects.filter((x) => x.siteId === siteId).map((x) => (
+                    <MenuRadioItem key={x.id} value={x.id}><Icon.Folder size={15} /><span className="grow"><b>{x.name}</b><small className="num">{x.sessions} chat{x.sessions === 1 ? "" : "s"}{x.running ? ` · ${x.running} working` : ""}</small></span><MenuItemIndicator><Icon.Check size={14} /></MenuItemIndicator></MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+              {!shell.client && <MenuItem onSelect={() => setProjectDialog("new")}><Icon.Plus size={15} />New project</MenuItem>}
+              {!shell.client && project && <MenuItem onSelect={() => setProjectDialog(project.id)}><Icon.Settings size={15} />Project settings</MenuItem>}
+              {!shell.client && project && <MenuItem onSelect={() => setDocsFor(project.id)}><Icon.Page size={15} />Project documents</MenuItem>}
+            </>}
+            {!shell.client && <>
+              <MenuSeparator />
+              <MenuItem onSelect={() => setDialog("site")}><Icon.Plus size={15} />Connect a site</MenuItem>
+              <MenuItem onSelect={() => setDialog("sites")}><Icon.Settings size={15} />Manage sites</MenuItem>
+            </>}
           </MenuContent>
         </Menu>
+        {project && !project.isDefault && !narrow && <>
+          <span className="ws-crumb-sep" aria-hidden="true">/</span>
+          <button type="button" className="ws-crumb" onClick={() => setMenu("site")} title={`Project: ${project.name}`}><Lu.Folder size={14} /><span>{project.name}</span></button>
+        </>}
+        {!narrow && <span className="ws-crumb-sep" aria-hidden="true">/</span>}
         <div className="ws-title">
           <span className="ws-title-text" title={title}>{title}</span>
           {jobId && <Badge tone={STATUS_TONE[status] ?? "default"}>{working && <span className="spin" />}{STATUS_TEXT[status] ?? status}</Badge>}
@@ -605,7 +579,8 @@ export default function App() {
           {driver && <Badge tone={driver === "person" ? "warning" : "info"} dot><span className="ws-driver">Browser: {driver === "person" ? "you" : "assistant"}</span></Badge>}
           {(status === "failed" || status === "interrupted") && <button type="button" className="btn ghost sm" onClick={() => api.resume(jobId).catch(guard)}><Icon.Retry size={14} />Resume</button>}
         </div>
-        <span className="grow" />
+      </HeaderSlot>
+      <HeaderSlot side="right">
         {narrow && view === "work" && (
           <Segmented aria-label="Show" size="sm" value={mobilePane && layout !== "chat" ? "pane" : "chat"}
             onValueChange={(v) => { if (v === "pane") { if (layout === "chat") setLayout("split"); setMobilePane(true); } else setMobilePane(false); }}
@@ -631,47 +606,43 @@ export default function App() {
             </>}
           </MenuContent>
         </Menu>}
-        <NotificationBell onOpen={openNote} />
-        <Tip content="Quick start & plugin install">
-          <button type="button" className={cx("icon-btn ws-hide-sm", view === "quickstart" && "on")} aria-label="Quick start and plugin install" aria-pressed={view === "quickstart"} onClick={() => setView(view === "quickstart" ? "work" : "quickstart")}>
-            <Icon.Plug size={17} />
-          </button>
-        </Tip>
-        <Tip content={theme === "dark" ? "Light theme" : "Dark theme"}>
-          <button type="button" className="icon-btn ws-hide-sm" aria-label={theme === "dark" ? "Light theme" : "Dark theme"} onClick={() => saveTheme(document.documentElement.dataset.theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "light" : "dark")}>
-            {theme === "dark" ? <Icon.Sun size={17} /> : <Icon.Moon size={17} />}
-          </button>
-        </Tip>
+        {site && !narrow && <>
+          <Tip content={suggestions.length ? `Site health (${suggestions.length} suggestions)` : "Site health"}>
+            <button type="button" className={cx("icon-btn ws-pane-btn", healthOn && "on")} aria-pressed={healthOn} aria-label={`Site health${suggestions.length ? `, ${suggestions.length} suggestions` : ""}`}
+              onClick={() => (healthOn ? setLayout("chat") : showTab("health"))}>
+              <Icon.Gauge size={17} />{suggestions.length > 0 && <span className="ws-pane-count num">{suggestions.length}</span>}
+            </button>
+          </Tip>
+          <Tip content="Browser and live preview">
+            <button type="button" className={cx("icon-btn", siteOn && "on")} aria-pressed={siteOn} aria-label="Browser and live preview" onClick={() => (siteOn ? setLayout("chat") : showTab("browser"))}><Icon.Window size={17} /></button>
+          </Tip>
+        </>}
         <Menu>
           <Tip content="Chat actions"><MenuTrigger className="icon-btn" aria-label="Chat actions"><Icon.More size={18} /></MenuTrigger></Tip>
           <MenuContent side="bottom" align="end" sideOffset={6}>
             <MenuItem onSelect={newChat}><Icon.Plus size={15} />New chat</MenuItem>
-            <MenuItem disabled={!jobId} onSelect={() => setPinned(prefs.togglePin(jobId))}><Icon.Pin size={15} />{pinned.includes(jobId) ? "Unpin chat" : "Pin chat"}</MenuItem>
+            <MenuItem disabled={!jobId} onSelect={() => shell.togglePin(jobId)}><Icon.Pin size={15} />{pinned.includes(jobId) ? "Unpin chat" : "Pin chat"}</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => setRenaming(true)}><Icon.Edit size={15} />Rename</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => void deleteChat(jobId)}><Icon.Trash size={15} />Delete chat</MenuItem>
-            <MenuItem disabled={!jobId} onSelect={() => copy(`${location.origin}${location.pathname}?site=${siteId}&job=${jobId}`)}><Icon.Share size={15} />Copy link to this chat</MenuItem>
+            <MenuItem disabled={!jobId} onSelect={() => copy(`${location.origin}/?site=${siteId}&job=${jobId}`)}><Icon.Share size={15} />Copy link to this chat</MenuItem>
+            {narrow && site && <MenuItem onSelect={() => setDeploying(true)}><Icon.Upload size={15} />Deploy to the live site</MenuItem>}
             <MenuSeparator />
+            <MenuItem onSelect={() => setView(view === "quickstart" ? "work" : "quickstart")}><Icon.Plug size={15} />Quick start and plugin install</MenuItem>
             {canInstall && <MenuItem onSelect={() => void installApp()}><Icon.Window size={15} />Install as an app</MenuItem>}
             {!isInstalled() && <MenuItem onSelect={toggleFullscreen}><Icon.Monitor size={15} />Full screen</MenuItem>}
             <MenuItem onSelect={() => { setSettingsAt("general"); setView("settings"); }}><Icon.Settings size={15} />Settings</MenuItem>
           </MenuContent>
         </Menu>
-        {site && <Tip content="Deploy changes to the live site"><button type="button" className="btn sm ws-deploy" aria-label="Deploy to the live site" onClick={() => setDeploying(true)}>
+        {site && !narrow && <Tip content="Deploy changes to the live site"><button type="button" className="btn sm ws-deploy" aria-label="Deploy to the live site" onClick={() => setDeploying(true)}>
           <Icon.Upload size={15} /><span className="ws-hide-sm">Deploy</span>
         </button></Tip>}
         <Tip content="Review draft changes"><button type="button" className="btn primary sm ws-review" aria-label={`Review changes${changeCount ? `, ${changeCount}` : ""}`} onClick={() => showTab("changes")}>
           <Icon.List size={15} className="ws-show-sm" /><span className="ws-hide-sm">Review changes</span>{changeCount > 0 && <span className="btn-count num">{changeCount}</span>}
         </button></Tip>
-      </header>
+      </HeaderSlot>
 
       {deploying && site && <DeployDialog siteId={site.id} siteName={site.name} onClose={() => setDeploying(false)} />}
       <div className="ws-body">
-        {sideOn && sbOpen && <div className="ws-side">{sidebar}</div>}
-        {narrow && (
-          <Sheet open={drawer} onOpenChange={setDrawer} label="Menu">
-            {sidebar}
-          </Sheet>
-        )}
 
         {view === "quickstart" ? (
           <main className="ws-settings thin-scroll">
@@ -692,14 +663,12 @@ export default function App() {
             {showChat && (
               <section className={cx("ws-chat", !both && "solo")} aria-label="Chat">
                 {problem && <div className="banner error top" role="alert"><span>{problem}</span><button type="button" aria-label="Dismiss" onClick={() => setProblem("")}><Icon.Close size={14} /></button></div>}
-                <Transcript items={timeline} model={model} busy={answering} working={working} welcome={welcome}
+                <Transcript items={timeline} model={model} busy={answering} working={working} status={status} welcome={welcome}
                   onAsk={(t) => void send(t, []).catch(() => {})} onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={copy} onOpen={openInPreview}
                   onBrowser={() => showTab("browser")} onEdit={(t) => setDraft({ text: t, n: Date.now() })}
-                  onRetry={(t) => { if (t && (status === "completed" || status === "failed")) void send(t, []).catch(() => {}); }}
+                  onRetry={(t) => { if (t && (status === "completed" || status === "failed" || status === "interrupted")) void send(t, []).catch(() => {}); }}
                   siteId={siteId} onNeverAskLayout={neverAskLayout} subagents={subagents} onDeploy={site ? () => setDeploying(true) : undefined} />
-                <BackgroundStrip jobs={backgroundJobs.filter((j) => j.id !== jobId)} speedRuns={speedRuns} titles={titles} onOpen={openJob} onInspect={() => setInspecting(true)} />
-                {inspecting && <BackgroundPanel initial={{ jobs: backgroundJobs, speedRuns }} titles={titles} currentJobId={jobId}
-                  onOpen={(id) => { setInspecting(false); openJob(id); }} onClose={() => setInspecting(false)} />}
+                <BackgroundStrip jobs={backgroundJobs.filter((j) => j.id !== jobId)} speedRuns={speedRuns} titles={titles} onOpen={openJob} onInspect={shell.openBackground} />
                 {composer(false)}
               </section>
             )}
@@ -731,22 +700,14 @@ export default function App() {
         )}
       </div>
 
-      <UiRoot />
       {renaming && jobId && <RenameDialog current={title} onClose={() => setRenaming(false)}
-        onSave={(t) => { setTitles(prefs.setTitle(jobId, t)); setRenaming(false); say(t.trim() ? "Chat renamed" : "Name reset"); }} />}
-      {dialog === "site" && <SiteDialog onClose={() => setDialog("")} onAdded={(s) => { refreshSites(); setSiteId(s.id); setJobId(""); say((s as any).reconnected ? "Site reconnected" : "Site connected"); }} />}
-      {dialog === "sites" && <SitesDialog sites={sites} currentId={siteId} onClose={() => setDialog("")} onChanged={refreshSites}
-        onSelect={(id) => { setSiteId(id); setJobId(""); }} onAdd={() => setDialog("site")} />}
-      {dialog === "token" && <TokenDialog onClose={() => setDialog("")} />}
-      {dialog === "instructions" && <InstructionsDialog onClose={() => setDialog("")} />}
-      {dialog === "password" && <PasswordDialog onClose={() => setDialog("")} />}
-      {dialog === "jira" && <JiraDialog onClose={() => setDialog("")} />}
+        onSave={(t) => { prefs.setTitle(jobId, t); setRenaming(false); say(t.trim() ? "Chat renamed" : "Name reset"); }} />}
       {docsFor && projects.find((p) => p.id === docsFor) && <DocumentsDialog project={projects.find((p) => p.id === docsFor)!} onClose={() => setDocsFor("")}
         onOpenJob={(id) => { refreshJobs(); openProject(docsFor, true); setJobId(id); }} />}
       {projectDialog && <ProjectDialog sites={sites} siteId={siteId} project={projectDialog === "new" ? undefined : projects.find((p) => p.id === projectDialog)}
         onClose={() => setProjectDialog("")}
         onSaved={(p) => {
-          setProjects((cur) => {
+          shell.setProjects((cur) => {
             const old = cur.find((x) => x.id === p.id);
             const next = { ...p, sessions: old?.sessions ?? 0, running: old?.running ?? 0, lastActivity: old?.lastActivity ?? null };
             return p.archived ? cur.filter((x) => x.id !== p.id) : old ? cur.map((x) => (x.id === p.id ? next : x)) : [...cur, next];

@@ -4,8 +4,9 @@ import { api, setToken } from "../../api";
 import { Icon } from "../../icons";
 import type { AccountInfo } from "../../types";
 import { Sheet, UiRoot, cx, useMediaQuery, useTheme, type ThemePref } from "../ui";
+import { useShellMaybe } from "./ShellContext";
 
-export type NavKey = "chat" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "sections" | "templates";
+export type NavKey = "dashboard" | "chats" | "chat" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library";
 type Me = { root: boolean; account: AccountInfo | null } | null;
 
 const NAV: Array<{ key: NavKey; href: string; label: string; icon: ReactNode; staff?: boolean; group?: "library" }> = [
@@ -15,8 +16,7 @@ const NAV: Array<{ key: NavKey; href: string; label: string; icon: ReactNode; st
   { key: "tasks", href: "/tasks", label: "Tasks", icon: <Icon.Board size={16} />, staff: true },
   { key: "admin", href: "/admin", label: "Admin", icon: <Icon.Gauge size={16} />, staff: true },
   { key: "usage", href: "/model-usage", label: "Model usage", icon: <Icon.Logs size={16} />, staff: true },
-  { key: "templates", href: "/templates", label: "Templates", icon: <Icon.List size={16} />, staff: true, group: "library" },
-  { key: "sections", href: "/section-usage", label: "Section usage", icon: <Icon.Layout size={16} />, staff: true, group: "library" },
+  { key: "library", href: "/library", label: "Library", icon: <Icon.List size={16} />, staff: true, group: "library" },
 ];
 
 /** The app's places, as sidebar links. The chat sidebar shows the same list. */
@@ -81,7 +81,14 @@ function Brand() {
  * The frame of every page but the chat: the sidebar (links, account) from 1024px, a top bar with a menu button and a
  * sheet below that. Pages render <div className="page"> with a PageHeader first. Mounts the toasts and confirms.
  */
-export function AppShell({ active, children, badges, wide }: { active: NavKey; children: ReactNode; badges?: Partial<Record<NavKey, number>>; wide?: boolean }) {
+export function AppShell(props: { active: NavKey; children: ReactNode; badges?: Partial<Record<NavKey, number>>; wide?: boolean }) {
+  // Inside the app's one shell (every page now), a page is only its scrolling content: the shell draws the rest.
+  if (useShellMaybe()) return <div className={cx("app-scroll thin-scroll", props.wide && "wide")}>{props.children}</div>;
+  return <StandaloneShell {...props} />;
+}
+
+/** The old per-page frame, for a page rendered outside the shell. */
+function StandaloneShell({ active, children, badges, wide }: { active: NavKey; children: ReactNode; badges?: Partial<Record<NavKey, number>>; wide?: boolean }) {
   const [me, setMe] = useState<Me>(null);
   const [menu, setMenu] = useState(false);
   const desktop = useMediaQuery("(min-width: 1024px)");

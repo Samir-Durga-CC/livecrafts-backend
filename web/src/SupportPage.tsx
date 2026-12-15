@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ErrorNote, humanizeError } from "./components/ErrorNote";
 import { api } from "./api";
 import { RunJiraModal } from "./components/RunJiraModal";
 import { AppShell } from "./components/shell/AppShell";
@@ -122,7 +123,7 @@ export default function SupportPage() {
                           <strong>{siteName(e.siteId)}</strong>
                         </div>
                         <div style={{ fontWeight: 500, marginTop: 4 }}>{e.title}</div>
-                        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{e.what}</div>
+                        <div className="muted support-what">{humanizeError(e.what).title}</div>
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
                         <span className="muted num" style={{ fontSize: 12 }}>{new Date(e.since).toLocaleDateString()}</span>
@@ -153,7 +154,7 @@ export default function SupportPage() {
 
             <div>
               <div className="field-label" style={{ marginBottom: 4 }}>What’s wrong</div>
-              <Card style={{ padding: 12, fontSize: 13.5 }}>{selected.what}</Card>
+              <ErrorNote text={selected.what} />
             </div>
 
             <div>

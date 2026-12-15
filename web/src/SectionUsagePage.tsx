@@ -1,12 +1,12 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, type SectionUsage } from "./api";
-import { Icon } from "./icons";
+import { Icon, Lu } from "./icons";
 import type { Site } from "./types";
-import { AppShell } from "./components/shell/AppShell";
-import { PageHeader, Segmented, Skeleton, StatTile } from "./components/ui";
+import { ReportBar } from "./components/ReportBar";
+import { Segmented, Skeleton, StatTile } from "./components/ui";
 
 /**
- * /section-usage - the Section Gallery's counter: how many times each ready-made section was added, on how many
+ * The Library's Section usage tab (/library?tab=sections, /section-usage) - the Section Gallery's counter: how many times each ready-made section was added, on how many
  * websites, and when last - for all websites or one. Each row shows a small picture of the section (the real section,
  * in the chosen website's brand) so it is easy to tell which is which. Counts adds: a section later removed or undone
  * still counts as one use.
@@ -35,49 +35,34 @@ function Thumb({ siteId, id, brand }: { siteId: string; id: string; brand: Secti
   );
 }
 
-export default function SectionUsagePage() {
-  const params = new URLSearchParams(location.search);
-  const [sites, setSites] = useState<Site[]>([]);
-  const [siteId, setSiteId] = useState(params.get("site") ?? localStorage.getItem("lc_usage_site") ?? "");
+/** The Library's Section usage tab: all websites (siteId "") or one; picking a website row narrows it to that one. */
+export function SectionUsageTab({ siteId, sites, onPick }: { siteId: string; sites: Site[]; onPick: (id: string) => void }) {
   const [data, setData] = useState<SectionUsage | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "used" | "unused">("all");
-  const tokenHelp = "The backend asks for its token: open the main app once and enter it, then reload.";
-
-  useEffect(() => {
-    api.sites().then(setSites).catch((e) => setError(e instanceof ApiError && e.status === 401 ? tokenHelp : (e as Error).message));
-  }, []);
 
   const load = useCallback(() => {
     setLoading(true); setError("");
     api.sectionUsage(siteId || undefined).then(setData)
-      .catch((e) => setError(e instanceof ApiError && e.status === 401 ? tokenHelp : (e as Error).message))
+      .catch((e) => setError(e instanceof ApiError && e.status === 401 ? "Sign in again to see section usage." : (e as Error).message))
       .finally(() => setLoading(false));
   }, [siteId]);
   useEffect(load, [load]);
 
-  const pick = (id: string) => { setSiteId(id); setOpen(null); try { localStorage.setItem("lc_usage_site", id); } catch { /* private window */ } };
+  const pick = (id: string) => { setOpen(null); onPick(id); };
   const site = sites.find((s) => s.id === siteId);
   const thumbSite = siteId || sites[0]?.id || ""; // pictures need a site's look: the chosen one, else the first
   const rows = (data?.sections ?? []).filter((r) => filter === "all" || (filter === "used") === r.count > 0);
   const max = Math.max(1, ...(data?.sections ?? []).map((r) => r.count));
-
   const counts = { all: data?.sections.length ?? 0, used: data?.sections.filter((r) => r.count > 0).length ?? 0 };
+  const top = [...(data?.sections ?? [])].sort((a, b) => b.count - a.count)[0];
+  const busiest = [...(data?.websites ?? [])].sort((a, b) => b.count - a.count)[0];
 
   return (
-    <AppShell active="sections">
-      <div className="page route-enter su-page">
-        <PageHeader title="Section usage" eyebrow="Library"
-          description={<>Every time someone clicks <b>Add to this page</b> in the Section Gallery, it is counted here{site ? <> for <b>{host(site.url)}</b></> : " for all websites"}. A section that was added and later removed or undone still counts as one use.</>}
-          actions={<>
-            <select className="select-native sm" value={siteId} onChange={(e) => pick(e.target.value)} aria-label="Website">
-              <option value="">All websites</option>
-              {sites.map((s) => <option key={s.id} value={s.id}>{host(s.url) || s.name}</option>)}
-            </select>
-            <button type="button" className="btn sm" onClick={load} disabled={loading}>{loading ? <span className="spin xs" /> : <Icon.Retry size={14} />}Refresh</button>
-          </>} />
+      <div className="lib-panel su-page">
+        <p className="lib-lead">Every click on <b>Add to this page</b> in the Section Gallery is counted here{site ? <> for <b>{host(site.url)}</b></> : " for all websites"}. A section that was added and later removed still counts as one use.</p>
         {error && <div className="banner error">{error}</div>}
         {loading && !data && (
           <div className="stats-row" aria-busy="true">{[0, 1, 2, 3].map((i) => <div key={i} className="stat-tile"><Skeleton style={{ width: 90 }} /><Skeleton style={{ width: 40, height: 26, marginTop: 16 }} /></div>)}</div>
@@ -95,6 +80,8 @@ export default function SectionUsagePage() {
             <div className="tb-bar">
               <Segmented size="sm" aria-label="Show" value={filter} onValueChange={setFilter}
                 items={[{ value: "all", label: `All (${counts.all})` }, { value: "used", label: `Used (${counts.used})` }, { value: "unused", label: `Not used yet (${counts.all - counts.used})` }]} />
+              <span className="grow" />
+              <button type="button" className="btn sm" onClick={load} disabled={loading}>{loading ? <span className="spin xs" /> : <Icon.Retry size={14} />}Refresh</button>
             </div>
             <div className="table-wrap">
               <table className="table-v su-table">
@@ -145,9 +132,17 @@ export default function SectionUsagePage() {
                 </div>
               </section>
             )}
+
+            <ReportBar icon={<Lu.BarChart size={17} />} title="Usage report">
+              {data.totals.adds === 0 ? <>No sections added from the gallery yet{site ? <> on <b>{host(site.url)}</b></> : ""}.</> : <>
+                <span className="num">{data.totals.adds}</span> section{data.totals.adds === 1 ? "" : "s"} added{site ? <> to <b>{host(site.url)}</b></> : <> across <span className="num">{data.totals.websites}</span> website{data.totals.websites === 1 ? "" : "s"}</>},
+                {" "}<span className="num">{data.totals.sectionsUsed}</span> of <span className="num">{data.totals.sections}</span> gallery sections used.
+                {top && top.count > 0 && <> Most added: <b>{top.name}</b> (<span className="num">{top.count}</span>×).</>}
+                {!site && busiest && busiest.count > 0 && <> Busiest website: <b>{host(busiest.url) || busiest.name}</b>.</>}
+              </>}
+            </ReportBar>
           </>
         )}
       </div>
-    </AppShell>
   );
 }

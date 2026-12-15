@@ -2,7 +2,11 @@ import type { ChangeRecord, JobSummary, TimelineItem } from "./types";
 
 // ---------------------------------------------------------------- tiny local preferences (this browser only)
 const read = <T,>(k: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? "") as T; } catch { return fallback; } };
-const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } };
+const write = (k: string, v: unknown) => {
+  try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ }
+  // The sidebar and the chat both show names and pins: tell the rest of this tab (storage events only reach other tabs).
+  window.dispatchEvent(new CustomEvent("lc:prefs", { detail: k }));
+};
 
 export const prefs = {
   pins: () => read<string[]>("lc_pins", []),

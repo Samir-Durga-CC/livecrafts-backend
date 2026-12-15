@@ -1,6 +1,6 @@
 # Web UI guide (Livecrafts)
 
-The app (`/`, `/tasks`, `/admin`, `/model-usage`, `/templates`, `/section-usage`) and the WordPress widget
+The app (`/`, `/autopilot`, `/tasks`, `/support`, `/library`, `/admin`, `/model-usage`) and the WordPress widget
 (`?embed=1`, inside an iframe on the live site) share one design system. Read this before writing or reviewing UI.
 
 - **ui-sdk** gives the behaviour of every interactive part (tabs, menus, dialogs, popovers, switch, checkbox,
@@ -39,6 +39,11 @@ labels and eyebrows are sentence case, never tracked capitals. Every number that
 **Shape** - a scale, not one value: `--r-xs` 4 · `--r-sm` 6 (badges) · `--r-md` 8 (buttons, inputs) · `--r-lg` 10
 (cards, tables) · `--r-xl` 12 (dialogs). Cards are flat: a `--line` border on `--surface`, no shadow. Shadows only on
 floating layers (`--shadow-pop`) and as hover feedback on clickable cards.
+
+**Icons** - one family: `Lu` in `src/icons.tsx` (Lucide's outline set, ISC licence, stroke 1.75) for navigation, page
+headers, stat-tile labels and actions; the older `Icon` set (stroke 1.8, the same grid) stays where it is. Add a
+missing icon to `Lu` by copying its Lucide path, never a second icon library. A website without a picture shows
+`SiteGlyph` (its initial on a tile), never an invented logo.
 
 **Signature** - `.viewfinder` draws camera-framing corners. On empty-state icons, media frames and at most one hero
 element per page. Don't scatter it.
@@ -82,8 +87,8 @@ is handled in `theme.css`; don't add motion outside it. One ambient animation pe
 Every overlay is ui-sdk and opens in the browser's top layer, so they stack in the order they open: a confirm or a
 menu opened inside a dialog lands on top of it, and its Cancel doesn't close the dialog underneath.
 
-- `<UiRoot />` (toasts and the confirm host) is mounted once per page: by `AppShell`, by the chat page (`App.tsx`) and
-  by the widget (`toastAlign="center"`). `confirmAction` and `toast` do nothing without it.
+- `<UiRoot />` (toasts and the confirm host) is mounted once: by the app shell (`components/shell/Shell.tsx`) and by
+  the widget (`toastAlign="center"`). `confirmAction` and `toast` do nothing without it. Pages don't mount their own.
 - A dialog's content is a `popover="manual"` element. ui-sdk's layer resets `inset`, `width` and `margin`, so the
   position and size rules for `[data-slot="dialog-content"]` live in `theme.css`. Size cards inside `DialogFrame`
   against the viewport (`min(640px, calc(100vw - 32px))`), never as a percentage of the frame.
@@ -95,10 +100,24 @@ menu opened inside a dialog lands on top of it, and its Cancel doesn't close the
 
 ## Layout
 
-- Routes are chosen by pathname in `src/main.tsx`; `?embed=1` loads the widget. Links between pages are plain `<a>`
-  (full page loads). Every page except the chat renders inside `AppShell` (sidebar, phone sheet, theme, `UiRoot`):
-  `<AppShell active="…"><div className="page route-enter">…</div></AppShell>`; `.page.wide` for boards that need the
-  full width.
+- **One shell for every page** (`components/shell/`): `ShellProvider` loads what all pages share once and keeps it
+  fresh (sites, chats, projects, background work, Automation's counts, who is signed in) - read it with `useShell()`
+  instead of fetching your own copy. `Shell` draws the one sidebar (Websites, Automation, Tasks, Support, Library,
+  Insights, the chat history as a tree - website › project › chats, a site's default project has no folder - with
+  "All conversations" (Ctrl/Cmd K opens `/chats` with its search focused), Settings and the account), a fixed top
+  bar and a fixed status line. The active item is a Pine tint with a Pine icon.
+- **Routes are client-side** (`src/router.ts`): `/` is the Websites dashboard, `/` with chat params (`site`, `job`,
+  `layout`…) or `/chat` is the chat, `/chats`, `/autopilot`, `/support`, `/tasks`, `/admin`, `/model-usage`,
+  `/library` (tabs Templates, Components, Section usage: `?tab=components|sections`; `/templates` and
+  `/section-usage` open their tab). Plain `<a href>` links to these are caught and switch pages without a reload;
+  `navigate(url)` does it from code. `?embed=1` loads the widget and `/components` the gallery, both outside the shell.
+- A page renders `<AppShell active="…"><div className="page route-enter">…</div></AppShell>`: inside the shell that
+  is only the scrolling area (`.app-scroll`); `.page.wide` for boards that need the full width. A page's own title
+  and actions go in the top bar with `<HeaderSlot side="left|right">` (the chat puts its site switcher, title and
+  actions there). Keep the address in step with `replaceUrl()`, not `history.replaceState`.
+- **A report bar ends a page that sums something up** (`components/ReportBar.tsx`: Websites, Library tabs, Settings'
+  WordPress sites, Automation): one sentence of real figures from the page's own data and at most two actions. No
+  data, no bar.
 - `PageHeader` first, then sections 24px apart. Cards 12px apart. Vary structure: a dominant block with smaller
   ones, not the same grid twice in a row.
 - Every interactive element is a real `<button>` or `<a>` with a visible `:focus-visible` ring. Colour is never the
@@ -122,14 +141,20 @@ menu opened inside a dialog lands on top of it, and its Cancel doesn't close the
 
 `theme.css` (tokens, the ui-sdk layer import, ui-sdk part styles) → `styles.css`, `phase2.css` (older screens,
 bridged) → `ui.css` (shared parts, and overrides that bring the older screens in line) → `tasks.css` (the task
-board) → `workspace/workspace.css` (the chat page: the workspace shell, its panes, Settings).
+board) → `workspace/workspace.css` (the chat page: its panes, Settings) → `shell.css` (the app shell, the Websites
+dashboard, the Chats page, the report bar, Library, Settings' WordPress sites, Automation).
+`siteChecks.ts` is each site's connection and phone speed, read once per five minutes and shared by the Websites
+page and Settings; `api.siteThumbUrl()` is the picture of a site's home page (`GET /sites/:id/thumbnail`, taken by the
+server's browser at most once a day; none when the site does not answer).
 Imported in that order in `main.tsx`. New shared rules go in `ui.css`; a feature's own rules in its own file.
 
 ## The workspace (the chat page, `App.tsx` + `src/workspace/`)
 
-- **Shell**: a top bar (site switcher, chat title and status, Layout menu, theme, chat menu, "Review changes"), a rail
-  with labels (Chats opens the sessions drawer, Health, Site, Tasks, Settings, Hide), then the chat and the browser
-  pane side by side with a resizable divider (drag, or focus it and use the arrows).
+- **Shell**: the app shell's sidebar and status line; in the top bar the site switcher (sites, the site's projects,
+  project settings and documents), the chat title and status, Layout menu, Health and Browser toggles, chat menu,
+  Deploy and "Review changes". Then the chat and the browser pane side by side with a resizable divider (drag, or
+  focus it and use the arrows). Links into the chat (sidebar, dashboard, notifications, back/forward) reach the
+  mounted page as route changes (`route.n`); it moves to the chat, site, project or Settings the address names.
 - **Layouts** (`workspace/layout.ts`): Chat only, Chat and browser, Browser only (the composer docks under the pane),
   Focus (no rail). Keys 1-4, S swaps sides, C toggles Comment mode. The address bar keeps `?layout=&tab=&site=&job=`,
   so a link opens the same view. Under 900px one pane shows at a time, switched by the Chat / Site control.

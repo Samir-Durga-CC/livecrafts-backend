@@ -319,6 +319,27 @@ export const api = {
   },
 };
 
+/**
+ * A picture of a site's home page (taken by the server's browser at most once a day). Resolves to a blob URL, or null
+ * when the server has none and cannot take one (no browser, the site is down or behind bot protection).
+ */
+const thumbs = new Map<string, Promise<string | null>>();
+let thumbSlots = 2; // a first picture means a page load on the server: two at a time
+const thumbWait: Array<() => void> = [];
+export function siteThumbUrl(siteId: string, fresh = false): Promise<string | null> {
+  if (!fresh && thumbs.has(siteId)) return thumbs.get(siteId)!;
+  const p = (async () => {
+    if (thumbSlots === 0) await new Promise<void>((r) => thumbWait.push(r)); else thumbSlots--;
+    try {
+      const res = await fetch(`/sites/${encodeURIComponent(siteId)}/thumbnail${fresh ? "?fresh=1" : ""}`, { headers: authHeaders() });
+      return res.ok ? URL.createObjectURL(await res.blob()) : null;
+    } catch { return null; }
+    finally { const next = thumbWait.shift(); if (next) next(); else thumbSlots++; }
+  })();
+  thumbs.set(siteId, p);
+  return p;
+}
+
 // Attached images need the auth header too, so fetch them as blobs (and remember them).
 const blobCache = new Map<string, string>();
 export async function fileUrl(id: string): Promise<string> {

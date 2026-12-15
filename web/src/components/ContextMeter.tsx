@@ -36,11 +36,13 @@ export function ContextMeter({ jobId, working, tick }: { jobId: string; working:
   };
   return (
     <Popover onOpenChange={(o) => { if (o) load(); }}>
-      <PopoverTrigger className={cx("mode ctx-ring", tone)} aria-label={`Context ${c.percent}% full`}>
+      <PopoverTrigger className={cx("mode ctx-ring", tone)} aria-label={`Context ${c.percent}% full`} title={`Context ${c.percent}% full`}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
           <circle cx="9" cy="9" r={R} className="ctx-track" />
           <circle cx="9" cy="9" r={R} className="ctx-fill" strokeDasharray={`${(Math.max(2, c.percent) / 100) * L} ${L}`} transform="rotate(-90 9 9)" />
         </svg>
+        {/* The number makes it read as a gauge; a bare ring looks like a loading spinner. */}
+        <span className="ctx-pct num" aria-hidden="true">{c.percent}%</span>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" sideOffset={8} className="ctx-card">
         <PopoverTitle>Context</PopoverTitle>

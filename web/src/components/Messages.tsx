@@ -3,10 +3,11 @@ import { fileUrl } from "../api";
 import { Icon } from "../icons";
 import { AskForm, type AskQuestion } from "./AskForm";
 import { LayoutPicker } from "./LayoutPicker";
-import type { SubagentRun, TimelineItem } from "../types";
+import type { JobStatus, SubagentRun, TimelineItem } from "../types";
 import { toBlocks, type ToolItem } from "../util";
 import { Markdown } from "./Markdown";
-import { TaskCard } from "./TaskCard";
+import { TaskCard, type PlanHalt } from "./TaskCard";
+import { ErrorNote } from "./ErrorNote";
 
 /** What a running tool is doing, in words ("Taking a screenshot"), for the task list's footer. */
 export function doingLabel(tool: string): string {
@@ -428,7 +429,9 @@ function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<TimelineI
   );
 }
 
-export function Transcript({ items, model, busy, working, welcome, spoken, onAnswer, onCopy, onEdit, onRetry, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents }: {
+export function Transcript({ items, model, busy, working, status, welcome, spoken, onAnswer, onCopy, onEdit, onRetry, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents }: {
+  /** The chat's status: says why an unfinished task list stopped (paused, failed, stopped) and when Retry is offered. */
+  status?: JobStatus | "idle" | (string & {});
   /** Helpers this chat started (spawn_subagent / parallel_subagents): shown as a card under the step that started them. */
   subagents?: SubagentRun[];
   items: TimelineItem[]; model: string; busy: boolean; working: boolean; welcome: React.ReactNode; onOpen?: (url: string) => void;
@@ -508,6 +511,28 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
   // "Thinking" only while the model is busy and nothing new is on screen yet (no text streaming, no step running).
   const thinking = working && !toolRunning && last?.kind !== "assistant" && !livePlan;
   const size = items.reduce((n, i) => n + (i.kind === "assistant" ? i.text.length : 1), 0);
+  // Why the newest request's list is no longer live; an older request's unfinished list was simply left behind.
+  const lastHalt: PlanHalt = status === "paused" ? "paused" : status === "failed" ? "failed" : "stopped";
+  // An older list failed if an error came after it, before the next request; otherwise it was stopped or left behind.
+  const haltOf = (plan: TimelineItem): PlanHalt => {
+    if (plan.kind !== "plan") return "stopped";
+    if (lastRequest === undefined || plan.requestId === lastRequest) return lastHalt;
+    for (let i = items.indexOf(plan) + 1; i < items.length; i++) {
+      if (items[i].kind === "user") break;
+      if (items[i].kind === "error") return "failed";
+    }
+    return "stopped";
+  };
+  // Retry re-sends the newest request; offered once the chat has stopped working on it.
+  // (A paused chat continues from its own bar above the composer instead.)
+  const canRetry = !working && lastUser?.kind === "user" && status !== "waiting_approval" && status !== "paused";
+  const retry = () => { if (lastUser?.kind === "user") onRetry(lastUser.text); };
+  const lastIndex = (kind: TimelineItem["kind"]) => { for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === kind) return i; return -1; };
+  const lastUserIdx = lastIndex("user");
+  const latestError = lastIndex("error");
+  const lastBlock = blocks[blocks.length - 1];
+  // The request ended without an answer or an error to show it (stopped, interrupted, failed mid-step): say so.
+  const stoppedSilently = canRetry && (status === "failed" || status === "interrupted") && lastBlock && lastBlock.kind !== "assistant" && lastBlock.kind !== "error";
 
   // Jump instantly: with smooth scrolling the scroll events fired mid-animation look like "the reader scrolled up".
   const toBottom = (el: HTMLElement) => el.scrollTo({ top: el.scrollHeight, behavior: "instant" as ScrollBehavior });
@@ -614,10 +639,14 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
             }
             case "steps": return <Activity key={b.key} items={b.items} onOpen={onOpen} onDeploy={onDeploy} onBrowser={onBrowser} subagents={subagents} />;
             case "approval": return <Approval key={b.key} item={b.item} busy={busy} onBrowser={onBrowser} onAnswer={(a, r) => onAnswer(b.item.approvalId, a, r)} />;
-            case "error": return <div key={b.key} className="banner error">{b.item.text}</div>;
+            case "error": {
+              // Only the newest error, after the newest request, can be retried; older ones are history.
+              const latest = items.indexOf(b.item) === latestError && latestError > lastUserIdx;
+              return <div key={b.key} className="turn bot"><ErrorNote text={b.item.text} onRetry={latest && canRetry ? retry : undefined} /></div>;
+            }
             case "plan":
               if (b.item === livePlan) return null; // drawn pinned below
-              return <div key={b.key} className="turn bot"><TaskCard plan={b.item.plan} live={false} startedAt={b.item.startedAt} compact /></div>;
+              return <div key={b.key} className="turn bot"><TaskCard plan={b.item.plan} live={false} startedAt={b.item.startedAt} endedAt={b.item.updatedAt} halt={haltOf(b.item)} compact /></div>;
             case "overlap":
               return (
                 <div key={b.key} className="overlap-note" role="note">
@@ -640,6 +669,15 @@ export function Transcript({ items, model, busy, working, welcome, spoken, onAns
         {livePlan && (
           <div className="turn bot tc-pin">
             <TaskCard plan={livePlan.plan} live startedAt={livePlan.startedAt} activity={runningTool ? doingLabel(runningTool.tool) : undefined} />
+          </div>
+        )}
+        {stoppedSilently && (
+          <div className="turn bot">
+            <div className="stopped-row" role="status">
+              <Icon.Pause size={14} />
+              <span>{status === "failed" ? "This request stopped with a problem before it finished." : "This request stopped before it finished."}</span>
+              <button type="button" className="btn sm" onClick={retry}><Icon.Retry size={14} />Retry</button>
+            </div>
           </div>
         )}
         {asking && onAsk && <AskForm intro={asking.intro} questions={asking.questions} busy={busy} onSend={onAsk} onTouch={onAskTouch} />}

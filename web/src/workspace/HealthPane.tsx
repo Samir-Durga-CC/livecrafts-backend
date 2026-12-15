@@ -235,7 +235,8 @@ export function HealthPane({ site, health, onAsk, busy }: {
                 <p>{s.detail}</p>
               </div>
               {s.status === "progress"
-                ? <Badge tone="info"><span className="spin" />Being fixed</Badge>
+                // Spin only while a chat is actually working; a fix that was started and then stopped is not "being fixed".
+                ? busy ? <Badge tone="info"><span className="spin" />Being fixed</Badge> : <Badge tone="warning">Fix started</Badge>
                 : <Badge tone={IMPACT_TONE[s.impact]}>{s.impact !== "low" && <Icon.Alert size={12} />}{IMPACT_LABEL[s.impact]}</Badge>}
               {s.status === "progress"
                 ? <button type="button" className="btn sm" onClick={() => void mark(s, "fixed")} title="Take it off the list; the next speed test shows whether it is really gone">Done</button>

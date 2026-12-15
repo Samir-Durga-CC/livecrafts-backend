@@ -179,7 +179,7 @@
 .row-gap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .mono { font-family: var(--mono); font-size: .92em; }
 
-.ws { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--fg); }
+.ws { position: fixed; inset: 0; height: 100dvh; display: flex; flex-direction: column; overflow: clip; background: var(--bg); color: var(--fg); }
 .ws-top {
   flex: none; height: 52px; display: flex; align-items: center; gap: 6px; padding: 0 10px; min-width: 0;
   border-bottom: 1px solid var(--line); background: var(--surface);
