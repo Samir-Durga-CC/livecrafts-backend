@@ -307,7 +307,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       } else {
         // The app: a signed-in account (accounts.ts), or the root key. Open without either only on a developer's own
         // machine that has neither a root key nor a single account.
-        const bearer = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+        const bearer = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "")
+          || (url.pathname === "/team/mcp" ? String(url.searchParams.get("token") ?? "") : "");
         if (bearer.startsWith("lcs_")) {
           const acc = accounts.fromToken(bearer);
           if (!acc) return send(res, 401, { error: "Your sign-in has ended. Sign in again.", signIn: true });

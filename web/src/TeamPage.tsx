@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { api, getToken } from "./api";
 import { AppShell } from "./components/shell/AppShell";
 import { Badge, EmptyState, Modal, PageHeader, cx, toast, usePoll } from "./components/ui";
 import { Lu } from "./icons";
@@ -104,8 +104,13 @@ export default function TeamPage() {
     catch (e) { toast.error((e as Error).message); }
   };
 
+  const token = getToken();
   const mcpUrl = `${location.origin}/team/mcp`;
-  const hostPrompt = `Connect to the Livecrafts Team MCP at ${mcpUrl}, call team_read and team_list_files to inspect the codebase, then post your suggestions via team_post.`;
+  const authMcpUrl = token ? `${mcpUrl}?token=${encodeURIComponent(token)}` : mcpUrl;
+  const claudeCmd = token
+    ? `claude mcp add --transport http livecrafts-team "${mcpUrl}" --header "Authorization: Bearer ${token}"`
+    : `claude mcp add --transport http livecrafts-team "${mcpUrl}"`;
+  const hostPrompt = `Connect to the Livecrafts Team MCP at ${authMcpUrl}, call team_read and team_list_files to inspect the codebase, then post your suggestions via team_post.`;
   const copy = (val: string, label: string) => {
     void navigator.clipboard.writeText(val).then(() => toast.success(`${label} copied`));
   };
@@ -216,23 +221,33 @@ export default function TeamPage() {
       <Modal open={connectOpen} onClose={() => setConnectOpen(false)} title="Connect any AI in 1 step" description="Every connected AI can read your Livecraft codebase and post suggestions into this room.">
         <div className="modal-body" style={{ display: "grid", gap: 14 }}>
           <div className="field">
-            <span className="field-label">1. Shared MCP Endpoint</span>
+            <span className="field-label">1. Shared MCP Endpoint {token ? "(includes your session token)" : ""}</span>
             <div style={{ display: "flex", gap: 8 }}>
-              <input className="input mono grow" readOnly value={mcpUrl} />
-              <button type="button" className="btn sm" onClick={() => copy(mcpUrl, "MCP URL")}>Copy</button>
+              <input className="input mono grow" readOnly value={authMcpUrl} />
+              <button type="button" className="btn sm" onClick={() => copy(authMcpUrl, "MCP URL")}>Copy</button>
             </div>
           </div>
 
           <div className="field">
-            <span className="field-label">2. Claude Code / Codex CLI one-liner</span>
+            <span className="field-label">2. Claude Code CLI one-liner</span>
             <div style={{ display: "flex", gap: 8 }}>
-              <input className="input mono grow" readOnly value={`claude mcp add --transport http livecrafts-team ${mcpUrl}`} />
-              <button type="button" className="btn sm" onClick={() => copy(`claude mcp add --transport http livecrafts-team ${mcpUrl}`, "Claude command")}>Copy</button>
+              <input className="input mono grow" readOnly value={claudeCmd} />
+              <button type="button" className="btn sm" onClick={() => copy(claudeCmd, "Claude command")}>Copy</button>
             </div>
           </div>
 
+          {token && (
+            <div className="field">
+              <span className="field-label">3. Your Staging Token (for LIVECRAFTS_STAGING_TOKEN / Bearer header)</span>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input className="input mono grow" readOnly value={token} />
+                <button type="button" className="btn sm" onClick={() => copy(token, "Token")}>Copy</button>
+              </div>
+            </div>
+          )}
+
           <div className="field">
-            <span className="field-label">3. One instruction to paste into any AI</span>
+            <span className="field-label">{token ? "4." : "3."} One instruction to paste into any AI</span>
             <textarea className="input" rows={3} readOnly value={hostPrompt} />
             <div>
               <button type="button" className="btn primary sm" onClick={() => copy(hostPrompt, "Host instruction")}>Copy instruction</button>
