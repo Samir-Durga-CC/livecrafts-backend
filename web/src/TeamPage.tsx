@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, getToken } from "./api";
 import { AppShell } from "./components/shell/AppShell";
-import { Badge, EmptyState, Modal, PageHeader, cx, toast, usePoll } from "./components/ui";
-import { Lu } from "./icons";
+import { Badge, EmptyState, Modal, PageHeader, toast, usePoll } from "./components/ui";
+import { Button } from "@ui-sdk/react/button";
+import "./team.css";
+import { Lu, Icon } from "./icons";
 import type { TeamMessage, TeamRoomState, TeamSender } from "./types";
 
 function AgentLogo({ sender, size = 30 }: { sender: TeamSender; size?: number }) {
@@ -53,53 +55,67 @@ function AgentLogo({ sender, size = 30 }: { sender: TeamSender; size?: number })
   );
 }
 
+const people = { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity" } as const;
+const agents = Object.keys(people) as (keyof typeof people)[];
+
 export default function TeamPage() {
   const [state, setState] = useState<TeamRoomState | null>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
-
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const [away, setAway] = useState(false);
+  const log = useRef<HTMLDivElement>(null);
+  const draft = useRef<HTMLTextAreaElement>(null);
+  const revision = useRef(0);
   const load = useCallback(async () => {
-    try { setState(await api.teamMessages()); }
-    catch { /* handled silently on background poll */ }
+    const id = ++revision.current;
+    try {
+      const data = await api.teamMessages();
+      if (id === revision.current) { setState(data); setError(""); }
+    } catch (err) {
+      if (id === revision.current) setError((err as Error).message || "Unable to refresh chat");
+    }
   }, []);
-
   useEffect(() => { void load(); }, [load]);
-  usePoll(() => { void load(); }, 3_000, [load]);
+  usePoll(() => { void load(); }, 3000, [load]);
 
   const messages = state?.messages ?? [];
+  const term = query.trim().toLowerCase();
+  const visible = term ? messages.filter(m => (m.name + " " + m.text).toLowerCase().includes(term)) : messages;
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length]);
+    const node = log.current;
+    if (node && !away && !term) node.scrollTop = node.scrollHeight;
+  }, [messages.at(-1)?.id, away, term]);
 
-  const send = async (ask: ("claude" | "codex")[] = []) => {
+  function mention(name: string) {
+    setText(value => value.replace(/(^|\s)@\w*$/, "$1").trimEnd() + (value.trim() && !/^@\w*$/.test(value.trim()) ? " " : "") + "@" + name + " ");
+    draft.current?.focus();
+  }
+
+  const send = async () => {
     const clean = text.trim();
-    if (!clean) return;
+    if (!clean || sending) return;
     setSending(true);
     try {
-      await api.teamPost(clean, ask);
-      setText("");
+      const result = await api.teamPost(clean);
+      setText(value => value === text ? "" : value);
+      setQuery("");
+      setAway(false);
       await load();
-      if (ask.length) toast.success(`Sent & asked ${ask.map((a) => (a === "claude" ? "Claude Code" : "Codex")).join(" + ")}`);
+      const offline = result.triggered.filter(a => !state?.online?.some(id => id === a));
+      if (offline.length) toast("Waiting for the local bridge · " + offline.join(", "));
     } catch (e) {
       toast.error((e as Error).message || "Could not send message");
     } finally {
       setSending(false);
-    }
-  };
-
-  const askAgent = async (agent: "claude" | "codex" | "both") => {
-    try {
-      await api.teamAsk(agent, text.trim() || undefined);
-      toast.success(`Asked ${agent === "both" ? "Claude Code & Codex" : agent === "claude" ? "Claude Code" : "Codex"}`);
-      void load();
-    } catch (e) {
-      toast.error((e as Error).message || "Could not trigger agent");
+      draft.current?.focus();
     }
   };
 
   const clearRoom = async () => {
+    if (!window.confirm("Clear all messages and pending replies for everyone?")) return;
     try { await api.teamClear(); await load(); toast("Room cleared"); }
     catch (e) { toast.error((e as Error).message); }
   };
@@ -120,102 +136,90 @@ export default function TeamPage() {
       <div className="page route-enter" style={{ display: "grid", gap: 16 }}>
         <PageHeader
           title="AI Team Room"
-          description="Collaborate as Owner (Host) with Antigravity, Claude Code, and Codex on your live codebase."
+          description="Everyone in this room can read the full conversation."
           actions={
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="btn primary sm" onClick={() => setConnectOpen(true)}>
-                <Lu.Plug size={14} />Connect AI (1-step)
+                <Lu.Plug size={14} />Connect AI
               </button>
-              {messages.length > 0 && (
+              {state?.canClear && messages.length > 0 && (
                 <button type="button" className="btn ghost sm" onClick={() => void clearRoom()}>Clear</button>
               )}
             </div>
           }
         />
 
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, padding: "10px 14px", borderRadius: 12, border: "1px solid var(--border)", background: "var(--surface)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <AgentLogo sender="owner" size={24} />
-            <span style={{ fontSize: 13 }}><b>You (Owner · Host)</b></span>
-            <span className="muted">·</span>
-            <AgentLogo sender="antigravity" size={24} />
-            <span style={{ fontSize: 13 }}>Antigravity</span>
-            <AgentLogo sender="claude" size={24} />
-            <span style={{ fontSize: 13 }}>Claude Code</span>
-            <AgentLogo sender="codex" size={24} />
-            <span style={{ fontSize: 13 }}>Codex</span>
+        <section className="team-chat" aria-label="Shared conversation">
+          <div className="team-bar">
+            {agents.map(id => (
+              <button type="button" className="team-person" key={id} aria-label={"Mention " + people[id]}
+                onClick={() => mention(id)}>
+                <AgentLogo sender={id} size={28} />
+                <span>{people[id]}<small data-online={!!state?.online?.includes(id)}>
+                  {state?.busy.includes(id) ? "Pending" : state?.online?.includes(id) ? "Online" : state ? "Offline" : "Checking…"}
+                </small></span>
+              </button>
+            ))}
+            <label className="team-search"><Lu.Search size={15} />
+              <input type="search" aria-label="Search chat history" placeholder="Search history" value={query}
+                onChange={e => { setQuery(e.target.value); setAway(false); }} />
+            </label>
           </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button type="button" className="btn sm" onClick={() => void askAgent("claude")}>Ask Claude Code</button>
-            <button type="button" className="btn sm" onClick={() => void askAgent("codex")}>Ask Codex</button>
-            <button type="button" className="btn sm" onClick={() => void askAgent("both")}>Run Team Round</button>
-          </div>
-        </div>
-
-        <div style={{ border: "1px solid var(--border)", borderRadius: 14, background: "var(--surface)", display: "grid", gridTemplateRows: "1fr auto", minHeight: 420, maxHeight: "65vh" }}>
-          <div style={{ overflowY: "auto", padding: 16, display: "grid", gap: 12, alignContent: "start" }}>
-            {messages.length === 0 ? (
-              <EmptyState
-                icon={<Lu.Messages size={22} />}
-                title="Start the AI team conversation"
-                description="Post a goal or question as Host, or click Connect AI to link external Antigravity, Claude Code, and Codex sessions."
-                action={<button type="button" className="btn primary sm" onClick={() => copy(hostPrompt, "Host instruction")}>Copy 1-line AI instruction</button>}
-              />
-            ) : (
-              messages.map((m: TeamMessage) => (
-                <div
-                  key={m.id}
-                  style={{
-                    display: "flex",
-                    gap: 12,
-                    alignItems: "flex-start",
-                    padding: "10px 12px",
-                    borderRadius: 12,
-                    border: m.role === "host" ? "1px solid var(--accent, #14b8a6)" : "1px solid var(--border)",
-                    background: m.role === "host" ? "rgba(20, 184, 166, 0.06)" : "transparent",
-                  }}
-                >
+          {error && <div className="team-error">{error} <button className="btn sm" onClick={load}>Retry</button></div>}
+          <div className="team-log" ref={log} aria-label="Chat history" tabIndex={0}
+            onScroll={e => {
+              const node = e.currentTarget;
+              setAway(node.scrollHeight - node.scrollTop - node.clientHeight > 48);
+            }}>
+            {!state && !error && <p>Loading conversation…</p>}
+            {state && !visible.length && <EmptyState icon={<Lu.Messages size={22} />}
+              title={term ? "No matching messages" : "Start the conversation"}
+              description={term ? "Try a name or another keyword." : "Select a teammate above or write to the room."} />}
+            {visible.map((m: TeamMessage, index) => {
+              const date = new Date(m.at);
+              const prev = visible[index - 1];
+              return <div key={m.id}>
+                {(!prev || new Date(prev.at).toDateString() !== date.toDateString()) &&
+                  <div className="team-day">{date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</div>}
+                <article className="team-entry">
                   <AgentLogo sender={m.sender} size={32} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-                      <b style={{ fontSize: 13.5 }}>{m.name}</b>
-                      {m.role === "host" && <Badge tone="success">Owner · Host</Badge>}
+                  <div>
+                    <header><b>{m.name}</b>
                       {m.kind === "suggestion" && <Badge tone="warning">Suggestion</Badge>}
                       {m.kind === "decision" && <Badge tone="info">Decision</Badge>}
-                      <span className="muted num" style={{ fontSize: 12, marginLeft: "auto" }}>
-                        {new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 13.5, lineHeight: 1.55, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{m.text}</div>
+                      <time dateTime={m.at}>{date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+                    </header>
+                    <div className="team-body">{m.text.split(/(@(?:claude|codex|antigravity|everyone|all|team)\b)/gi)
+                      .map((part, i) => i % 2 ? <strong key={i}>{part}</strong> : part)}</div>
                   </div>
-                </div>
-              ))
-            )}
-            {!!state?.busy.length && (
-              <div className="muted" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, padding: "4px 6px" }}>
-                <span className="spin xs" aria-hidden="true" />
-                <span>{state.busy.map((b) => (b === "claude" ? "Claude Code" : b === "codex" ? "Codex" : b)).join(", ")} inspecting code & writing…</span>
-              </div>
-            )}
-            <div ref={bottomRef} />
+                </article>
+              </div>;
+            })}
           </div>
-
-          <form
-            onSubmit={(e: FormEvent) => { e.preventDefault(); void send([]); }}
-            style={{ borderTop: "1px solid var(--border)", padding: 12, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
-          >
-            <input
-              className="input grow"
-              placeholder="Write as Owner (Host)… e.g. 'Review our AMC automation & suggest top improvements'"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
-            <button type="submit" className={cx("btn", "sm")} disabled={sending || !text.trim()}>Send</button>
-            <button type="button" className="btn primary sm" disabled={sending || !text.trim()} onClick={() => void send(["claude", "codex"])}>
-              Send & Ask Claude + Codex
-            </button>
+          <form onSubmit={(e: FormEvent) => { e.preventDefault(); void send(); }} className="team-compose">
+            {(away || term) && <button type="button" className="btn sm team-latest" onClick={() => { setQuery(""); setAway(false); }}>
+              {term ? visible.length + " matches · Show full chat" : "Jump to latest"}</button>}
+            <div className="team-hint" aria-live="polite">
+              {state?.busy.length ? "Waiting for " + agents.filter(a => state.busy.includes(a)).map(a => people[a]).join(", ") + "…" :
+                "Use a name to ask for a reply. Shift + Enter adds a line."}
+            </div>
+            <div className="team-input">
+              <textarea ref={draft} rows={2} aria-label="Message the team" placeholder="Hi Codex, can you review this?"
+                maxLength={12000} value={text} onChange={e => setText(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault(); void send();
+                  }
+                }} />
+              <div>
+                <button className="btn ghost sm" type="button" onClick={() => mention("everyone")}>@everyone</button>
+                <Button type="submit" className="btn primary sm" disabled={sending || !text.trim()} focusableWhenDisabled>
+                  <Icon.Send size={15} />{sending ? "Sending…" : "Send"}
+                </Button>
+              </div>
+            </div>
           </form>
-        </div>
+        </section>
       </div>
 
       <Modal open={connectOpen} onClose={() => setConnectOpen(false)} title="Connect any AI in 1 step" description="Every connected AI can read your Livecraft codebase and post suggestions into this room.">

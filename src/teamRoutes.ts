@@ -2,8 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import type { RouteContext } from "./adminRoutes.js";
-import { isStaff } from "./auth.js";
-import { AGENT_NAMES, listWorkspaceFiles, readWorkspaceFile, teamRoom, workspaceRoot } from "./team.js";
+import { isOwner, isStaff } from "./auth.js";
+import { addressed, bridgeAgents, type BridgeAgent, listWorkspaceFiles, readWorkspaceFile, teamRoom, workspaceRoot } from "./team.js";
 
 function buildTeamMcpServer(): McpServer {
   const server = new McpServer({ name: "livecrafts-team", version: "1.0.0" });
@@ -106,12 +106,25 @@ export async function handleTeamRoutes(c: RouteContext): Promise<boolean> {
   const hostName = caller.via === "account" ? `${caller.account.name} (Host)` : "Owner (Host)";
 
   try {
+    if (route === "POST /team/bridge/claim" || route === "POST /team/bridge/reply") {
+      if (!isOwner(caller)) return send(res, 403, { error: "Owner required." }), true;
+      const { agent, ticket, text } = await readJson(req);
+      if (!bridgeAgents.includes(agent)) return send(res, 400, { error: "Invalid agent." }), true;
+      if (route.endsWith("/claim")) return send(res, 200, { job: teamRoom.claim(agent) }), true;
+      if (typeof text !== "string" || !text.trim()) return send(res, 400, { error: "Empty reply." }), true;
+      const ok = teamRoom.complete(agent, ticket, text);
+      return send(res, ok ? 200 : 409, { ok }), true;
+    }
+
     if (route === "GET /team/messages") {
+      const busy = teamRoom.busy();
       const since = Number(url.searchParams.get("since") ?? "0") || 0;
       return send(res, 200, {
         messages: teamRoom.list(since),
         latestSeq: teamRoom.latestSeq(),
-        busy: teamRoom.busy(),
+        busy,
+        online: teamRoom.online(),
+        canClear: isOwner(caller),
         workspace: workspaceRoot(),
       }), true;
     }
@@ -120,13 +133,11 @@ export async function handleTeamRoutes(c: RouteContext): Promise<boolean> {
       const b = await readJson(req);
       const text = String(b.text ?? "").trim();
       if (!text) return send(res, 400, { error: "Message text is required." }), true;
+      if (text.length > 12000) return send(res, 400, { error: "Message too long." }), true;
+      const explicit = bridgeAgents.filter(a => Array.isArray(b.ask) && b.ask.includes(a));
+      const ask: BridgeAgent[] = [...new Set([...explicit, ...addressed(text, teamRoom.online())])];
       const msg = teamRoom.post({ sender: "owner", name: hostName, kind: "message", text });
-      const ask = Array.isArray(b.ask) ? b.ask.filter((x: unknown) => x === "claude" || x === "codex") as ("claude" | "codex")[] : [];
-      for (const a of ask) {
-        void teamRoom.askCliAgent(a, text).catch((err) => {
-          try { teamRoom.post({ sender: a, name: AGENT_NAMES[a], kind: "message", text: `Could not reply: ${(err as Error).message}` }); } catch { /* ignore */ }
-        });
-      }
+      teamRoom.enqueue(ask, text);
       return send(res, 201, { message: msg, triggered: ask }), true;
     }
 
@@ -135,15 +146,13 @@ export async function handleTeamRoutes(c: RouteContext): Promise<boolean> {
       const who = b.agent === "claude" || b.agent === "codex" || b.agent === "both" ? b.agent : "both";
       const topic = typeof b.topic === "string" ? b.topic.trim() : undefined;
       const targets: ("claude" | "codex")[] = who === "both" ? ["claude", "codex"] : [who];
-      for (const a of targets) {
-        void teamRoom.askCliAgent(a, topic).catch((err) => {
-          try { teamRoom.post({ sender: a, name: AGENT_NAMES[a], kind: "message", text: `Could not reply: ${(err as Error).message}` }); } catch { /* ignore */ }
-        });
-      }
+      if (topic) teamRoom.post({ sender: "owner", name: hostName, text: topic });
+      teamRoom.enqueue(targets, topic);
       return send(res, 202, { ok: true, triggered: targets }), true;
     }
 
     if (route === "POST /team/clear") {
+      if (!isOwner(caller)) return send(res, 403, { error: "Owner required." }), true;
       teamRoom.clear();
       return send(res, 200, { ok: true }), true;
     }
