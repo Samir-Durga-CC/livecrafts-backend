@@ -770,3 +770,78 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 .run-paused { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--inset); color: var(--fg-2); font-size: 13px; }
 .run-bar.stopped > span { background: var(--fg-3); }
 .run-job-ico.stopped { color: var(--fg-3); }
+
+/* ---------------------------------------------------------------- Automation, premium pass */
+.ap-summary { color: var(--fg-2); }
+.ap-routines { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 20px; align-items: start; }
+.ap-routines .rt { container-type: inline-size; min-width: 0; }
+
+/* the routine list: one card per routine, its state in words, schedule, countdown and its last run per site */
+.rt-list { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 12px; }
+.rt-card { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--fg-2); text-align: left; font: inherit; cursor: pointer; transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast); }
+.rt-card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-pop); }
+.rt-card.on { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+.rt-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.rt-card-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rt-card-ico { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--inset); color: var(--fg-3); }
+.rt-card-ico.ok, .rt-card-ico.new { background: var(--primary-soft); color: var(--primary); }
+.rt-card-ico.run { background: var(--info-bg); color: var(--info); }
+.rt-card-ico.ask { background: var(--warning-bg); color: var(--warning); }
+.rt-card-ico.bad { background: var(--danger-bg); color: var(--danger); }
+.rt-card-name { display: flex; flex-direction: column; min-width: 0; }
+.rt-card-name b { font-size: 14px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rt-card-name small { font-size: 12px; color: var(--fg-3); }
+.rt-card.run .rt-card-name small { color: var(--info); }
+.rt-card.ask .rt-card-name small { color: var(--warning); }
+.rt-card.bad .rt-card-name small { color: var(--danger); }
+.rt-card-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--fg-3); }
+.rt-card-meta > span { display: inline-flex; align-items: center; gap: 5px; }
+/* one segment per site of the last run, in its state's colour */
+.rt-card-bar { display: flex; gap: 3px; height: 5px; }
+.rt-card-bar > span { flex: 1; border-radius: 999px; background: var(--inset); }
+.rt-card-bar > .done { background: var(--success); }
+.rt-card-bar > .running, .rt-card-bar > .queued { background: var(--info); }
+.rt-card-bar > .review { background: var(--warning); }
+.rt-card-bar > .failed { background: var(--danger); }
+.rt-card-bar > .stopped { background: var(--fg-4); }
+.rt-card-foot { font-size: 11.5px; color: var(--fg-3); margin-top: -4px; }
+.rt-card.add { flex-direction: row; align-items: center; justify-content: center; gap: 8px; border-style: dashed; color: var(--fg-3); background: transparent; padding: 11px; }
+.rt-card.add:hover { color: var(--fg); box-shadow: none; }
+
+/* the routine header: name and what it does, the countdown to the next run, then the actions */
+.rt-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 14px 16px; padding: 18px 20px; }
+.rt-head .rt-acts { grid-column: 2 / -1; }
+.rt-ico.ok { background: var(--primary-soft); color: var(--primary); }
+.rt-ico.run { background: var(--info-bg); color: var(--info); }
+.rt-ico.ask { background: var(--warning-bg); color: var(--warning); }
+.rt-ico.bad { background: var(--danger-bg); color: var(--danger); }
+.rt-ico.off { background: var(--inset); color: var(--fg-3); }
+.rt-next { display: flex; flex-direction: column; align-items: flex-end; text-align: right; padding-left: 18px; border-left: 1px solid var(--line); min-width: 150px; }
+.rt-next small { font-size: 12px; color: var(--fg-3); }
+.rt-next b { font-family: var(--display); font-size: 26px; font-weight: 600; line-height: 1.15; letter-spacing: -.01em; color: var(--fg); }
+.rt-next span { font-size: 12px; color: var(--fg-3); }
+@container (max-width: 640px) {
+  .rt-head { grid-template-columns: auto minmax(0, 1fr); }
+  .rt-next { grid-column: 1 / -1; flex-direction: row; align-items: baseline; gap: 8px; border-left: 0; padding: 10px 0 0; border-top: 1px solid var(--line); text-align: left; }
+  .rt-head .rt-acts { grid-column: 1 / -1; }
+}
+
+/* the live panel: a ring with the run's progress */
+.rt-live-ring { display: flex; align-items: center; gap: 14px; }
+.rt-live-ring > div { display: flex; flex-direction: column; gap: 2px; }
+.rt-live-ring b { font-size: 15px; font-weight: 600; color: var(--fg); }
+.rt-live-ring small { font-size: 12px; color: var(--fg-3); }
+.rt-ring { flex: none; }
+.rt-ring-track { fill: none; stroke: var(--inset); stroke-width: 7; }
+.rt-ring-fill { fill: none; stroke: var(--info); stroke-width: 7; stroke-linecap: round; transition: stroke-dashoffset var(--dur-slow) var(--ease-out); }
+.rt-ring.done .rt-ring-fill { stroke: var(--success); }
+.rt-ring.review .rt-ring-fill { stroke: var(--warning); }
+.rt-ring.failed .rt-ring-fill { stroke: var(--danger); }
+.rt-ring.stopped .rt-ring-fill, .rt-ring.queued .rt-ring-fill { stroke: var(--fg-4); }
+.rt-ring-text { fill: var(--fg); font-family: var(--display); font-size: 17px; font-weight: 600; }
+
+@container (max-width: 760px) {
+  .ap-routines { grid-template-columns: 1fr; }
+  .rt-list { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 2px; }
+  .rt-list .rt-card { min-width: 230px; }
+}
