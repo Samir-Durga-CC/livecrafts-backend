@@ -345,9 +345,10 @@ export function siteThumbUrl(siteId: string, fresh = false): Promise<string | nu
   const p = (async () => {
     if (thumbSlots === 0) await new Promise<void>((r) => thumbWait.push(r)); else thumbSlots--;
     try {
-      const res = await fetch(`/sites/${encodeURIComponent(siteId)}/thumbnail${fresh ? "?fresh=1" : ""}`, { headers: authHeaders() });
+      // the server gives up after 40 s; never leave a card shimmering longer than that
+      const res = await fetch(`/sites/${encodeURIComponent(siteId)}/thumbnail${fresh ? "?fresh=1" : ""}`, { headers: authHeaders(), signal: AbortSignal.timeout(50_000) });
       return res.ok ? URL.createObjectURL(await res.blob()) : null;
-    } catch { return null; }
+    } catch { thumbs.delete(siteId); return null; } // a timeout may succeed next visit
     finally { const next = thumbWait.shift(); if (next) next(); else thumbSlots++; }
   })();
   thumbs.set(siteId, p);

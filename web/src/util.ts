@@ -17,8 +17,10 @@ export const prefs = {
   setCollapsed(label: string, v: boolean) { const c = prefs.collapsed(); c[label] = v; write("lc_collapsed", c); return c; },
 };
 
+// chats started from the task board before 2026-12-15 were titled by the board's context line, not the request
+const BOARD_CONTEXT = /^This request comes from the Livecrafts task board/i;
 export const titleOf = (j: JobSummary, titles: Record<string, string>) =>
-  titles[j.id] ?? j.title ?? (j.prompt.split("Comments on elements of the page")[0]?.split("\n")[0]?.trim() || "New chat");
+  titles[j.id] ?? (j.title && !BOARD_CONTEXT.test(j.title) ? j.title : undefined) ?? (j.prompt.split("Comments on elements of the page")[0]?.split("\n")[0]?.trim() || "New chat");
 
 // ---------------------------------------------------------------- history grouping: Pinned / Today / Yesterday / Previous 7 days / Older
 export interface JobGroup { label: string; jobs: JobSummary[] }

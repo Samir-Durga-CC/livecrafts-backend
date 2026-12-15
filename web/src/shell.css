@@ -323,7 +323,7 @@
 /* the sites */
 .sites { display: flex; flex-direction: column; gap: 10px; }
 .sites-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.sites-search { width: 220px; height: 30px; }
+.sites-search { flex: 1 1 120px; min-width: 120px; max-width: 220px; height: 30px; }
 .sites-table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; font-size: 13px; }
 .sites-table th { height: 34px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--inset); color: var(--fg-3); font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; }
 .sites-table td { padding: 12px 14px; vertical-align: middle; border-bottom: 1px solid var(--line); color: var(--fg-2); }
@@ -512,6 +512,7 @@
 .wp-hero-note { font-size: 12px; line-height: 1.45; color: var(--fg-4); }
 .st-sites-wrap { margin: 2px -18px -16px; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-lg) var(--r-lg); }
 .st-sites-table td { vertical-align: middle; }
+.st-sites-table td:nth-child(2), .st-sites-table td:nth-child(4) { white-space: nowrap; }
 .st-site { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .st-site .site-glyph { width: 28px; height: 28px; border-radius: 7px; font-size: 12px; }
 .st-site b { display: block; font-size: 13px; font-weight: 550; color: var(--fg); }

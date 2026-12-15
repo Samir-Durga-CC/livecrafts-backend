@@ -694,8 +694,12 @@ export class JobRunner {
       return line;
     };
     const userTexts: string[] = [];
+    let first = true;
     for (const m of job.messages ?? []) {
       if (m.role !== "user") continue;
+      // the first message may carry context in front of the request (task board, Automation): title by the request
+      if (first && job.prompt) { first = false; const c = clean(job.prompt); if (c) { userTexts.push(c); continue; } }
+      first = false;
       const txt = typeof m.content === "string"
         ? m.content
         : Array.isArray(m.content)

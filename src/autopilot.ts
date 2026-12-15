@@ -203,7 +203,7 @@ export function needsYou(tasks: BoardTask[]) {
   const escalations: Escalation[] = [];
   for (const t of tasks) {
     for (const r of t.runs) {
-      if (r.state === "review") approvals.push({ taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId, pending: r.pending ?? 1, jobId: r.jobId });
+      if (r.state === "review" && (r.pending ?? 1) > 0) approvals.push({ taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId, pending: r.pending ?? 1, jobId: r.jobId });
       if (r.state === "failed") escalations.push({
         taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId,
         severity: /p1 critical|checkout|payment|500|404|down|security|vulnerab/i.test(`${t.title} ${r.error ?? ""} ${r.result ?? ""}`) ? "P1" : t.priority === "high" || t.priority === "highest" ? "P2" : "P3",

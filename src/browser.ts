@@ -423,22 +423,31 @@ export async function siteThumbnail(siteId: string, siteUrl: string, fresh = fal
   if (running) return running;
   const run = (async () => {
     let page: Page | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    let gaveUp = false;
     try {
+      // a site that never finishes loading must not keep the dashboard waiting: give up after 40 s
+      const giveUp = new Promise<never>((_, rej) => { timer = setTimeout(() => { gaveUp = true; rej(new Error("timed out after 40 s")); }, 40_000); });
       fs.mkdirSync(dir, { recursive: true });
       let status: number | null;
-      ({ page, status } = await openPage(siteUrl, undefined, "desktop"));
+      const opened = openPage(siteUrl, undefined, "desktop");
+      opened.then((o) => { if (gaveUp) void o.page.close().catch(() => {}); }, () => {}); // opened after we gave up: close it
+      ({ page, status } = await Promise.race([opened, giveUp]));
       // no answer (the browser's own error page) or an error status: that is not a picture of the site
       if (status === null || status >= 400) throw new Error(`home page answered ${status ?? "nothing"}`);
       await page.waitForTimeout(600); // let entrance animations settle
       const tmp = file + ".tmp";
-      await page.screenshot({ path: tmp, type: "jpeg", quality: 62, timeout: 20_000 });
+      await Promise.race([page.screenshot({ path: tmp, type: "jpeg", quality: 62, timeout: 20_000 }), giveUp]);
       fs.renameSync(tmp, file);
       thumbFails.delete(siteId);
       return file;
-    } catch {
+    } catch (e) {
+      // the one place that says why a site has no picture (the dashboard then shows its initial)
+      console.warn(`[thumbnail] ${siteId} ${siteUrl}: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)}`);
       thumbFails.set(siteId, Date.now() + 10 * 60_000);
       return age < Infinity ? file : null; // an older picture beats none
     } finally {
+      clearTimeout(timer);
       await page?.close().catch(() => {});
       thumbRuns.delete(siteId);
     }
