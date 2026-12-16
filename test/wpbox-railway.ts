@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 process.env.LC_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "lc-wpboxrw-"));
 for (const k of ["LC_RAILWAY_TOKEN", "LC_RAILWAY_TOKEN_KIND", "LC_RAILWAY_ENVIRONMENT_ID"]) delete process.env[k];
 const { wordpressTemplate, WP_CORE_VERSION, WP_SITE_PORT } = await import("../src/wpbox/railwayRecipe.js");
-const { startSandboxSite, sandboxWordPressFor, isSandboxWordPressSite, WP_SANDBOX_NOTE, withSandboxSiteUrl } = await import("../src/wpbox/sandboxSite.js");
+const { startSandboxSite, sandboxWordPressFor, isSandboxWordPressSite, WP_SANDBOX_NOTE, withSandboxSiteUrl, chatModelFor, sandboxEngineModel, sandboxWordPressAvailable, newSandboxWordPressSite } = await import("../src/wpbox/sandboxSite.js");
 const { registerWpSite } = await import("../src/wpbox/register.js");
 const { RailwaySandboxes, SHELL_TEMPLATE, templateKey, RUN_AS_LC } = await import("../src/shellSandbox/index.js");
 const { sandboxOpenCodeHost } = await import("../src/opencode/sandboxHost.js");
@@ -225,6 +225,67 @@ console.log("\n6d) the box sets itself up: one check instead of five calls");
   assert.equal(secrets.deployPass("site_prep2"), null); ok("an expired pass from an old box.json is not saved");
   const lc = fs.readFileSync(path.resolve("docker/wpbox/lc-wp"), "utf8");
   assert.ok(lc.includes("livecrafts_secret(true)") && lc.includes("livecrafts_build_set(720") && lc.includes("livecrafts_motion_save(") && lc.indexOf("wp_set_password") < lc.indexOf("livecrafts_pass_create")); ok("lc-wp makes a fresh secret, build mode, motion, and the pass after the password it is tied to");
+}
+
+console.log("\n6e) the site is kept between messages and chats");
+{
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: any) => (String(u).endsWith("/config") ? new Response("{}") : realFetch(u))) as typeof fetch;
+  const calls: string[] = [];
+  const disks = new Map<string, boolean>();
+  let failDiskBoot = false;
+  const provider: any = {
+    name: "fake",
+    ensureTemplate: async () => "img",
+    create: async (o: any) => { if (o.disk && failDiskBoot) throw new Error("checkpoint not found"); calls.push(o.disk ? `create:disk=${o.disk}` : "create:image"); return { id: "sb-" + calls.length, status: "CREATING" }; },
+    waitRunning: async (id: string) => ({ ...sandbox, id }),
+    exec: async () => ({ exitCode: 0, stdout: "started", stderr: "", timedOut: false, truncated: false }),
+    heartbeat: async () => {},
+    destroy: async (id: string) => { calls.push(`destroy:${id}`); },
+    saveDisk: async (id: string, name: string) => { await new Promise((r) => setTimeout(r, 30)); disks.set(name, true); calls.push(`save:${id}`); },
+    deleteDisk: async (name: string) => { disks.delete(name); calls.push(`delete:${name.slice(0, 12)}`); },
+  };
+  let disk: string | undefined;
+  const wp = (up = true) => ({ template: async () => wordpressTemplate(PLUGIN), port: WP_SITE_PORT,
+    start: async () => { if (!up) throw new Error("WordPress did not come up"); },
+    keep: { key: "site_k1", disk: () => disk, saved: (n: string) => { disk = n; } } });
+  try {
+    const h1 = await sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work");
+    assert.equal(calls[0], "create:image"); ok("first chat: the site starts from the image");
+    h1.close();
+    // the next chat starts at once and must wait for the save
+    const h2 = await sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work");
+    assert.ok(calls.indexOf("save:sb-1") < calls.findIndex((c) => c.startsWith("create:disk=")), calls.join(","));
+    assert.ok(disk && /^lc-site-site-k1-[a-z0-9]+$/.test(disk) && calls.includes(`create:disk=${calls.find((c) => c.startsWith("create:disk="))!.slice(12)}`)); ok("when a chat ends its disk is saved; the next chat waits for that save and boots from it");
+    assert.ok(calls.indexOf("destroy:sb-1") > calls.indexOf("save:sb-1")); ok("the sandbox is destroyed only after its disk is saved");
+    const first = disk!;
+    await new Promise((r) => setTimeout(r, 2));
+    h2.close(); await new Promise((r) => setTimeout(r, 80));
+    assert.notEqual(disk, first); assert.ok(!disks.has(first) && disks.has(disk!)); ok("each save replaces the site's last disk (the old one is deleted)");
+    failDiskBoot = true; calls.length = 0;
+    const h3 = await sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work");
+    assert.equal(calls[0], "create:image"); ok("a saved disk that is gone: a fresh WordPress, with a warning, not a failed chat");
+    failDiskBoot = false; calls.length = 0;
+    await assert.rejects(() => sandboxOpenCodeHost({ provider, wordpress: wp(false) })({} as any, "/work"));
+    await new Promise((r) => setTimeout(r, 60));
+    assert.ok(!calls.some((c) => c.startsWith("save:"))); ok("a chat whose WordPress never came up saves nothing (the last good disk stays)");
+    h3.close(); await new Promise((r) => setTimeout(r, 80));
+  } finally { globalThis.fetch = realFetch; }
+}
+
+console.log("\n6f) which chats run in the sandbox, on which model");
+{
+  assert.equal(sandboxEngineModel("gpt-5.5"), "opencode:openai/gpt-5.5"); assert.equal(sandboxEngineModel("anthropic:claude-sonnet-5-5"), "opencode:anthropic/claude-sonnet-5-5");
+  assert.equal(sandboxEngineModel("opencode:openai/gpt-5.4-mini"), "opencode:openai/gpt-5.4-mini"); assert.equal(sandboxEngineModel("google:gemini-3.5-flash"), null); ok("the person's model runs as the sandbox agent when the relay can reach its provider");
+  const plain: Site = { id: "p1", name: "A", url: "https://a.test", username: "u", appPassword: "p", createdAt: "" };
+  assert.equal(chatModelFor(plain, "gpt-5.5"), "gpt-5.5"); ok("ordinary sites keep their model and engine");
+  const made = newSandboxWordPressSite(sites);
+  assert.ok(isSandboxWordPressSite(made) && made.name === "New website" && sites.get(made.id)); ok("a New website chat's site is a sandbox WordPress site");
+  assert.equal(sandboxWordPressAvailable(), false); // Railway saved above, but no public https address yet
+  assert.throws(() => chatModelFor(made, "gpt-5.5"), /sandboxes are not set up on this server/); ok("without the server's public address: a plain message instead of a broken chat");
+  secrets.setShellSandboxSettings({ publicUrl: "https://livecrafts-staging.example.test" });
+  assert.equal(sandboxWordPressAvailable(), true); assert.equal(chatModelFor(made, "gpt-5.5"), "opencode:openai/gpt-5.5"); ok("set up: a sandbox WordPress site always runs as the sandbox coding agent");
+  assert.throws(() => chatModelFor(made, "google:gemini-3.5-flash"), /cannot run there\. Pick an OpenAI, Anthropic/); ok("a model the sandbox cannot run: says which ones can");
 }
 
 console.log("\n7) registering is shared with local boxes");

@@ -7,8 +7,7 @@ import { WpBoxError, wpBoxes, type BoxCreds, type BoxInfo } from "./wpbox/index.
 import { registerWpSite } from "./wpbox/register.js";
 import { wordpressTemplateNow } from "./wpbox/railwayRecipe.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
-import { newId } from "./store.js";
-import type { Site } from "./types.js";
+import { newSandboxWordPressSite } from "./wpbox/sandboxSite.js";
 
 /**
  * /wpbox (owners and developers): a ready-made WordPress on this machine, registered as a site the assistant can work in.
@@ -81,12 +80,7 @@ export async function handleWpboxRoutes(c: RouteContext): Promise<boolean> {
     if (route === "POST /wpbox/railway") {
       if (!shellSandboxProvider()) return send(res, 400, { error: "Railway sandboxes are not set up here: save a Railway token and environment (Settings, or LC_RAILWAY_TOKEN and LC_RAILWAY_ENVIRONMENT_ID)." }), true;
       const b = await readJson(c.req).catch(() => ({}));
-      const id = newId("site");
-      const site: Site = {
-        id, name: String(b.name ?? "").trim().slice(0, 60) || "WordPress sandbox", url: "https://sandbox-pending.invalid", username: "lc", appPassword: "pending",
-        createdAt: new Date().toISOString(), build: { sandboxId: `wprw:${id}`, since: new Date().toISOString() },
-      };
-      c.sites.put(site);
+      const site = newSandboxWordPressSite(c.sites, String(b.name ?? "") || "WordPress sandbox");
       return send(res, 201, { site: { id: site.id, name: site.name }, note: "Its WordPress starts with each OpenCode (sandbox) chat on this site and gets a new address every time; the site shows offline in between." }), true;
     }
     if (route === "POST /wpbox/railway/image") {

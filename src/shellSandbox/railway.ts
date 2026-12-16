@@ -71,7 +71,8 @@ export class RailwaySandboxes implements ShellSandboxProvider {
     const ports = [...new Set([...(o.publicPort ? [o.publicPort] : []), ...(o.extraPublicPorts ?? [])])];
     const input: Record<string, unknown> = { environmentId: this.env(), networkIsolation: ports.length ? "PRIVATE" : "ISOLATED" };
     if (ports.length) input.publicDomains = ports.map((port) => ({ port }));
-    if (o.template) input.template = { name: templateKey(o.template) };
+    if (o.disk) input.template = { name: o.disk };
+    else if (o.template) input.template = { name: templateKey(o.template) };
     if (o.variables && Object.keys(o.variables).length) input.variables = o.variables;
     if (o.idleTimeoutMinutes != null) input.idleTimeoutMinutes = o.idleTimeoutMinutes;
     if (o.cpu != null || o.memoryGB != null) input.resources = { cpu: o.cpu ?? null, memoryGB: o.memoryGB ?? null };
@@ -136,6 +137,17 @@ export class RailwaySandboxes implements ShellSandboxProvider {
     const d = await this.gql<{ sandboxCheckpoints: any[] }>(
       `query ($environmentId: String!) { sandboxCheckpoints(environmentId: $environmentId) { id key } }`, { environmentId: this.env() });
     return (d.sandboxCheckpoints ?? []).map((c) => String(c.key ?? c.id));
+  }
+
+  saveDisk(sandboxId: string, name: string) { return this.checkpoint(sandboxId, name); }
+
+  async deleteDisk(name: string): Promise<void> {
+    const d = await this.gql<{ sandboxCheckpoints: any[] }>(
+      `query ($environmentId: String!) { sandboxCheckpoints(environmentId: $environmentId) { id key } }`, { environmentId: this.env() });
+    const c = (d.sandboxCheckpoints ?? []).find((x) => String(x.key ?? x.id) === name);
+    if (!c) return;
+    await this.gql(`mutation ($environmentId: String!, $id: ID!) { sandboxCheckpointDelete(environmentId: $environmentId, id: $id) }`,
+      { environmentId: this.env(), id: String(c.id) });
   }
 
   async checkpoint(sandboxId: string, name: string): Promise<void> {

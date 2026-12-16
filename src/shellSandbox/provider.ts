@@ -46,6 +46,8 @@ export function templateKey(recipe: TemplateRecipe): string {
 export interface CreateOptions {
   /** Boot from this template (it must have been prepared: see ensureTemplate). */
   template?: TemplateRecipe;
+  /** Boot from a disk saved with saveDisk instead (a site's own sandbox, as the last chat left it). Wins over template. */
+  disk?: string;
   /** Environment variables for every command in the sandbox. Never secrets: assume everything inside can leak. */
   variables?: Record<string, string>;
   /** Destroyed after this many idle minutes. Railway allows 1-5 on the current plan: heartbeat() while in use. */
@@ -81,6 +83,10 @@ export interface ShellSandboxProvider {
    * after. Returns the checkpoint name.
    */
   ensureTemplate(recipe: TemplateRecipe, onLog?: (line: string) => void): Promise<string>;
+  /** Saves the sandbox's disk under this name (a site's sandbox between chats). */
+  saveDisk?(sandboxId: string, name: string): Promise<void>;
+  /** Deletes a disk saved with saveDisk (nothing if it is not there). */
+  deleteDisk?(name: string): Promise<void>;
 }
 
 /** Quote one argument for sh: the only safe way to put a value into a command line. */

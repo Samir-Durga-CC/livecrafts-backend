@@ -1,6 +1,8 @@
-import type { JsonStore } from "../store.js";
+import { newId, type JsonStore } from "../store.js";
+import { secrets } from "../secrets.js";
+import { parseModelSpec } from "../models.js";
 import type { Site } from "../types.js";
-import { RUN_AS_LC, shQuote, type ExecResult, type ShellSandbox } from "../shellSandbox/index.js";
+import { RUN_AS_LC, shQuote, shellSandboxProvider, type ExecResult, type ShellSandbox } from "../shellSandbox/index.js";
 import { registerWpSite, type BoxBridge } from "./register.js";
 import { WP_SITE_PORT, wordpressTemplateNow } from "./railwayRecipe.js";
 import type { SandboxWordPress } from "../opencode/sandboxHost.js";
@@ -84,6 +86,12 @@ export function sandboxWordPressFor(site: Site, sites: JsonStore<Site>, onLog?: 
   return {
     template: () => wordpressTemplateNow(), port: WP_SITE_PORT,
     start: async (c) => { const r = await startSandboxSite({ ...c, ...deps, sites, siteId: site.id, name: site.name, onLog }); onReady?.(r.url); return r; },
+    // The site's WordPress (and the agent's files) carry over to the next chat: its sandbox disk is saved when a chat ends.
+    keep: {
+      key: site.id,
+      disk: () => sites.get(site.id)?.build?.disk,
+      saved: (name) => { const s = sites.get(site.id); if (s) sites.put({ ...s, build: { ...(s.build ?? { since: new Date().toISOString() }), disk: name } }); },
+    },
   };
 }
 
@@ -101,4 +109,47 @@ export const WP_SANDBOX_NOTE = "\n\nTHE SITE IS ON YOUR MACHINE: this site's Wor
   + "FIRST open {SITE_URL} in your browser (steel_browser_navigate): the person watches your browser live in the Browser pane, so that is "
   + "how they see the site. After each visible change, reload the page there and look at it before you say it is done. "
   + "WP-CLI for this site: `lc-wp wp <command>`. Build pages, themes and settings with the livecraft_* tools (they keep the history); "
-  + "use your shell for files, images, plugins and checks.";
+  + "use your shell for files, images, plugins and checks. This WordPress and your files are kept between messages and chats "
+  + "(the sandbox is saved when you finish), so build on what is there. If the person wants a brand-new empty WordPress, "
+  + "tell them to start a New website chat.";
+
+// ---- choosing it for a chat ---------------------------------------------------------------------------------------
+
+/** Providers the sandbox's model relay can reach (opencode/llmRelay.ts). */
+const RELAY_PROVIDERS = new Set(["openai", "anthropic", "openrouter", "groq"]);
+
+/** Can a chat get a WordPress in its sandbox here? Railway is set up and the sandbox can call this backend back (https). */
+export function sandboxWordPressAvailable(): boolean {
+  return !!shellSandboxProvider() && /^https:\/\//.test((secrets.shellSandboxSettings().publicUrl ?? "").trim());
+}
+
+/** The chat's model as the sandbox coding agent runs it ("gpt-5.5" -> "opencode:openai/gpt-5.5"); null if it cannot. */
+export function sandboxEngineModel(spec: string): string | null {
+  if (spec.startsWith("opencode:")) return spec;
+  const m = parseModelSpec(spec);
+  return RELAY_PROVIDERS.has(m.provider) ? `opencode:${m.provider}/${m.model}` : null;
+}
+
+/**
+ * The model a chat runs with: on a site whose WordPress lives in the sandbox, always the sandbox coding agent (its
+ * WordPress, shell and browser are there), on the model the person picked. Says plainly when that cannot work.
+ */
+export function chatModelFor(site: Site, spec: string): string {
+  if (!isSandboxWordPressSite(site)) return spec;
+  if (!sandboxWordPressAvailable()) throw new Error("This website's WordPress runs in a sandbox, but sandboxes are not set up on this server: save a Railway token, environment and this server's public https address (PUT /integrations/shell-sandbox).");
+  const oc = sandboxEngineModel(spec);
+  if (!oc) throw new Error(`This website's WordPress runs in a sandbox, and the model "${spec}" cannot run there. Pick an OpenAI, Anthropic, OpenRouter or Groq model.`);
+  return oc;
+}
+
+/** A new site whose WordPress starts with each sandbox chat (the address is set when it comes up). */
+export function newSandboxWordPressSite(sites: JsonStore<Site>, name = "New website"): Site {
+  const id = newId("site");
+  const now = new Date().toISOString();
+  const site: Site = {
+    id, name: name.trim().slice(0, 60) || "New website", url: "https://sandbox-pending.invalid", username: "lc", appPassword: "pending",
+    createdAt: now, build: { sandboxId: `wprw:${id}`, since: now },
+  };
+  sites.put(site);
+  return site;
+}

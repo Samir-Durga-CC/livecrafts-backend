@@ -32,7 +32,7 @@ import { parseOpenCodeModel } from "./opencode/config.js";
 import { sandboxOpenCodeConfig, sandboxOpenCodeHost } from "./opencode/sandboxHost.js";
 import { signSandboxPass } from "./opencode/sandboxAuth.js";
 import { SANDBOX_PATHS, shellSandboxProvider } from "./shellSandbox/index.js";
-import { sandboxWordPressFor, withSandboxSiteUrl, WP_SANDBOX_NOTE } from "./wpbox/sandboxSite.js";
+import { chatModelFor, newSandboxWordPressSite, sandboxEngineModel, sandboxWordPressAvailable, sandboxWordPressFor, withSandboxSiteUrl, WP_SANDBOX_NOTE } from "./wpbox/sandboxSite.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
 import { wpAdmin } from "./wpadmin.js";
 import { cleanPlan, healthLines } from "./workspace.js";
@@ -759,6 +759,11 @@ export class JobRunner {
   private async run(jobId: string) {
     const job = this.mustGet(jobId);
     this.live.set(jobId, job);
+    // A "New website" chat gets a WordPress of its own in the sandbox, when sandboxes are set up here (src/wpbox/).
+    if (!job.siteId && !this.openCodeHost && sandboxWordPressAvailable() && sandboxEngineModel(job.model || secrets.defaultModel())) {
+      job.siteId = newSandboxWordPressSite(this.sites).id;
+      this.jobs.put(job);
+    }
     const storedSite = job.siteId ? this.sites.get(job.siteId) : undefined;
     if (job.siteId && !storedSite) { job.error = "Site was deleted."; this.setStatus(job, "failed", { error: job.error }); return; }
     const site: Site = storedSite ?? { id: "", name: "New website", url: "", username: "", appPassword: "", createdAt: job.createdAt };
@@ -818,7 +823,8 @@ export class JobRunner {
         actorName: job.actor?.name ?? job.accountName ?? "",
       };
 
-      const requestedModel = ctx.model || persona?.model || (job.voice && config.voiceModel) || secrets.defaultModel();
+      // A site whose WordPress lives in the sandbox always runs as the sandbox coding agent (wpbox/sandboxSite.ts).
+      const requestedModel = chatModelFor(site, ctx.model || persona?.model || (job.voice && config.voiceModel) || secrets.defaultModel());
       const canNativeMcp =
         requestedModel.startsWith("claudecli:") &&
         !!this.localServerUrl &&

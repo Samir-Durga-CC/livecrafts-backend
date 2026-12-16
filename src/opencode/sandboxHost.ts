@@ -51,7 +51,13 @@ export interface SandboxWordPress {
   port: number;
   /** Runs while OpenCode starts; the chat begins when both are ready. */
   start: (c: { sandbox: ShellSandbox; exec: (command: string, timeoutSec?: number) => Promise<ExecResult> }) => Promise<unknown>;
+  /** The site the sandbox belongs to: its disk is kept between chats (saved when a chat ends, booted from the next time). */
+  keep?: { key: string; disk: () => string | undefined; saved: (name: string) => void };
 }
+
+/** Disks being saved, by site: the next chat on the site waits for its last chat's save. */
+const saving = new Map<string, Promise<void>>();
+const diskName = (key: string) => `lc-site-${key.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 40)}-${Date.now().toString(36)}`;
 
 export interface SandboxHostOptions {
   provider: ShellSandboxProvider;
@@ -83,10 +89,33 @@ export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
       }
       await ready;
     }
-    const created = await p.create({ template, idleTimeoutMinutes: 5, publicPort: SANDBOX_OC_PORT, extraPublicPorts: o.wordpress ? [o.wordpress.port] : undefined });
+    const keep = o.wordpress?.keep;
+    if (keep) await saving.get(keep.key);
+    const ports = { idleTimeoutMinutes: 5, publicPort: SANDBOX_OC_PORT, extraPublicPorts: o.wordpress ? [o.wordpress.port] : undefined };
+    const disk = keep?.disk();
+    // The site's own disk (its WordPress as the last chat left it); a fresh one from the image if it is gone.
+    const created = disk
+      ? await p.create({ ...ports, disk }).catch((e) => { o.onLog?.("warn", `The site's saved sandbox could not be used (${(e as Error).message.slice(0, 160)}); starting from a fresh WordPress.`); return p.create({ template, ...ports }); })
+      : await p.create({ template, ...ports });
     o.onSandbox?.(created.id);
     let beat: NodeJS.Timeout | null = null;
-    const close = () => { if (beat) clearInterval(beat); beat = null; void p.destroy(created.id).catch(() => {}); };
+    let siteUp = false;
+    const destroy = () => p.destroy(created.id).catch(() => {});
+    const close = () => {
+      if (beat) clearInterval(beat); beat = null;
+      if (!keep || !siteUp || !p.saveDisk) { void destroy(); return; }
+      // Keep the site for the next chat: save the disk, then destroy the sandbox; the old disk goes once the new one is saved.
+      const name = diskName(keep.key), prev = keep.disk();
+      const t = Date.now();
+      const job = p.saveDisk(created.id, name)
+        .then(async () => {
+          keep.saved(name);
+          o.onLog?.("info", `Saved the site's sandbox for the next chat in ${((Date.now() - t) / 1000).toFixed(1)}s`);
+          if (prev && prev !== name) await p.deleteDisk?.(prev).catch(() => {});
+        }, (e) => { o.onLog?.("warn", `Could not save the site's sandbox (${(e as Error).message.slice(0, 160)}); the next chat starts from its last saved state.`); })
+        .finally(() => destroy().then(() => { if (saving.get(keep.key) === job) saving.delete(keep.key); }));
+      saving.set(keep.key, job);
+    };
     try {
       const sb = await p.waitRunning(created.id, 180_000);
       const base = sb.domains?.find((d) => d.port === SANDBOX_OC_PORT)?.url;
@@ -115,6 +144,7 @@ export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
         await new Promise((res) => setTimeout(res, wait));
       }
       await wp;
+      siteUp = !!o.wordpress;
       o.onLog?.("info", `Sandbox ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (OpenCode with its own tools, browser through Steel)`);
       const client = createOpencodeClient({ baseUrl: base, directory: SANDBOX_PATHS.work, headers: { authorization: auth } } as any);
       return { client, close, sandboxId: created.id } as OpenCodeHost;
