@@ -596,7 +596,20 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 .run-chip.running, .run-chip.queued { border-color: var(--info-line); background: var(--info-bg); color: var(--info); }
 .run-chip.review { border-color: var(--warning-line); background: var(--warning-bg); color: var(--warning); }
 .run-chip.done { border-color: var(--success-line); background: var(--success-bg); color: var(--success); }
-.run-chip.failed { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger); }
+.run-chip.failed, .run-chip.skipped { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger); }
+/* Automation: the checks made before a run starts its sites */
+.rt-pre { display: grid; gap: 8px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.rt-pre.failed { border-color: var(--danger-line); background: var(--danger-bg); }
+.rt-pre-head { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--fg); }
+.rt-pre.failed .rt-pre-head { color: var(--danger); }
+.rt-pre-head .btn { margin-left: auto; }
+.rt-pre ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rt-pre li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 2px 8px; align-items: start; font-size: 13px; color: var(--fg-2); }
+.rt-pre li > svg, .rt-pre li > .spin { margin-top: 2px; }
+.rt-pre li.ok > svg { color: var(--success); }
+.rt-pre li.bad > svg { color: var(--danger); }
+.rt-pre li b { font-weight: 500; color: var(--fg); }
+.rt-pre li small { grid-column: 2; color: var(--fg-3); overflow-wrap: anywhere; }
 .ap-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ap-activity td { vertical-align: middle; }
 
@@ -619,6 +632,8 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 .rt-check li.in_progress { color: var(--fg); font-weight: 500; }
 .rt-check li.pending > svg, .rt-check li.cancelled > svg { color: var(--fg-4); }
 .rt-check li.cancelled span { text-decoration: line-through; }
+.rt-check li.failed { color: var(--danger); font-weight: 500; }
+.rt-check li.notdone > svg { color: var(--warning); }
 .rt-live-note, .rt-report-text { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--fg-3); white-space: pre-line; }
 .rt-logs { align-self: flex-start; text-decoration: none; }
 @media (max-width: 760px) {
@@ -893,6 +908,13 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 .run-steps-card .run-step-head { padding: 9px 18px; }
 .run-steps-card .run-step::before, .run-steps-card .run-step::after { left: 26px; }
 .run-step-bad { color: var(--danger); }
+.run-step.failed { border-color: var(--danger-line); }
+.run-step.failed .run-step-text { color: var(--danger); }
+.run-step.failed::after { background: var(--danger); }
+.run-step-fail { margin: 0 0 8px 40px; padding: 8px 12px; border: 1px solid var(--danger-line); border-radius: var(--r-md); background: var(--danger-bg); color: var(--fg-2); font-size: 13px; }
+.run-step-fail p { margin: 0; overflow-wrap: anywhere; }
+.run-step-fail p + p { margin-top: 4px; }
+.run-step-fail b { color: var(--danger); font-weight: 600; }
 .run-steps-card .run-log { margin: 2px 18px 8px 44px; padding: 8px 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--inset); }
 .run-steps-card .run-step .run-log { padding-left: 0; }
 
@@ -911,3 +933,27 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 .run-speed-bar.after > span { background: var(--success); }
 .run-speed-bar.down > span { background: var(--danger); }
 .run-job-facts { align-items: center; gap: 8px; }
+
+/* Automation run: "What it found", live (components/RunFindings.tsx) */
+.run-found { display: grid; gap: 10px; }
+.run-found-sum { font-size: 12.5px; color: var(--fg-3); }
+.run-found-sum .ok { color: var(--success); }
+.run-found-sum .run { color: var(--info); }
+.run-found-sum .warn { color: var(--warning); }
+.run-found-wait, .run-found-now { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--fg-3); }
+.run-found-now { color: var(--info); }
+.run-found-now.ok { color: var(--success); }
+.run-found-grp-head { display: flex; justify-content: space-between; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--fg-3); }
+.run-found-grp ul { list-style: none; margin: 0; padding: 0; }
+.run-found-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--fg-2); }
+.run-found-row:last-child { border-bottom: 0; }
+.run-found-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-4); }
+.run-found-row .dot.ok { background: var(--success); }
+.run-found-row .dot.run { background: var(--info); }
+.run-found-row .dot.warn { background: var(--warning); }
+.run-found-title { overflow-wrap: anywhere; }
+.run-found-st { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--fg-3); white-space: nowrap; }
+.run-found-st.ok { color: var(--success); }
+.run-found-st.run { color: var(--info); }
+.run-found-st.warn { color: var(--warning); }
+.run-found-row.left .run-found-title, .run-found-row.skipped .run-found-title { color: var(--fg-3); }

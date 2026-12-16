@@ -14,13 +14,14 @@ export function runMeta(r: Pick<TaskRun, "state" | "jobStatus" | "pending">): { 
     case "done": return { label: "Done", tone: "success", color: "var(--success)" };
     case "failed": return { label: "Failed", tone: "danger", color: "var(--danger)" };
     case "stopped": return { label: "Stopped", tone: "default", color: "var(--fg-4)" };
+    case "skipped": return { label: "Skipped", tone: "danger", color: "var(--danger)" };
   }
 }
 
 export const COLUMNS: Array<{ status: TaskStatus; label: string; hint: string }> = [
   { status: "todo", label: "To do", hint: "Not started yet" },
   { status: "active", label: "In progress", hint: "Queued or working on at least one site" },
-  { status: "review", label: "Needs you", hint: "A site waits for an approval, was stopped, or failed" },
+  { status: "review", label: "Needs you", hint: "A site waits for an approval, was stopped, failed, or was skipped" },
   { status: "done", label: "Done", hint: "Done on every site" },
 ];
 
@@ -38,7 +39,7 @@ export const modeLabel = (m: ApprovalMode) => MODES.find((x) => x.value === m)?.
 
 /** How many of the task's sites are in each state. */
 export function progressOf(t: Pick<BoardTask, "runs">) {
-  const c: Record<RunState, number> = { todo: 0, queued: 0, running: 0, review: 0, done: 0, failed: 0, stopped: 0 };
+  const c: Record<RunState, number> = { todo: 0, queued: 0, running: 0, review: 0, done: 0, failed: 0, stopped: 0, skipped: 0 };
   for (const r of t.runs) c[r.state]++;
   return { ...c, total: t.runs.length };
 }

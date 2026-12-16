@@ -1,5 +1,6 @@
 import { browserToolPolicy } from "./browserPolicy.js";
 import { APPROVAL_REQUIRED } from "./tools.js";
+import { backgroundRefusal, isBackgroundMode } from "./autoSafe.js";
 import type { ApprovalMode } from "./types.js";
 
 /**
@@ -18,9 +19,11 @@ export function decideToolCall(o: { tool: string; args: Record<string, any>; rol
   if (b) {
     if (b.decision === "deny") return { decision: "deny", reason: b.reason };
     if (b.decision === "allow") return { decision: "allow", reason: b.reason };
+    if (isBackgroundMode(o.mode)) return { decision: "deny", reason: `${b.reason}. ${backgroundRefusal(o.mode, "browser input")}` };
     return yesAlready ? { decision: "allow", reason: `${b.reason} (approved by the chat's approval mode)` } : { decision: "ask", reason: b.reason };
   }
   if ((APPROVAL_REQUIRED as readonly string[]).includes(o.tool)) {
+    if (isBackgroundMode(o.mode)) { const no = backgroundRefusal(o.mode, o.tool); return no ? { decision: "deny", reason: no } : { decision: "allow", reason: "safe change in an Auto-safe routine" }; }
     return yesAlready ? { decision: "allow", reason: "approved by the chat's approval mode" } : { decision: "ask", reason: "This tool changes the site." };
   }
   return { decision: "allow" };

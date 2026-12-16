@@ -10,7 +10,7 @@ export type JobStatus = "queued" | "running" | "waiting_approval" | "paused" | "
 
 export interface Pending { approvalId: string; toolName: string; input: any; current?: unknown }
 
-export type ApprovalMode = "every" | "request" | "auto";
+export type ApprovalMode = "every" | "request" | "auto" | "safe" | "report";
 
 /** One change a chat made (a pointer to the site history in the plugin). */
 export interface ChangeRecord {
@@ -302,7 +302,10 @@ export interface DocFull extends Omit<DocBrief, "tasks" | "ticketed" | "sessions
 }
 
 /* ---------------------------------------------------------------- the task board (backend board.ts) */
-export type RunState = "todo" | "queued" | "running" | "review" | "done" | "failed" | "stopped";
+export type RunState = "todo" | "queued" | "running" | "review" | "done" | "failed" | "stopped" | "skipped";
+/** Checks made before an Automation run starts its sites (backend preflight.ts). */
+export interface PreflightCheck { id: "agent" | "browser"; label: string; ok: boolean; detail: string; fix?: string; ms: number; attempts: number }
+export interface PreflightResult { status: "checking" | "passed" | "failed"; checks: PreflightCheck[]; startedAt: string; finishedAt?: string; summary?: string }
 export type Priority = "highest" | "high" | "medium" | "low" | "lowest";
 export type TaskStatus = "todo" | "active" | "review" | "done";
 export interface TaskRun {
@@ -313,7 +316,7 @@ export interface TaskJira { key: string; url: string; summary?: string; status?:
 export interface BoardTask {
   id: string; key: string; title: string; detail: string; priority: Priority; labels: string[]; approvalMode: ApprovalMode; model?: string;
   runs: TaskRun[]; jira?: TaskJira; createdBy: { id: string; name: string }; startedBy?: { id: string; name: string };
-  archived?: boolean; createdAt: string; updatedAt: string; status: TaskStatus;
+  archived?: boolean; preflight?: PreflightResult; createdAt: string; updatedAt: string; status: TaskStatus;
 }
 export interface BoardSite { id: string; name: string; url: string }
 export interface BoardView { tasks: BoardTask[]; sites: BoardSite[]; parallel: number; jira: { connected: boolean; siteUrl?: string } }
@@ -326,7 +329,7 @@ export type RoutineEvery = "daily" | "weekly" | "monthly";
 export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft";
 export interface Routine {
   id: string; name: string; kind: RoutineKind; kinds?: RoutineKind[]; siteIds: string[]; every: RoutineEvery; day: number; time: string; tzOffset?: number;
-  autonomy: Autonomy; escalate: boolean; active: boolean; lastRunAt?: string; lastTaskId?: string; nextRunAt: string;
+  autonomy: Autonomy; escalate: boolean; active: boolean; lastRunAt?: string; lastTaskId?: string; lastPreflight?: PreflightResult; nextRunAt: string;
   createdAt: string; updatedAt: string;
 }
 export interface RoutineReportRow {
@@ -335,7 +338,7 @@ export interface RoutineReportRow {
 }
 export interface RoutineReport {
   title: string;
-  counts: { healthy: number; needsReview: number; issues: number; running: number; stopped: number; total: number; changes: number; approvals: number };
+  counts: { healthy: number; needsReview: number; issues: number; running: number; stopped: number; skipped?: number; total: number; changes: number; approvals: number };
   rows: RoutineReportRow[];
 }
 export interface RoutineKindInfo { label: string; brief: string; safe: string[] }
@@ -344,18 +347,21 @@ export interface AutopilotEscalation {
   taskId: string; taskKey: string; title: string; siteId: string; severity: "P1" | "P2" | "P3";
   what: string; tried: string; nextStep: string; jobId?: string; jira?: string; since: string;
 }
-export interface AutopilotDigest { subject: string; text: string; html: string; counts: { done: number; review: number; failed: number; running: number } }
+export interface AutopilotDigest { subject: string; text: string; html: string; counts: { done: number; review: number; failed: number; running: number; skipped?: number } }
 export interface AutopilotState {
   routines: Routine[];
   kinds: Record<RoutineKind, RoutineKindInfo>;
   approvals: AutopilotApproval[];
   escalations: AutopilotEscalation[];
+  /** Routines that did not start: the preflight found the agent or the browser missing. */
+  skipped?: { taskId: string; taskKey: string; title: string; siteIds: string[]; reason: string; since: string }[];
   digest: AutopilotDigest;
   recent: BoardTask[];
 }
 
 /** One Automation run as its page shows it (GET /autopilot/runs/:taskId; built in src/runView.ts). */
-export interface RunStep { content: string; status: PlanItemStatus | string; startedAt?: string; endedAt?: string }
+/** After the run: "failed" (where it died, with error and failedAction), "notdone", "skipped" (src/runView.ts closeOut). */
+export interface RunStep { content: string; status: PlanItemStatus | string; startedAt?: string; endedAt?: string; error?: string; failedAction?: string }
 export interface RunLogLine {
   ts: string; seq: number;
   kind: "tool" | "text" | "approval" | "answer" | "status" | "error";
@@ -367,10 +373,12 @@ export interface RunSite {
   startedAt?: string; finishedAt?: string; attempts: number;
   changes: number; error?: string; result?: string;
   steps: RunStep[]; log: RunLogLine[];
+  /** Over, with steps that never finished. */
+  unfinished?: number;
   approvals: Array<{ approvalId: string; toolCallId: string; toolName: string; input: unknown; current?: unknown; seq?: number }>;
   activity?: { tool: string; detail?: string; since: string } | null;
 }
 export interface RunView {
-  task: { id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string };
+  task: { id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string; preflight?: PreflightResult };
   sites: RunSite[];
 }

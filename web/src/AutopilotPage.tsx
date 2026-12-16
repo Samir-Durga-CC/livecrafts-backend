@@ -225,7 +225,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
 }
 
 const RUN_LABEL: Record<RunState, string> = {
-  todo: "Not started", queued: "Queued", running: "Running", review: "Needs review", done: "Done", failed: "Failed", stopped: "Stopped",
+  todo: "Not started", queued: "Queued", running: "Running", review: "Needs review", done: "Done", failed: "Failed", stopped: "Stopped", skipped: "Skipped",
 };
 const AUTONOMY_LABEL: Record<Autonomy, string> = { report: "Just report", ask: "Fix & ask", "auto-safe": "Auto-safe" };
 const host = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
@@ -296,7 +296,7 @@ export default function AutopilotPage() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
-  const running = !!data?.recent.some((t) => t.runs.some(live));
+  const running = !!data?.recent.some((t) => t.runs.some(live) || t.preflight?.status === "checking");
   // every 4 s while a run is going (the live panel follows it), every 15 s otherwise
   usePoll(() => { if (!modalOpen && !jiraOpen) void load(); }, running ? 4_000 : 15_000, [modalOpen, jiraOpen, running]);
 
@@ -364,11 +364,12 @@ export default function AutopilotPage() {
                       const t = taskOf(r);
                       const on = r.id === current?.id;
                       const runs = t?.runs ?? [];
-                      const state = runs.some(live) ? "run" : !r.active ? "off" : runs.some((x) => x.state === "failed") ? "bad" : runs.some((x) => x.state === "review") ? "ask" : t ? "ok" : "new";
+                      const checkingNow = t?.preflight?.status === "checking";
+                      const state = runs.some(live) || checkingNow ? "run" : !r.active ? "off" : runs.some((x) => x.state === "failed") ? "bad" : runs.some((x) => x.state === "skipped") ? "skip" : runs.some((x) => x.state === "review") ? "ask" : t ? "ok" : "new";
                       const done = runs.filter((x) => x.state === "done").length;
-                      const word = { run: "Running now", off: "Schedule paused", bad: "Last run had a failure", ask: "Waiting for your review", ok: "Last run all good", new: "Not run yet" }[state];
+                      const word = { run: checkingNow ? "Checking agent and browser" : "Running now", off: "Schedule paused", bad: "Last run had a failure", skip: "Last run skipped: agent or browser missing", ask: "Waiting for your review", ok: "Last run all good", new: "Not run yet" }[state];
                       return (
-                        <button key={r.id} type="button" aria-current={on ? "true" : undefined} className={cx("rt-card", on && "on", state)} onClick={() => setSel(r.id)}>
+                        <button key={r.id} type="button" aria-current={on ? "true" : undefined} className={cx("rt-card", on && "on", state === "skip" ? "bad" : state)} onClick={() => setSel(r.id)}>
                           <span className="rt-card-top">
                             <span className={cx("rt-card-ico", state)} aria-hidden="true">{state === "run" ? <span className="spin xs" /> : state === "bad" ? <Lu.CircleAlert size={16} /> : state === "ask" ? <Lu.ListChecks size={16} /> : state === "off" ? <Lu.Pause size={15} /> : <Lu.CalendarCheck size={16} />}</span>
                             <span className="rt-card-name"><b>{r.name}</b><small>{word}</small></span>
@@ -486,6 +487,7 @@ export function RunIcon({ state }: { state: RunState }) {
   if (state === "review") return <Lu.ListChecks size={13} />;
   if (state === "queued") return <Lu.Clock size={13} />;
   if (state === "stopped") return <Lu.Square size={12} />;
+  if (state === "skipped") return <Lu.CircleAlert size={13} />;
   return <Lu.CircleDashed size={13} />;
 }
 
@@ -505,7 +507,9 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
   const jobOf = (run: TaskRun) => (run.jobId ? shell.jobs.find((j) => j.id === run.jobId) : undefined);
   const runs = task?.runs ?? [];
   const going = runs.filter(live);
-  useTick(going.length > 0);
+  const pre = task?.preflight;
+  const checking = pre?.status === "checking";
+  useTick(going.length > 0 || checking);
   const lastDone = [...runs].filter((x) => x.finishedAt).sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0];
   const focus = runs.find((x) => x.siteId === selectedSiteId) ?? runs.find((x) => x.state === "running") ?? going[0] ?? lastDone ?? runs[0];
   const count = (st: RunState) => runs.filter((x) => x.state === st).length;
@@ -550,7 +554,7 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
             {r.active ? <><Lu.Pause size={14} />Pause schedule</> : <><Lu.CirclePlay size={14} />Resume schedule</>}
           </button>
           <button type="button" className="btn sm" onClick={onEdit}><Lu.Pencil size={14} />Edit routine</button>
-          <button type="button" className="btn primary sm" disabled={going.length > 0} onClick={() => void act(() => api.runRoutine(r.id), `Started on ${r.siteIds.length} site${r.siteIds.length === 1 ? "" : "s"}`)}>
+          <button type="button" className="btn primary sm" disabled={going.length > 0 || checking} onClick={() => void act(() => api.runRoutine(r.id), "Checking the agent and the browser, then starting")}>
             <Lu.CirclePlay size={14} />Run now
           </button>
           <Menu>
@@ -575,6 +579,27 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
               <span><b>{going.length ? "This run" : "Last run"}</b> · <span className="mono">{task.key}</span> · started {since(task.createdAt)}</span>
               {runs.length > 1 && <span className="rt-overall num">{overall}% done</span>}
             </div>
+            {pre && pre.status !== "passed" && (
+              <div className={cx("rt-pre", pre.status)} role={pre.status === "failed" ? "alert" : "status"}>
+                <div className="rt-pre-head">
+                  {checking ? <span className="spin xs" aria-hidden="true" /> : <Lu.CircleAlert size={15} />}
+                  {checking ? "Checking the AI agent and the browser before starting" : "Skipped: this run did not start"}
+                  {!checking && <button type="button" className="btn sm" onClick={() => void act(() => api.runRoutine(r.id), "Checking again")}><Lu.RefreshCw size={13} />Check again</button>}
+                </div>
+                {pre.checks.length > 0 && (
+                  <ul>
+                    {pre.checks.map((c) => (
+                      <li key={c.id} className={c.ok ? "ok" : "bad"}>
+                        {c.ok ? <Lu.CircleCheck size={14} /> : <Lu.CircleAlert size={14} />}
+                        <span><b>{c.label}</b> · {c.ok ? "available" : "not available"}</span>
+                        {!c.ok && <small>{c.detail}{c.attempts > 1 ? ` (tried ${c.attempts} times)` : ""}</small>}
+                        {!c.ok && c.fix && <small>{c.fix}</small>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <table className="rt-table">
               <thead><tr><th>Website</th><th>Status</th><th>Progress</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
@@ -593,6 +618,8 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
                           <span className="rt-bar"><span style={{ width: `${Math.max(4, p.pct)}%` }} /></span>
                           <small>{p.total ? <span className="num">Step {Math.min(p.done + 1, p.total)} of {p.total} · </span> : null}{job?.activity ? doingLabel(job.activity.tool) : "Starting"}{run.startedAt && <span className="num"> · {elapsed(run.startedAt)}</span>}</small>
                         </> : run.state === "queued" ? <small>Waiting for a free slot</small>
+                          : run.state === "skipped" ? <small className="rt-err">Not started: agent or browser missing</small>
+                          : run.state === "todo" && checking ? <small>Checking agent and browser</small>
                           : run.state === "failed" ? <small className="rt-err">{humanizeError(run.error ?? "").title || "Stopped with an error"}</small>
                           : run.state === "review" ? <small><span className="num">{run.pending ?? 0}</span> fix{run.pending === 1 ? "" : "es"} waiting for your OK</small>
                           : run.state === "done" ? <small><span className="num">{run.changes ?? 0}</span> change{run.changes === 1 ? "" : "s"}{run.finishedAt ? <> · finished {since(run.finishedAt)}</> : ""}</small>
@@ -634,12 +661,17 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
                     {focus.startedAt && <small className="num">{live(focus) ? `Started ${since(focus.startedAt)}` : focus.finishedAt ? `Finished ${since(focus.finishedAt)}` : ""}</small>}</div>
                 </div>
                 <ol className="rt-check">
-                  {items.map((it, i) => (
-                    <li key={i} className={it.status}>
-                      {it.status === "completed" ? <Lu.CircleCheck size={14} /> : it.status === "in_progress" ? <span className="spin xs" aria-hidden="true" /> : <Lu.CircleDashed size={14} />}
-                      <span>{it.content}</span>
-                    </li>
-                  ))}
+                  {items.map((it, i) => {
+                    // a run that is over has nothing in progress: where it was working is where it failed or stopped
+                    const over = !live(focus);
+                    const st = over && it.status === "in_progress" ? (focus.state === "failed" ? "failed" : "notdone") : it.status;
+                    return (
+                      <li key={i} className={st}>
+                        {st === "completed" ? <Lu.CircleCheck size={14} /> : st === "in_progress" ? <span className="spin xs" aria-hidden="true" /> : st === "failed" ? <Lu.CircleAlert size={14} /> : st === "notdone" ? <Lu.Square size={12} /> : <Lu.CircleDashed size={14} />}
+                        <span>{it.content}{st === "failed" ? " · failed here" : st === "notdone" ? " · not finished" : over && st === "pending" ? " · not reached" : ""}</span>
+                      </li>
+                    );
+                  })}
                 </ol>
                 {focus.error && <ErrorNote text={focus.error} compact className="ap-err" />}
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>

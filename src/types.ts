@@ -21,8 +21,9 @@ export interface Site {
  *  request - the assistant shows its plan once per request; after one yes it carries out all steps
  *  auto    - no approval; every change is still verified and can be reverted
  */
-export type ApprovalMode = "every" | "request" | "auto";
-export const APPROVAL_MODES: ApprovalMode[] = ["every", "request", "auto"];
+/** Background routines: "safe" (Auto-safe: safe changes run, the rest is refused) and "report" (every change refused); neither waits (src/autoSafe.ts). */
+export type ApprovalMode = "every" | "request" | "auto" | "safe" | "report";
+export const APPROVAL_MODES: ApprovalMode[] = ["every", "request", "auto", "safe", "report"];
 
 export type JobStatus = "queued" | "running" | "waiting_approval" | "paused" | "completed" | "failed" | "interrupted";
 

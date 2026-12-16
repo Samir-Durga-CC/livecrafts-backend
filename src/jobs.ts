@@ -830,7 +830,7 @@ export class JobRunner {
         !!this.localServerUrl &&
         !connector.connected() &&
         process.env.LC_CLAUDE_NATIVE_MCP !== "0" &&
-        (mode === "auto" || (mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1)));
+        (mode === "auto" || mode === "safe" || mode === "report" || (mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1)));
 
       if (canNativeMcp) {
         const cli = await claudeCliStatus(false).catch(() => null);
@@ -1078,6 +1078,9 @@ export class JobRunner {
         return;
       }
       job.error = friendlyAiError((e as Error).message);
+      // Everything this run started (tool calls, subagents, the browser work) ends with it, so nothing keeps
+      // running in the background under a run that already reads "failed".
+      try { ctl.abort.abort(new Error(`The run failed: ${job.error}`)); } catch { /* already aborted */ }
       log("error", "job failed", { site: job.siteId, job: job.id, error: (e as Error).message });
       this.emit(job, "bg_log", { level: "error", message: `Failed: ${job.error}` });
       this.emit(job, "error", { error: job.error });

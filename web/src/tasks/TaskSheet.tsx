@@ -77,7 +77,7 @@ export function TaskSheet({ task, sites, jiraConnected, onClose, onChanged, onDe
             <div className="ts-sites">
               {task.runs.map((r) => {
                 const s = siteMap.get(r.siteId);
-                const startable = r.state === "todo" || r.state === "stopped" || r.state === "failed" || (r.state === "review" && r.jobStatus === "paused");
+                const startable = r.state === "todo" || r.state === "skipped" || r.state === "stopped" || r.state === "failed" || (r.state === "review" && r.jobStatus === "paused");
                 const stoppable = r.state === "queued" || r.state === "running" || (r.state === "review" && r.jobStatus === "waiting_approval");
                 return (
                   <div key={r.siteId} className="ts-site">

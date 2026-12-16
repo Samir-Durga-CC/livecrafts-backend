@@ -7,6 +7,7 @@ import { secrets } from "./secrets.js";
 import { JsonStore, newId } from "./store.js";
 import type { ApprovalMode, Job, JobOrigin, Site } from "./types.js";
 import { log } from "./usage.js";
+import type { PreflightResult } from "./preflight.js";
 
 /**
  * The task board: work for several sites at once, like a Jira board that does the work itself.
@@ -25,11 +26,12 @@ import { log } from "./usage.js";
  * per site and "Done" once every site is done. Jira failing never stops the work; the error shows on the task.
  */
 
-export type RunState = "todo" | "queued" | "running" | "review" | "done" | "failed" | "stopped";
+/** "skipped": never started, because the preflight found something missing (the error says what). */
+export type RunState = "todo" | "queued" | "running" | "review" | "done" | "failed" | "stopped" | "skipped";
 export type Priority = "highest" | "high" | "medium" | "low" | "lowest";
 export const PRIORITIES: Priority[] = ["highest", "high", "medium", "low", "lowest"];
-const MODES: ApprovalMode[] = ["every", "request", "auto"];
-const MODE_TEXT: Record<ApprovalMode, string> = { every: "every change approved", request: "one approval per site", auto: "changes run without asking" };
+const MODES: ApprovalMode[] = ["every", "request", "auto", "safe", "report"];
+const MODE_TEXT: Record<ApprovalMode, string> = { every: "every change approved", request: "one approval per site", auto: "changes run without asking", safe: "safe changes run, the rest is listed for you", report: "nothing is changed, findings are reported" };
 /** Whose Jira (and spend) the root key's work goes to: the same owner id adminRoutes.jiraOwner() gives it. */
 export const ROOT_OWNER = "_root";
 
@@ -76,6 +78,8 @@ export interface BoardTask {
   /** One press of Start until every site it started has finished: what the Jira updates are about. */
   round?: { startedAt: string; notedStart?: boolean; notedEnd?: boolean };
   archived?: boolean;
+  /** Autopilot: the checks made before the sites started (agent, browser). */
+  preflight?: PreflightResult;
   createdAt: string; updatedAt: string;
 }
 
@@ -85,7 +89,7 @@ export type TaskStatus = "todo" | "active" | "review" | "done";
 export function statusOf(t: Pick<BoardTask, "runs">): TaskStatus {
   const s = t.runs.map((r) => r.state);
   if (s.some((x) => x === "queued" || x === "running")) return "active";
-  if (s.some((x) => x === "review" || x === "failed" || x === "stopped")) return "review";
+  if (s.some((x) => x === "review" || x === "failed" || x === "stopped" || x === "skipped")) return "review";
   if (s.length && s.every((x) => x === "done")) return "done";
   return "todo";
 }
@@ -93,7 +97,7 @@ export function statusOf(t: Pick<BoardTask, "runs">): TaskStatus {
 export class BoardError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 const iso = () => new Date().toISOString();
-const FINAL: RunState[] = ["done", "failed", "stopped"];
+const FINAL: RunState[] = ["done", "failed", "stopped", "skipped"];
 const excerpt = (s: unknown, n = 400) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t || undefined; };
 
 function stateFrom(job: Job, stopped?: boolean): RunState {
@@ -232,7 +236,7 @@ export class Board {
     let queued = 0;
     for (const r of targets) {
       const job = r.jobId ? this.runner?.get(r.jobId) : undefined;
-      if (r.state === "todo" || (again && r.state === "done")) { r.jobId = again && r.state === "done" ? undefined : r.jobId; r.resume = undefined; }
+      if (r.state === "todo" || r.state === "skipped" || (again && r.state === "done")) { r.jobId = again && r.state === "done" ? undefined : r.jobId; r.resume = undefined; }
       else if (r.state === "stopped" || r.state === "failed" || (r.state === "review" && r.jobStatus === "paused")) {
         r.resume = !!job && (job.status === "paused" || job.status === "failed" || job.status === "interrupted");
         if (!r.resume) r.jobId = undefined;
@@ -247,6 +251,34 @@ export class Board {
     this.store.put(t);
     log("info", "board task queued", { task: t.key, sites: queued, by: who.name });
     setImmediate(() => this.tick());
+    return t;
+  }
+
+  /** Save the preflight's result on the task (shown while it checks, and after). */
+  setPreflight(id: string, pf: PreflightResult): BoardTask | undefined {
+    const t = this.store.get(id);
+    if (!t) return undefined;
+    t.preflight = pf; t.updatedAt = iso();
+    return this.store.put(t);
+  }
+
+  /**
+   * Mark the runs that have not started as skipped, with the reason: the routine could not run (agent or browser
+   * missing). Nothing is queued, no session is made, and the run reads "Skipped", never "done".
+   */
+  skip(id: string, reason: string, siteIds?: string[]): BoardTask | undefined {
+    const t = this.store.get(id);
+    if (!t) return undefined;
+    const now = iso();
+    let n = 0;
+    for (const r of t.runs) {
+      if (siteIds?.length && !siteIds.includes(r.siteId)) continue;
+      if (r.state !== "todo" && r.state !== "skipped") continue;
+      r.state = "skipped"; r.error = reason; r.finishedAt = now; r.jobId = undefined; r.result = undefined; n++;
+    }
+    t.updatedAt = now;
+    this.store.put(t);
+    log("warn", "board task skipped", { task: t.key, sites: n, reason });
     return t;
   }
 

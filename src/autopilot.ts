@@ -13,6 +13,8 @@
 import path from "node:path";
 import { board, statusOf, type BoardTask } from "./board.js";
 import { config } from "./config.js";
+import { runPreflight, type PreflightDeps, type PreflightResult } from "./preflight.js";
+import { secrets } from "./secrets.js";
 import { JsonStore, newId } from "./store.js";
 import type { ApprovalMode } from "./types.js";
 
@@ -40,6 +42,8 @@ export interface Routine {
   active: boolean;
   lastRunAt?: string;
   lastTaskId?: string;
+  /** The last run's preflight: "failed" means it was skipped (see the checks for why). */
+  lastPreflight?: PreflightResult;
   nextRunAt: string;
   createdAt: string; updatedAt: string;
 }
@@ -58,8 +62,11 @@ export const SPEED_GUARD = "SPEED GUARD: if the recheck's phone or desktop score
 export const KINDS: Record<RoutineKind, { label: string; brief: string; safe: string[] }> = {
   "health-fix": { label: "Health check + fix", safe: ["image optimisation", "page cache", "lazy loading"],
     brief: "Work through the Health tab, so the person sees every step there: 1) health_cycle step 'check' - speed (phone + desktop), plugins and the findings; keep its reportId as the BEFORE. " +
-      "2) For each finding you can fix safely, in order of impact: mark_finding 'progress' first, then fix it (drafts or approval as the autonomy below says), verify it, then mark_finding 'fixed'. " +
-      "Leave a finding you cannot fix untouched and say why. 3) health_cycle step 'recheck' with the beforeReportId. " +
+      "It takes a minute or two: wait for its result and change nothing before it comes back. " +
+      "If it says healthy (phone and desktop 90+, nothing of high impact), skip steps 2 and 3: say the scores and move on. " +
+      "2) Otherwise, for each high or medium impact finding you can fix safely, in order of impact: mark_finding 'progress' first, then fix it (as the autonomy below says), verify it, then mark_finding 'fixed'. " +
+      "Leave low impact findings and anything you cannot fix untouched and say why. 3) health_cycle step 'recheck' with the beforeReportId. " +
+      "A finding you fixed that still shows in the recheck was not fixed: revert that change and say so. " +
       SPEED_GUARD + " 4) If anything is beyond your capability or unsafe, stop on that item and state what failed, what you tried, and what needs support." },
   "plugin-updates": { label: "Plugin updates", safe: ["minor and patch plugin updates"],
     brief: "Update plugins one at a time, smallest updates first. After each update check the pages and forms; if anything breaks, roll that update back and note the plugin and version." },
@@ -82,7 +89,11 @@ export const autonomyBrief = (a: Autonomy, kindOrKinds: RoutineKind | RoutineKin
 };
 
 /** The board approval mode for a routine's runs. */
-export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" ? "request" : "every");
+/**
+ * The board approval mode for a routine's runs. Auto-safe never waits: safe changes run, the rest is refused and
+ * listed (src/autoSafe.ts). Report-only refuses every change the same way (nothing to wait for either).
+ */
+export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" ? "safe" : a === "report" ? "report" : "every");
 
 /* ------------------------------------------------------------------ schedule */
 export function nextRun(r: Pick<Routine, "every" | "day" | "time" | "tzOffset">, from = new Date()): Date {
@@ -108,10 +119,25 @@ export function nextRun(r: Pick<Routine, "every" | "day" | "time" | "tzOffset">,
 export class AutopilotError extends Error { constructor(public status: number, message: string) { super(message); } }
 const iso = () => new Date().toISOString();
 
+/**
+ * The agents a routine may run on, in order: its own model, then Claude Code and Codex through their CLIs (on this
+ * server or the connected computer: no API key needed). A model that is already a CLI is not tried twice.
+ */
+export const agentsToTry = (model: string): string[] => [...new Set([model, "claudecli:sonnet", "codexcli:default"])]
+  .filter((m, i, all) => !(i > 0 && all[0].startsWith(m.split(":")[0] + ":")));
+
+/** The real checks: a tiny model request and opening the shared browser (loaded on use: both pull in heavy modules). */
+const realChecks: PreflightDeps = {
+  testModel: async (spec) => (await import("./models.js")).testModel(spec),
+  openBrowser: async () => (await import("./browser.js")).getBrowser(),
+};
+
 export class Autopilot {
   store: JsonStore<Routine>;
   private timer?: NodeJS.Timeout;
-  constructor(dir = path.join(config.dataDir, "autopilot")) { this.store = new JsonStore<Routine>(dir); }
+  /** Preflights still running, by task id (tests wait on these). */
+  readonly checking = new Map<string, Promise<PreflightResult | undefined>>();
+  constructor(dir = path.join(config.dataDir, "autopilot"), private checks: PreflightDeps = realChecks) { this.store = new JsonStore<Routine>(dir); }
 
   list() { return this.store.list().sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
   get(id: string) { return this.store.get(id); }
@@ -137,7 +163,7 @@ export class Autopilot {
       kind, kinds, siteIds, every, day, time, ...(tzOffset !== undefined ? { tzOffset } : {}), autonomy,
       escalate: typeof b.escalate === "boolean" ? b.escalate : base?.escalate ?? true,
       active: typeof b.active === "boolean" ? b.active : base?.active ?? true,
-      lastRunAt: base?.lastRunAt, lastTaskId: base?.lastTaskId,
+      lastRunAt: base?.lastRunAt, lastTaskId: base?.lastTaskId, lastPreflight: base?.lastPreflight,
     };
   }
 
@@ -154,7 +180,11 @@ export class Autopilot {
   }
   remove(id: string) { this.store.delete(id); }
 
-  /** Run one routine now: a board task for its sites, started at once. */
+  /**
+   * Run one routine now: a board task for its sites. It does not start at once: first the preflight checks the AI
+   * agent and the browser (in the background; the task shows "checking"). All there: the sites are queued. Something
+   * missing: every site is marked skipped with the reason, and no session starts.
+   */
   run(id: string, who = { id: "_root", name: "Autopilot" }): BoardTask {
     const r = this.get(id);
     if (!r) throw new AutopilotError(404, "No such routine.");
@@ -181,9 +211,33 @@ export class Autopilot {
       approvalMode: approvalModeOf(r.autonomy),
       siteIds: r.siteIds,
     }, who);
-    const started = board.start(t.id, who);
-    this.store.put({ ...r, lastRunAt: iso(), lastTaskId: t.id, nextRunAt: nextRun(r).toISOString(), updatedAt: iso() });
-    return started;
+    const checking: PreflightResult = { status: "checking", checks: [], startedAt: iso() };
+    const shown = board.setPreflight(t.id, checking) ?? t;
+    this.store.put({ ...r, lastRunAt: iso(), lastTaskId: t.id, lastPreflight: checking, nextRunAt: nextRun(r).toISOString(), updatedAt: iso() });
+    const p = this.preflight(r.id, t.id, agentsToTry(t.model || secrets.defaultModel()), who).finally(() => this.checking.delete(t.id));
+    this.checking.set(t.id, p);
+    return shown;
+  }
+
+  /** Check the agent and the browser, then start the task's sites or skip them with the reason. */
+  private async preflight(routineId: string, taskId: string, models: string[], who: { id: string; name: string }): Promise<PreflightResult | undefined> {
+    let pf: PreflightResult;
+    try { pf = await runPreflight(this.checks, { models }); }
+    catch (e) {
+      const at = iso();
+      pf = { status: "failed", checks: [], startedAt: at, finishedAt: at, summary: `Skipped: the preflight itself failed (${(e as Error).message})` };
+    }
+    const r = this.get(routineId);
+    if (r && r.lastTaskId === taskId) this.store.put({ ...r, lastPreflight: pf, updatedAt: iso() });
+    const t = board.get(taskId);
+    if (!t || t.archived) return pf; // deleted or archived while it checked
+    board.setPreflight(taskId, pf);
+    if (pf.status === "passed") {
+      // a CLI answered where the routine's model did not: the sites run on the CLI
+      if (pf.model && pf.model !== (t.model || secrets.defaultModel())) board.update(taskId, { model: pf.model });
+      try { board.start(taskId, who); } catch (e) { board.skip(taskId, `Skipped: ${(e as Error).message}`); }
+    } else board.skip(taskId, pf.summary ?? "Skipped: preflight failed.");
+    return pf;
   }
 
   /** Start every active routine that is due. Called every minute once attached. */
@@ -212,7 +266,11 @@ const isAutopilot = (t: BoardTask) => t.labels.includes("autopilot");
 export function needsYou(tasks: BoardTask[]) {
   const approvals: { taskId: string; taskKey: string; title: string; siteId: string; pending: number; jobId?: string }[] = [];
   const escalations: Escalation[] = [];
+  /** Routines that did not start: the preflight found the agent or the browser missing. */
+  const skipped: { taskId: string; taskKey: string; title: string; siteIds: string[]; reason: string; since: string }[] = [];
   for (const t of tasks) {
+    const sk = t.runs.filter((r) => r.state === "skipped");
+    if (sk.length) skipped.push({ taskId: t.id, taskKey: t.key, title: t.title, siteIds: sk.map((r) => r.siteId), reason: sk[0].error ?? "Skipped.", since: sk[0].finishedAt ?? t.updatedAt });
     for (const r of t.runs) {
       if (r.state === "review" && (r.pending ?? 1) > 0) approvals.push({ taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId, pending: r.pending ?? 1, jobId: r.jobId });
       if (r.state === "failed") escalations.push({
@@ -225,22 +283,23 @@ export function needsYou(tasks: BoardTask[]) {
       });
     }
   }
-  return { approvals, escalations };
+  return { approvals, escalations, skipped };
 }
 
-export interface Digest { subject: string; text: string; html: string; counts: { done: number; review: number; failed: number; running: number } }
+export interface Digest { subject: string; text: string; html: string; counts: { done: number; review: number; failed: number; running: number; skipped: number } }
 /** The daily email: what Autopilot did in the last day, what waits for the person, what went to support. */
 export function buildDigest(tasks: BoardTask[], siteName: (id: string) => string, since = new Date(Date.now() - 86_400_000)): Digest {
   const recent = tasks.filter((t) => isAutopilot(t) && new Date(t.updatedAt) >= since);
-  const counts = { done: 0, review: 0, failed: 0, running: 0 };
+  const counts = { done: 0, review: 0, failed: 0, running: 0, skipped: 0 };
   const lines: string[] = [];
   for (const t of recent) for (const r of t.runs) {
-    const s = r.state === "done" ? "done" : r.state === "review" ? "review" : r.state === "failed" ? "failed" : r.state === "running" || r.state === "queued" ? "running" : null;
+    const s = r.state === "done" ? "done" : r.state === "review" ? "review" : r.state === "failed" ? "failed" : r.state === "skipped" ? "skipped" : r.state === "running" || r.state === "queued" ? "running" : null;
     if (s) counts[s]++;
-    lines.push(`${s === "done" ? "✓" : s === "failed" ? "✗" : s === "review" ? "•" : "…"} ${siteName(r.siteId)} — ${t.title}${r.result ? `: ${r.result.slice(0, 140)}` : ""}`);
+    const note = s === "skipped" ? r.error : r.result;
+    lines.push(`${s === "done" ? "✓" : s === "failed" ? "✗" : s === "skipped" ? "⊘" : s === "review" ? "•" : "…"} ${siteName(r.siteId)} — ${t.title}${note ? `: ${note.slice(0, 140)}` : ""}`);
   }
-  const subject = counts.failed || counts.review
-    ? `Autopilot: ${counts.review} need${counts.review === 1 ? "s" : ""} you, ${counts.failed} sent to support`
+  const subject = counts.failed || counts.review || counts.skipped
+    ? `Autopilot: ${counts.review} need${counts.review === 1 ? "s" : ""} you, ${counts.failed} sent to support${counts.skipped ? `, ${counts.skipped} skipped` : ""}`
     : `Autopilot: all good — ${counts.done} task${counts.done === 1 ? "" : "s"} done`;
   const text = [subject, "", ...(lines.length ? lines : ["Nothing ran in the last day."])].join("\n");
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -265,7 +324,7 @@ export interface RoutineReportRow {
 
 export interface RoutineReport {
   title: string;
-  counts: { healthy: number; needsReview: number; issues: number; running: number; stopped: number; total: number; changes: number; approvals: number };
+  counts: { healthy: number; needsReview: number; issues: number; running: number; stopped: number; skipped: number; total: number; changes: number; approvals: number };
   rows: RoutineReportRow[];
 }
 
@@ -276,7 +335,7 @@ export function buildRoutineReport(tasks: BoardTask[], siteName: (id: string) =>
     ? tasks.filter((t) => t.id === routine.lastTaskId || t.labels.includes(`routine:${routine.id}`)).slice(0, 1)
     : tasks.filter((t) => isAutopilot(t) && new Date(t.updatedAt) >= since);
 
-  const counts = { healthy: 0, needsReview: 0, issues: 0, running: 0, stopped: 0, total: 0, changes: 0, approvals: 0 };
+  const counts = { healthy: 0, needsReview: 0, issues: 0, running: 0, stopped: 0, skipped: 0, total: 0, changes: 0, approvals: 0 };
   const rows: RoutineReportRow[] = [];
   for (const t of picked) {
     for (const r of t.runs) {
@@ -287,6 +346,7 @@ export function buildRoutineReport(tasks: BoardTask[], siteName: (id: string) =>
       else if (r.state === "failed") counts.issues++;
       else if (r.state === "running" || r.state === "queued") counts.running++;
       else if (r.state === "stopped") counts.stopped++;
+      else if (r.state === "skipped") counts.skipped++;
 
       rows.push({
         taskId: t.id,
@@ -297,7 +357,7 @@ export function buildRoutineReport(tasks: BoardTask[], siteName: (id: string) =>
         state: r.state,
         changes: r.changes ?? 0,
         pending: r.pending ?? 0,
-        summary: r.result || (r.state === "done" ? "All selected checks passed cleanly." : r.state === "review" ? `${r.pending ?? 1} fix(es) waiting for your approval.` : r.state === "running" ? "Checks in progress." : r.state === "queued" ? "Queued to run." : r.state === "stopped" ? "Stopped before finishing." : "Stopped with an issue."),
+        summary: r.result || (r.state === "done" ? "All selected checks passed cleanly." : r.state === "review" ? `${r.pending ?? 1} fix(es) waiting for your approval.` : r.state === "running" ? "Checks in progress." : r.state === "queued" ? "Queued to run." : r.state === "stopped" ? "Stopped before finishing." : r.state === "skipped" ? "Skipped: the routine could not start." : "Stopped with an issue."),
         ...(r.error ? { issue: r.error } : {}),
         ...(r.jobId ? { jobId: r.jobId } : {}),
         ...(r.finishedAt ? { finishedAt: r.finishedAt } : {}),

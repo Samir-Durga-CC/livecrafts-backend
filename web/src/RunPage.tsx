@@ -8,6 +8,7 @@ import { ErrorNote } from "./components/ErrorNote";
 import { EmptyState, PageHeader, Skeleton, Tip, confirmAction, cx, toast, usePoll } from "./components/ui";
 import { SiteGlyph } from "./components/shell/Shell";
 import { RunIcon } from "./AutopilotPage";
+import { RunFindings } from "./components/RunFindings";
 import { Lu } from "./icons";
 import { navigate, replaceUrl, useRoute } from "./router";
 import type { RunLogLine, RunSite, RunStep, RunView } from "./types";
@@ -19,7 +20,7 @@ import type { SpeedRunSummary } from "./speed";
  * Runs work in the background; nothing here is a chat. "Open as chat" is there for when you want to talk to the agent.
  */
 
-const STATE: Record<string, string> = { early: "Finished early", todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed", stopped: "Paused" };
+const STATE: Record<string, string> = { early: "Finished early", todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed", stopped: "Paused", skipped: "Skipped" };
 const host = (url?: string) => (url ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "");
 const clock = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
@@ -252,6 +253,8 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
 
       {s.state === "failed" && s.error && <ErrorNote text={s.error} />}
 
+      {(st !== "todo" && st !== "skipped") && <RunFindings s={s} live={isLive(s)} />}
+
       <section className="run-card run-steps-card" aria-label="Execution steps">
       <h3 className="run-card-title">Execution steps</h3>
       <ol className="run-steps">
@@ -292,10 +295,10 @@ function Step({ step, n, log, open: openFirst, ended }: { step: RunStep; n: numb
   const [open, setOpen] = useState(openFirst);
   useEffect(() => { if (openFirst) setOpen(true); }, [openFirst]);
   // a step still "in progress" or "pending" in a run that is over was never finished
-  const notDone = ended !== undefined && (step.status === "in_progress" || step.status === "pending");
-  const st = notDone ? "notdone" : step.status;
+  const notDone = step.status === "notdone" || step.status === "skipped" || (ended !== undefined && (step.status === "in_progress" || step.status === "pending"));
+  const st = step.status === "failed" ? "failed" : notDone ? "notdone" : step.status;
   const errors = log.filter((l) => l.kind === "error" || (l.kind === "tool" && l.ok === false)).length;
-  const failed = errors > 0;
+  const failed = errors > 0 || st === "failed";
   return (
     <li className={cx("run-step", st, open && "open")}>
       <button type="button" className="run-step-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -304,10 +307,16 @@ function Step({ step, n, log, open: openFirst, ended }: { step: RunStep; n: numb
         </span>
         <span className="run-step-n num">{n}</span>
         <span className="run-step-text">{step.content}</span>
-        {failed && <span className="badge badge-danger num">{errors} error{errors === 1 ? "" : "s"}</span>}
-        <span className="run-step-time num">{notDone ? <span className="run-step-notdone">Not done</span> : step.startedAt ? <span title={`Started ${clock(step.startedAt)}`}>{took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</span> : st === "pending" ? "Waiting" : ""}</span>
+        {st === "failed" ? <span className="badge badge-danger">Failed here</span> : failed && <span className="badge badge-danger num">{errors} error{errors === 1 ? "" : "s"}</span>}
+        <span className="run-step-time num">{notDone ? <span className="run-step-notdone">{step.status === "skipped" ? "Not reached" : "Not done"}</span> : step.startedAt ? <span title={`Started ${clock(step.startedAt)}`}>{took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</span> : st === "pending" ? "Waiting" : ""}</span>
         <Lu.ChevronDown size={15} className="run-step-caret" />
       </button>
+      {st === "failed" && (step.error || step.failedAction) && (
+        <div className="run-step-fail" role="alert">
+          {step.failedAction && <p><b>Action that failed:</b> <span className="mono">{step.failedAction}</span></p>}
+          {step.error && <p><b>Why the run stopped:</b> {step.error}</p>}
+        </div>
+      )}
       {open && (
         <div className="run-log" role="log" aria-label={`Log of step ${n}`}>
           {log.length === 0 ? <p className="run-log-empty">{st === "pending" ? "Starts after the steps above." : "No activity recorded for this step."}</p>

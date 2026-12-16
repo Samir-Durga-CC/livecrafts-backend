@@ -18,6 +18,7 @@ import { houseStyles as defaultHouseStyles, houseStylePrompt, type HouseStyles }
 import { buildModePrompt } from "./builder.js";
 import { hydrateMessages } from "./vision.js";
 import type { ApprovalMode, Site } from "./types.js";
+import { backgroundRefusal, isBackgroundMode } from "./autoSafe.js";
 import { defaultSpeedRuns, type SpeedRuns } from "./pagespeed.js";
 import type { SiteCache } from "./sessions.js";
 import { JIRA_WRITE_TOOLS, jiraTools, type JiraContext } from "./jira.js";
@@ -123,6 +124,8 @@ const MODE_TEXT: Record<ApprovalMode, string> = {
   every: "APPROVAL: every change needs the person's approval; each write shows them an approval card - wait for it.",
   request: "APPROVAL: ONE approval per request. Before the FIRST change of a request, call propose_plan with a short summary and the concrete steps. After the person approves, carry out ALL the steps without asking again. Stay within the plan; if something outside it is needed, propose a new plan.",
   auto: "APPROVAL: auto mode - changes run without asking. Be extra careful: inspect first, keep changes minimal, and report exactly what changed (every change is a draft and can be reverted).",
+  report: "APPROVAL: report only (a background routine, nobody is watching). Every change is refused at once: do not try changes; look, measure and list what you would fix. Never wait for a person.",
+  safe: "APPROVAL: auto-safe (a background routine, nobody is watching). Safe changes run at once: plugin updates (with automatic rollback), image optimisation, draft changes, reverts. Any other change is refused at once: do not retry it, list it under 'Needs approval' in your summary and carry on. Never wait for a person.",
 };
 
 /**
@@ -376,21 +379,26 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     const mode: ApprovalMode = job?.approval?.mode ?? (effFull ? "auto" : "every");
     const writeStatus = mode === "auto" || (mode === "request" && job?.approval?.planApproved) ? "approved" : "user-approval";
     const approval: Record<string, any> = {};
-    for (const name of APPROVAL_REQUIRED) approval[name] = writeStatus;
+    // Background routines never wait: a change is made (safe) or refused with a reason the agent reports.
+    const bg = isBackgroundMode(mode);
+    const bgStatus = (name: string) => { const no = backgroundRefusal(mode, name); return no ? { type: "denied", reason: no } : "approved"; };
+    for (const name of APPROVAL_REQUIRED) approval[name] = bg ? bgStatus(name) : writeStatus;
     // Browser tools: per call, from the one browser policy (the same function the tools and the MCP server use).
     // allow → runs; needs_approval → asks like any write (auto mode / an approved plan count as the yes); deny → refused.
     const browserActor: PolicyActor = { kind: "agent", role: job?.account?.role };
     for (const name of Object.keys(BROWSER_TOOL_ACTIONS)) {
       approval[name] = (input: any) => {
         const d = browserToolPolicy(browserActor, { url: site.url }, name, input ?? {})!;
-        return d.decision === "deny" ? { type: "denied", reason: d.reason } : d.decision === "needs_approval" ? writeStatus : "not-applicable";
+        return d.decision === "deny" ? { type: "denied", reason: d.reason } : d.decision === "needs_approval" ? (bg ? { type: "denied", reason: `${d.reason}. ${backgroundRefusal(mode, name)}` } : writeStatus) : "not-applicable";
       };
     }
     // The assistant's own wp-admin browser: a draft save follows the mode, anything that goes live always asks.
     const wp = !!(hasSite && job?.wpAdmin && job.jobId && browserState() !== false && opts.wpAdmin !== false);
-    if (wp) approval.wp_admin_save = wpAdminSaveApproval(writeStatus);
+    if (wp) approval.wp_admin_save = bg ? bgStatus("wp_admin_save") : wpAdminSaveApproval(writeStatus);
     // A ticket is created, commented on or moved AS the person, in their team's Jira: it asks like a site change does.
-    if (job?.jira) for (const name of JIRA_WRITE_TOOLS) approval[name] = writeStatus;
+    if (job?.jira) for (const name of JIRA_WRITE_TOOLS) approval[name] = bg ? bgStatus(name) : writeStatus;
+    // Nobody answers a question in a background routine: asking would park the run for good.
+    if (bg) for (const name of ["ask_person", "offer_layouts", "propose_plan"]) approval[name] = { type: "denied", reason: "This is a background routine and nobody is watching: decide by yourself within the routine's rules, or list the question in your final summary, and carry on." };
     if (mode === "request") approval.propose_plan = job?.approval?.planApproved ? "approved" : "user-approval";
 
     // Voice: the person is standing in front of their site waiting for an answer, so a spoken request gets the faster

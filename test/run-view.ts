@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildRunView, inputDetail, runLog, stepTimes } from "../src/runView.js";
+import { buildRunView, closeOut, inputDetail, runLog, stepTimes } from "../src/runView.js";
 import type { BoardTask } from "../src/board.js";
 import type { Job, JobEvent } from "../src/types.js";
 
@@ -86,6 +86,24 @@ check("buildRunView: per site steps, the open approvals and what is running", ()
   assert.equal(v.sites[0].activity, null, "nothing runs while it waits");
   assert.equal(v.sites[1].siteName, "S2");
   assert.deepEqual(v.sites[1].steps, []);
+});
+
+check("a failed run: the step it died in is red with the error and the failed action, nothing keeps running", () => {
+  const steps = [{ content: "Check", status: "completed" }, { content: "Fix", status: "in_progress" }, { content: "Report", status: "pending" }];
+  const log = [
+    { ts: "t1", seq: 1, kind: "tool" as const, tool: "browser_open", detail: "https://a.example", ok: false, running: false, text: "502 Bad Gateway" },
+    { ts: "t2", seq: 2, kind: "tool" as const, tool: "read_page", running: true },
+  ];
+  const r = closeOut(steps, log, { status: "failed", error: "The browser host is down." }, "t3");
+  assert.deepEqual(r.steps.map((x) => x.status), ["completed", "failed", "skipped"]);
+  assert.equal(r.steps[1].error, "The browser host is down.");
+  assert.match(r.steps[1].failedAction ?? "", /read_page.*Not finished|browser_open/);
+  assert.ok(r.log.every((l) => !l.running), "no tool line still running");
+});
+check("a run that ended early: the open step is 'notdone', not failed; a live run is left alone", () => {
+  const steps = [{ content: "Check", status: "completed" }, { content: "Fix", status: "in_progress" }];
+  assert.deepEqual(closeOut(steps, [], { status: "completed" }).steps.map((x) => x.status), ["completed", "notdone"]);
+  assert.deepEqual(closeOut(steps, [], { status: "running" }).steps.map((x) => x.status), ["completed", "in_progress"]);
 });
 
 if (failed) { console.error(`\n${failed} run-view check(s) failed`); process.exit(1); }

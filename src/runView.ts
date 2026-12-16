@@ -7,7 +7,11 @@ import type { Job, JobEvent, PendingApproval } from "./types.js";
  * so a page opened later shows the same as one that watched it live.
  */
 
-export interface RunStep { content: string; status: string; startedAt?: string; endedAt?: string }
+/**
+ * status: the plan's own (pending | in_progress | completed | cancelled), and once the run is over
+ * "failed" (the step it died in), "notdone" (it was working on it when it stopped or ended) or "skipped" (never reached).
+ */
+export interface RunStep { content: string; status: string; startedAt?: string; endedAt?: string; error?: string; failedAction?: string }
 export interface RunLogLine {
   ts: string; seq: number;
   kind: "tool" | "text" | "approval" | "answer" | "status" | "error";
@@ -23,9 +27,11 @@ export interface RunSite {
   approvals: Array<PendingApproval & { current?: unknown; seq?: number }>;
   /** The tool running this moment. */
   activity?: { tool: string; detail?: string; since: string } | null;
+  /** The run is over but some of its steps never finished: it must not read as plainly "done". */
+  unfinished?: number;
 }
 export interface RunView {
-  task: { id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string };
+  task: { id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string; preflight?: BoardTask["preflight"] };
   sites: RunSite[];
 }
 
@@ -101,10 +107,45 @@ export function runLog(events: JobEvent[]): RunLogLine[] {
   return out.slice(-400);
 }
 
+const OVER = new Set(["completed", "failed", "paused", "interrupted"]);
+
+/**
+ * A run that is over has nothing in progress: the step it died in is "failed" (with the error and the action that
+ * failed), a step it was on when it stopped or ended is "notdone", the steps after are "skipped", and tool calls still
+ * open in the log are closed as not finished. Nothing keeps spinning under a run that has ended.
+ */
+export function closeOut(steps: RunStep[], log: RunLogLine[], job: { status: string; error?: string } | undefined, endedAt?: string): { steps: RunStep[]; log: RunLogLine[] } {
+  if (!job || !OVER.has(job.status)) return { steps, log };
+  const failed = job.status === "failed" || job.status === "interrupted";
+  const closedLog = log.map((l) => l.kind === "tool" && l.running
+    ? { ...l, running: false, ok: false, text: l.text ?? (failed ? "Not finished: the run failed while this was running." : "Not finished: the run ended while this was running.") }
+    : l);
+  const lastBad = [...closedLog].reverse().find((l) => l.kind === "tool" && l.ok === false);
+  let blamed = false;
+  const closed = steps.map((s) => {
+    if (s.status === "in_progress") {
+      const st: RunStep = { ...s, status: failed && !blamed ? "failed" : "notdone", endedAt: s.endedAt ?? endedAt };
+      if (st.status === "failed") {
+        blamed = true;
+        st.error = job.error || "The run failed.";
+        if (lastBad) st.failedAction = `${lastBad.tool}${lastBad.detail ? ` ${lastBad.detail}` : ""}${lastBad.text ? `: ${lastBad.text.split("\n")[0].slice(0, 200)}` : ""}`;
+      }
+      return st;
+    }
+    return s.status === "pending" ? { ...s, status: "skipped" } : s;
+  });
+  // failed before any step was in progress: the first step not done carries the error
+  if (failed && !blamed) {
+    const i = closed.findIndex((s) => s.status === "skipped");
+    if (i >= 0) closed[i] = { ...closed[i], status: "failed", error: job.error || "The run failed.", ...(lastBad ? { failedAction: `${lastBad.tool}${lastBad.detail ? ` ${lastBad.detail}` : ""}` } : {}) };
+  }
+  return { steps: closed, log: closedLog };
+}
+
 export function buildRunView(t: BoardTask, getJob: (id: string) => Job | undefined, site: (id: string) => { name: string; url?: string } | undefined): RunView {
   const routineId = t.labels.find((l) => l.startsWith("routine:"))?.slice(8);
   return {
-    task: { id: t.id, key: t.key, title: t.title, createdAt: t.createdAt, updatedAt: t.updatedAt, approvalMode: t.approvalMode, ...(routineId ? { routineId } : {}), detail: t.detail },
+    task: { id: t.id, key: t.key, title: t.title, createdAt: t.createdAt, updatedAt: t.updatedAt, approvalMode: t.approvalMode, ...(routineId ? { routineId } : {}), detail: t.detail, ...(t.preflight ? { preflight: t.preflight } : {}) },
     sites: t.runs.map((r) => {
       const job = r.jobId ? getJob(r.jobId) : undefined;
       const events = job?.events ?? [];
@@ -113,8 +154,10 @@ export function buildRunView(t: BoardTask, getJob: (id: string) => Job | undefin
       const reqStart = [...events].reverse().find((e) => e.type === "user" && Number(e.data.requestId ?? 1) === req)?.seq ?? 0;
       const mine = events.filter((e) => e.seq >= reqStart);
       const plan = job?.plan && job.plan.requestId === req ? job.plan.items : [];
-      const log = runLog(mine);
+      const closed = closeOut(stepTimes(mine, plan), runLog(mine), job, r.finishedAt);
+      const log = closed.log;
       const running = [...log].reverse().find((l) => l.kind === "tool" && l.running);
+      const unfinished = closed.steps.filter((x) => x.status !== "completed" && x.status !== "cancelled").length;
       const s = site(r.siteId);
       const asked = new Map(events.filter((e) => e.type === "approval_request").map((e) => [String(e.data.approvalId), e]));
       return {
@@ -123,8 +166,9 @@ export function buildRunView(t: BoardTask, getJob: (id: string) => Job | undefin
         startedAt: r.startedAt, finishedAt: r.finishedAt, attempts: r.attempts ?? 0,
         changes: r.changes ?? (job?.changes ?? []).filter((c) => !c.revertedAt).length,
         error: r.error ?? job?.error, result: job?.result ?? r.result, // the full answer, not the board's clipped line
-        steps: stepTimes(mine, plan),
+        steps: closed.steps,
         log,
+        ...(job && OVER.has(job.status) && unfinished ? { unfinished } : {}),
         approvals: (job?.pending ?? []).filter((p) => p.approved === undefined).map((p) => {
           const e = asked.get(p.approvalId);
           return { ...p, current: (p as { current?: unknown }).current ?? e?.data.current, seq: e?.seq };

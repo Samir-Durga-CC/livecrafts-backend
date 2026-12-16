@@ -992,8 +992,13 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
           const plugins = await pluginsNow(step === "check").catch(() => null);
           const scores = { phone: scoreOf(run, "mobile"), desktop: scoreOf(run, "desktop") };
           if (step === "check") {
-            return { ok: true, step, reportId: run.id, scores, plugins, findings: findings(plugins, run),
-              next: "Tell the person the scores and the top findings in a few lines, fix what is safe (ask before anything live), then call health_cycle step 'recheck' with beforeReportId." };
+            const f = findings(plugins, run);
+            // Already good: phone and desktop 90+ and nothing of high impact - fixing small things costs more than it gives.
+            const healthy = (scores.phone ?? 0) >= HEALTHY_SCORE && (scores.desktop ?? 0) >= HEALTHY_SCORE && !f.items.some((x) => x.impact === "high");
+            return { ok: true, step, reportId: run.id, scores, plugins, findings: f, healthy,
+              next: healthy
+                ? `HEALTHY (phone and desktop ${HEALTHY_SCORE}+, nothing of high impact): do NOT work on the speed findings and do not run 'recheck'. Say the scores in one line${plugins?.outdated?.length ? "; plugin updates are still their own step" : ""}, then go on to the next task.`
+                : "Tell the person the scores and the top findings in a few lines. Fix only high and medium impact findings, one at a time (mark_finding 'progress', fix, mark_finding 'fixed'), then call health_cycle step 'recheck' with beforeReportId." };
           }
           const before = beforeReportId ? await sp.wait(beforeReportId) : speedNow()?.before ?? undefined;
           if (!before || before.status !== "done") return { ok: true, step, reportId: run.id, scores, plugins, note: "No earlier check to compare with." };
@@ -1648,6 +1653,9 @@ export function inOrder<T extends Record<string, any>>(tools: T): T {
 export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOOL_ACTIONS).filter(([, a]) => INPUT_ACTIONS.has(a)).map(([t]) => t);
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
+/** A site at or above this on phone AND desktop needs no speed work (health_cycle says so, routines skip the fixes). */
+export const HEALTHY_SCORE = 90;
+
 export const APPROVAL_REQUIRED = [
   "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "save_house_style", ...BUILD_TOOLS, "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
 ] as const;

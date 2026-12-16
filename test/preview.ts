@@ -55,6 +55,8 @@ const model = mockModel(async ({ prompt }: any) => {
     if (quits) return say("I stopped here: the plugin update step could not continue safely. Nothing was changed.");
     if (!ran.includes("get_page_map")) return call("get_page_map", {});
     if (plans === 1) return step(1);
+    // a routine named "... crash test ..." dies in step 2 (to see the red failed step and the action that failed)
+    if (/\bcrash test\b/i.test(user)) throw new Error("browserType.connectOverCDP: WebSocket error: wss://steel.example/ 502 Bad Gateway");
     if (!ran.includes("make_change")) return call("make_change", { kind: "acf.field", target: "field_hero_title", value: "Fresh from the weekly check", reason: "Refresh the hero title (routine test change)" });
     if (plans === 2) return step(2);
     if (plans === 3) return step(3);
