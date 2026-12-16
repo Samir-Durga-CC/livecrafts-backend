@@ -237,6 +237,29 @@ console.log("\n8) two chats on one site: each knows what the other is doing; the
   assert.deepEqual(runner.othersOnSite(wa), []); ok("once both are done, nothing is reported as running on the site");
 }
 
+console.log("\n9) a server with no local http address (Hostinger listens on a socket file)");
+{
+  const { secrets } = await import("../src/secrets.js");
+  const keepUrl = runner.localServerUrl, keepHost = runner.openCodeHost, realFetch = globalThis.fetch;
+  runner.localServerUrl = "";
+  const local = runner.create(site.id, "local mode", undefined, [], { approvalMode: "auto", model: MODEL });
+  const l = await runner.waitUntilSettled(local.id);
+  assert.match(l.error ?? "", /not listening yet/); ok("local OpenCode still needs the local address");
+  // In a sandbox OpenCode calls back at the public https address: the local one does not matter.
+  secrets.setShellSandboxSettings({ railwayToken: "t", railwayTokenKind: "project", railwayEnvironmentId: "e", publicUrl: "https://staging.example.test" });
+  runner.openCodeHost = undefined;
+  globalThis.fetch = (async (u: any, i?: any) => String(u).startsWith(api) ? realFetch(u, i) : Promise.reject(new Error("railway is unreachable in this test"))) as typeof fetch;
+  try {
+    const boxed = runner.create(site.id, "sandbox mode", undefined, [], { approvalMode: "auto", model: MODEL });
+    const b = await Promise.race([runner.waitUntilSettled(boxed.id), new Promise<any>((r) => setTimeout(() => r(runner.get(boxed.id)), 20_000))]);
+    assert.doesNotMatch(b.error ?? "", /not listening yet/); ok("a sandbox chat starts without the local address (it went on to reach Railway)");
+    runner.stop?.(boxed.id);
+  } finally {
+    globalThis.fetch = realFetch; runner.localServerUrl = keepUrl; runner.openCodeHost = keepHost;
+    secrets.setShellSandboxSettings({ railwayToken: "", railwayEnvironmentId: "", publicUrl: "" });
+  }
+}
+
 console.log(`\nALL GOOD: ${passed} OpenCode checks passed.\n`);
 app.close(); wpFake.close();
 process.exit(0);

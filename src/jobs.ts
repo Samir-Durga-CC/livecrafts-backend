@@ -316,7 +316,7 @@ export class JobRunner {
       const ocFallback = secrets.providerKey("openai") ? "opencode:openai/gpt-5.4-mini" : secrets.providerKey("anthropic") ? "opencode:anthropic/claude-sonnet-4-5" : "";
       const ocModel = requested.startsWith("opencode:") ? requested : ocFallback;
 
-      if (inSandbox && this.localServerUrl && ocModel && site) {
+      if (inSandbox && ocModel && site) { // the sandbox calls back at the public address: no local one needed
         const pass = inSandbox ? signSandboxPass({ jobId: job.id, siteId: site.id }) : "";
         const toolCalls = new Map<string, string>();
         let step = 0;
@@ -1016,7 +1016,6 @@ export class JobRunner {
       // runs the tools, and every tool call passes this backend's approval gate (gateToolCall) - so unlike the
       // Claude CLI native path above, it works in every approval mode.
       if (requestedModel.startsWith("opencode:")) {
-        if (!this.localServerUrl) throw new Error("OpenCode needs the backend's own MCP endpoint, and the server is not listening yet.");
         const isOwner = !acc?.role || acc.role === "owner";
         const effFull = config.fullAccess || secrets.fullAccess();
         const sys = systemPrompt(site, {
@@ -1035,6 +1034,9 @@ export class JobRunner {
         const sandboxes = this.openCodeHost ? null : shellSandboxProvider();
         const publicUrl = (secrets.shellSandboxSettings().publicUrl ?? "").trim();
         const inSandbox = !!sandboxes && /^https:\/\//.test(publicUrl);
+        // In a sandbox OpenCode calls this backend at its public https address; only the local mode needs the local one.
+        // (On Hostinger the server listens on a socket file, so there is no local http address at all.)
+        if (!inSandbox && !this.localServerUrl) throw new Error("OpenCode needs the backend's own MCP endpoint, and the server is not listening yet.");
         const pass = inSandbox ? signSandboxPass({ jobId: job.id, siteId: site.id }) : "";
         const toolCalls = new Map<string, string>();
         // A site whose WordPress lives in the sandbox (src/wpbox/): started next to OpenCode, registered with its public address.
