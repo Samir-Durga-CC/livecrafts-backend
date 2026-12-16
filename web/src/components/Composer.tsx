@@ -1,3 +1,4 @@
+import { VoiceWave } from "../widget/VoiceWave";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FloatingMenu } from "./FloatingMenu";
 import { api } from "../api";
@@ -18,15 +19,15 @@ const join = (...parts: string[]) => parts.map((p) => p.trim()).filter(Boolean).
 /**
  * The message box.
  *
- * Inside the box: what is typed, and one row of controls - "+" on the left (attachments and the other ways to
- * start something), the microphone, Stop and Send on the right. Everything about HOW the request runs (approvals,
- * model, context) sits in a quiet line under the box, so the box itself stays about the message.
+ * The controls wrap inside the composer when the panel is narrow.
  */
-export function Composer({ disabled, placeholder, model, context, draft, onClearContext, onSend, extra, footer, chips, canSendExtra, compact, onStop, stopping, onAsk, notice, voice, wave, attachNote, onAddSection, addItems, dictate }: {
+export function Composer({ disabled, placeholder, model, context, draft, externalFile, onClearContext, onSend, extra, footer, chips, canSendExtra, compact, onStop, stopping, onAsk, notice, voice, wave, attachNote, onAddSection, addItems, dictate }: {
   disabled: boolean; placeholder: string; model: string; context: Context; draft?: { text: string; n: number };
+  /** A screenshot or file pushed from outside (e.g. "Add screenshot to chat" in the browser pane). */
+  externalFile?: { file: UploadedFile; preview: string; n: number };
   /** Older name for `footer` (the widget passes its approval and model pickers here). */
   extra?: ReactNode;
-  /** The line under the box: approval mode, model, context. */
+  /** Approval mode, model and context controls. */
   footer?: ReactNode;
   chips?: ReactNode; canSendExtra?: boolean; compact?: boolean;
   /** While the assistant works: Stop sits beside Send. */
@@ -59,28 +60,50 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
   const picker = useRef<HTMLInputElement>(null);
   const docPicker = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => { if (ta.current) { ta.current.style.height = "auto"; ta.current.style.height = Math.min(ta.current.scrollHeight, 180) + "px"; } }, [text]);
+  useEffect(() => {
+    if (ta.current && !CSS.supports("field-sizing", "content")) {
+      ta.current.style.height = "auto";
+      ta.current.style.height = ta.current.scrollHeight + "px";
+    }
+  }, [text]);
   useEffect(() => { if (draft) { setText(draft.text); ta.current?.focus(); } }, [draft?.n]); // "Edit" on a past message loads it back here
+  useEffect(() => {
+    if (!externalFile) return;
+    const { file, preview } = externalFile;
+    setFiles((a) => [...a, { key: `${file.id}-${externalFile.n}`, name: file.filename, preview, state: "ready", file }]);
+    ta.current?.focus();
+  }, [externalFile?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- the built-in microphone (the same streaming dictation the widget uses)
   const [mic, setMic] = useState<DictateState>("off");
   const dict = useRef<Dictation | null>(null);
   const said = useRef({ before: "", done: "" });
-  const micBtn = useRef<HTMLButtonElement>(null);
+  function finishDictation(cancel: boolean) {
+    const session = dict.current;
+    if (cancel) {
+      dict.current = null;
+      setText(said.current.before);
+      setMic("off");
+    }
+    session?.stop();
+    ta.current?.focus();
+  }
   const listening = mic !== "off";
   useEffect(() => () => dict.current?.stop(), []);
   async function toggleMic() {
     if (dict.current?.active) { dict.current.stop(); return; }
     said.current = { before: text, done: "" };
     const d = new Dictation({
-      onState: setMic,
-      onPartial: (t) => setText(join(said.current.before, said.current.done, t)),
-      onFinal: (t) => { said.current.done = join(said.current.done, t); setText(join(said.current.before, said.current.done)); },
-      onError: (m) => toast.error(m),
+      onState: (state) => { if (dict.current === d) setMic(state); },
+      onPartial: (t) => dict.current === d && setText(join(said.current.before, said.current.done, t)),
+      onFinal: (t) => { if (dict.current !== d) return; said.current.done = join(said.current.done, t); setText(join(said.current.before, said.current.done)); },
+      onError: (m) => { if (dict.current === d) { d.stop(); toast.error(m); } },
     });
-    d.levelSink = (l) => micBtn.current?.style.setProperty("--lvl", String(Math.min(1, l * 2.2)));
     dict.current = d;
-    if (await d.start({ siteId: dictate?.siteId, pageUrl: dictate?.pageUrl })) ta.current?.focus();
+    if (await d.start({ siteId: dictate?.siteId, pageUrl: dictate?.pageUrl })) {
+      if (dict.current !== d) d.stop();
+      else ta.current?.focus();
+    }
   }
 
   function add(list: FileList | File[]) {
@@ -101,19 +124,26 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
   const ready = files.filter((f) => f.state === "ready");
   const uploading = files.some((f) => f.state === "uploading");
   const asking = !!onAsk;
-  const canSend = !disabled && !sending && !uploading && (asking ? text.trim().length > 0 : (text.trim().length > 0 || ready.length > 0 || !!canSendExtra));
+  const canSend = !listening && !disabled && !sending && !uploading && (asking ? text.trim().length > 0 : (text.trim().length > 0 || ready.length > 0 || !!canSendExtra));
 
   async function submit() {
     if (!canSend) return;
-    dict.current?.stop();
+    dict.current = null;
     setSending(true);
-    if (asking) { // a question on the side: text only, the attachments wait for the next real message
-      try { await onAsk!(text.trim()); setText(""); } finally { setSending(false); }
-      return;
+    try {
+      if (asking) {
+        await onAsk(text.trim());
+      } else {
+        const fallback = ready.every((f) => !f.preview) ? "Read the attached document(s)." : "Use the attached file(s).";
+        await onSend(text.trim() || (ready.length ? fallback : ""), ready.map((f) => f.file!.id), ready.map((f) => f.file!));
+        setFiles((current) => current.filter((f) => !ready.includes(f)));
+      }
+      setText("");
+    } catch {
+      // The parent displays the error. Leave the draft and attachments intact.
+    } finally {
+      setSending(false);
     }
-    const fallback = ready.length ? (ready.every((f) => !f.preview) ? "Read the attached document(s)." : "Use the attached file(s).") : "";
-    try { await onSend(text.trim() || fallback, ready.map((f) => f.file!.id), ready.map((f) => f.file!)); setText(""); setFiles([]); }
-    finally { setSending(false); }
   }
 
   const below = footer ?? extra;
@@ -140,18 +170,23 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
                   : <span className="att-file"><Icon.Clip size={14} /><small>{f.name.length > 18 ? f.name.slice(0, 15) + "…" : f.name}</small></span>}
                 {f.state === "uploading" && <span className="att-badge"><span className="spin" /></span>}
                 {f.state === "error" && <span className="att-badge err">!</span>}
-                <button className="att-x" aria-label="remove" onClick={() => setFiles((a) => a.filter((x) => x.key !== f.key))}><Icon.Close size={11} /></button>
+                <button className="att-x" aria-label={`Remove ${f.name}`} disabled={sending} onClick={() => setFiles((a) => a.filter((x) => x.key !== f.key))}><Icon.Close size={11} /></button>
               </div>
             ))}
             {attachNote && <div className="att-note">{attachNote}</div>}
           </div>
         )}
+        {files.filter((f) => f.state === "error").map((f) => (
+          <div className="upload-error" role="alert" key={f.key}>
+            {f.name} wasn’t attached. {f.error || "Remove it and try uploading again."}
+          </div>
+        ))}
         <div className="c-input">
-          <textarea ref={ta} rows={1} value={text} disabled={disabled} placeholder={listening ? "Listening. Speak, then press Send" : placeholder}
+          <textarea ref={ta} rows={1} value={text} disabled={disabled} readOnly={sending || listening} placeholder={listening ? "Listening…" : placeholder}
             aria-label="Message"
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => { dict.current = null; setText(e.target.value); }}
             onPaste={(e) => { const imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); add(imgs); } }}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void submit(); } }} />
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }} />
           {wave}
         </div>
         <div className="c-bar">
@@ -178,21 +213,24 @@ export function Composer({ disabled, placeholder, model, context, draft, onClear
           </FloatingMenu>
           <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
           <input ref={docPicker} type="file" accept=".pdf,.docx,.txt,.md,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/csv" multiple hidden onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
-          <span className="grow" />
-          {voice ?? (dictate && (
-            <button ref={micBtn} type="button" className={`c-ico c-mic${listening ? " on" : ""}`} aria-label={micLabel} title={micLabel} aria-pressed={listening}
-              disabled={disabled || mic === "starting"} onClick={() => void toggleMic()}>
-              {mic === "starting" ? <span className="spin" /> : <Icon.Mic size={18} />}
-            </button>
-          ))}
-          {onStop && <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="Stop" title={stopping ? "Stopping after the current step" : "Stop"}>{stopping ? <span className="spin" /> : <Icon.Stop size={17} />}</button>}
+          {below ? <div className="c-foot">{below}</div> : <span className="grow" />}
+          {voice ?? (dictate && (listening ? (
+            <div className="dictation-float">
+              <button type="button" aria-label="Cancel dictation" onClick={() => finishDictation(true)}><Icon.Close size={17} /></button>
+              {mic === "starting" ? <span role="status">Connecting…</span> : <VoiceWave agent={dict.current} state={mic} />}
+              <button type="button" aria-label="Accept dictation" disabled={mic === "starting"} onClick={() => finishDictation(false)}><Icon.Check size={18} /></button>
+            </div>
+          ) : (
+            <button type="button" className="c-ico c-mic" aria-label={micLabel} title={micLabel}
+              disabled={disabled || sending} onClick={() => void toggleMic()}><Icon.Mic size={18} /></button>
+          )))}
+          {onStop && <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="Pause work" title={stopping ? "Pausing…" : "Pause work and keep progress"}>{stopping ? <span className="spin" /> : <Icon.Stop size={22} />}</button>}
           {(!onStop || text.trim()) && (
             <button type="button" className="send" onClick={() => void submit()} disabled={!canSend}
               aria-label={asking ? "Ask on the side" : "Send"} title={asking ? "Ask without stopping the work" : "Send (Enter)"}><Icon.Send size={18} /></button>
           )}
         </div>
       </div>
-      {below && <div className="c-foot">{below}</div>}
     </div>
   );
 }

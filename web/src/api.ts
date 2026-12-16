@@ -234,10 +234,26 @@ export const api = {
   browserType: (jobId: string, text: string, submit?: boolean) => request<any>("POST", `/jobs/${jobId}/browser/type`, { text, submit }),
   browserScroll: (jobId: string, opts: { to?: "top" | "bottom" | "next"; deltaY?: number; selector?: string }) => request<any>("POST", `/jobs/${jobId}/browser/scroll`, opts),
   browserViewport: (jobId: string, device: "desktop" | "tablet" | "mobile") => request<any>("POST", `/jobs/${jobId}/browser/viewport`, { device }),
+  /** Inspect the DOM element at (x, y) in the live browser for the comment & property inspector popover. */
+  browserInspect: (jobId: string, x: number, y: number) =>
+    request<{
+      element: {
+        tag: string;
+        selector: string;
+        text: string;
+        box: { x: number; y: number; w: number; h: number };
+        styles: { color: string; backgroundColor: string; opacity: string; fontFamily: string; fontSize: string; fontWeight: string };
+      } | null;
+    }>("POST", `/jobs/${jobId}/browser/inspect`, { x, y }),
   /** A one-time ticket (30 seconds) for the live view of the chat's own browser in wp-admin, and how that browser is now. */
-  browserTicket: (jobId: string) => request<BrowserTicket>("POST", `/jobs/${jobId}/browser/ticket`, {}),
+  browserTicket: (jobId: string, viewport?: { width: number; height: number }) =>
+    request<BrowserTicket>("POST", `/jobs/${jobId}/browser/ticket`, viewport && viewport.width > 0 && viewport.height > 0 ? viewport : {}),
   /** Open a wp-admin screen (the Dashboard by default) in the chat's browser, without asking the assistant. */
-  openBrowser: (jobId: string, path?: string) => request<{ ok: boolean; error?: string; url?: string; title?: string }>("POST", `/jobs/${jobId}/browser/admin`, path ? { path } : {}),
+  openBrowser: (jobId: string, path?: string, viewport?: { width: number; height: number }) =>
+    request<{ ok: boolean; error?: string; url?: string; title?: string }>("POST", `/jobs/${jobId}/browser/admin`, {
+      ...(path ? { path } : {}),
+      ...(viewport && viewport.width > 0 && viewport.height > 0 ? viewport : {}),
+    }),
   revertChange: (jobId: string, changeId: string) => request<Record<string, unknown>>("POST", `/jobs/${jobId}/changes/${changeId}/revert`),
   linkHosting: (siteId: string) => request<Site>("POST", `/sites/${siteId}/link-hosting`),
 

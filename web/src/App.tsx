@@ -1,3 +1,4 @@
+import { ErrorNote } from "./components/ErrorNote";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -21,7 +22,7 @@ import { Mark } from "./components/shell/Shell";
 import { replaceUrl, type Route } from "./router";
 import { markRead, notify } from "./notify";
 import { installApp, isInstalled, toggleFullscreen, useCanInstall } from "./install";
-import type { ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, SubagentRun, TerminalEntry } from "./types";
+import type { ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, SubagentRun, TerminalEntry, UploadedFile } from "./types";
 import { isRun } from "./types";
 import { WRITE_TOOLS, groupRequests, prefs, titleOf, writeCount, type RequestGroup } from "./util";
 import { BrowserPane } from "./workspace/BrowserPane";
@@ -79,13 +80,13 @@ export default function App({ route }: { route: Route }) {
   const [problem, setProblem] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [deploying, setDeploying] = useState(false);
-  const [draft, setDraft] = useState<{ text: string; n: number } | undefined>();
   const titles = shell.titles;
   const pinned = shell.pinned;
   const [ctx, setCtx] = useState<Context>({ pageUrl: params.get("page") ?? undefined, selectedTarget: params.get("target") ?? undefined });
 
   // ---- the workspace's shape
   const [layout, setLayoutState] = useState<Layout>(() => { const q = params.get("layout"); return isLayout(q) ? q : prefsWs.layout(); });
+  const [showPaneTabs, setShowPaneTabs] = useState(false);
   const [tab, setTabState] = useState<PaneTab>(() => { const q = params.get("tab"); if (q === "preview") return "browser"; return isPaneTab(q) ? q : prefsWs.tab(); });
   const [swapped, setSwapped] = useState(prefsWs.swapped());
   const [chatW, setChatW] = useState(prefsWs.chatWidth());
@@ -98,12 +99,21 @@ export default function App({ route }: { route: Route }) {
   const [device, setDevice] = useState<Device>(() => (localStorage.getItem("lc_device") as Device) || "desktop");
   const [commenting, setCommenting] = useState(false);
   const [comments, setComments] = useState<ElementComment[]>([]);
+  const [attachedFile, setAttachedFile] = useState<{ file: UploadedFile; preview: string; n: number } | undefined>();
   const [compare, setCompare] = useState<CompareData | null>(null);
-  const [mobilePane, setMobilePane] = useState(false);
+  const [mobilePane, setMobilePane] = useState(() => params.get("layout") === "browser" || params.get("layout") === "focus");
   const [wsTick, setWsTick] = useState(0);
   const [menu, setMenu] = useState<"" | "site" | "layout">("");
   const narrow = useMediaQuery("(max-width: 899px)");
   const mainRef = useRef<HTMLDivElement>(null);
+  const [paneWidth, setPaneWidth] = useState(1000);
+  const measurePanes = useCallback((el: HTMLDivElement | null) => {
+    mainRef.current = el;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setPaneWidth(Math.round(entry.contentRect.width)));
+    observer.observe(el);
+    return () => { observer.disconnect(); mainRef.current = null; };
+  }, []);
 
   const setLayout = useCallback((l: Layout) => { setLayoutState(l); prefsWs.setLayout(l); if (l !== "chat") setMobilePane(true); else setMobilePane(false); }, []);
   const setTab = useCallback((t: PaneTab) => { const next = t === "preview" ? "browser" : t; setTabState(next); if (next !== "compare") prefsWs.setTab(next); }, []);
@@ -160,7 +170,11 @@ export default function App({ route }: { route: Route }) {
   useEffect(() => {
     if (!siteId || !sites.some((s) => s.id === siteId)) return;
     setComments([]); setCommenting(false); setCompare(null);
-    if (!prefsWs.seen(siteId) && autoHealth) { firstLook.current = true; prefsWs.markSeen(siteId); showTab("health"); }
+    if (!prefsWs.seen(siteId) && autoHealth) {
+      firstLook.current = true;
+      prefsWs.markSeen(siteId);
+      if (!isPaneTab(new URLSearchParams(route.search).get("tab"))) showTab("health");
+    }
     else firstLook.current = false;
   }, [siteId, sites.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -260,6 +274,12 @@ export default function App({ route }: { route: Route }) {
   const model = pick ? shortLabel(pick) : project?.model ? shortLabel(project.model) : health?.model ?? "model";
   const choose = (id: string) => { setPick(id); if (id) localStorage.setItem("lc_model", id); else localStorage.removeItem("lc_model"); };
   const title = job ? titleOf(job, titles) : "New chat";
+  const chatStatus = (
+    <>
+      {jobId && <Badge tone={STATUS_TONE[status] ?? "default"}>{working && <span className="spin" />}{STATUS_TEXT[status] ?? status}</Badge>}
+      {!live && jobId && <Badge tone="warning">Reconnecting</Badge>}
+    </>
+  );
 
   const healthData = useHealth(site, autoHealth && firstLook.current);
   const canInstall = useCanInstall();
@@ -289,15 +309,18 @@ export default function App({ route }: { route: Route }) {
     if (changed) void healthData.sync();
   }, [timeline]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function send(prompt: string, fileIds: string[]) {
+  async function send(prompt: string, fileIds: string[], replay = false) {
     setProblem("");
-    const text = commentsMessage(comments, prompt);
+    const text = replay ? prompt : commentsMessage(comments, prompt);
     try {
-      const args = { prompt: text, fileIds, pageUrl: ctx.pageUrl, selectedTarget: ctx.selectedTarget, approvalMode: mode, ...(layoutPickerOn() ? {} : { layoutPicker: false }), ...(pick ? { model: pick } : {}) };
-      if (jobId && paused) await api.message(jobId, { ...args, kind: pauseKind });
+      const args = { prompt: text, fileIds, pageUrl: ctx.pageUrl, selectedTarget: replay ? undefined : ctx.selectedTarget, approvalMode: mode, ...(layoutPickerOn() ? {} : { layoutPicker: false }), ...(pick ? { model: pick } : {}) };
+      if (replay) {
+        if (!jobId) throw new Error("Open the original chat to resend this message.");
+        await api.message(jobId, { ...args, kind: paused ? "edit" : "new" });
+      } else if (jobId && paused) await api.message(jobId, { ...args, kind: pauseKind });
       else if (jobId && (status === "completed" || status === "failed" || status === "interrupted")) await api.message(jobId, args);
       else { const j = await api.createJob(siteId || "", { ...args, projectId: siteId && project?.siteId === siteId ? projectId : undefined }); setJobId(j.id); }
-      if (comments.length) { setComments([]); setCommenting(false); }
+      if (!replay && comments.length) { setComments([]); setCommenting(false); }
       if (layout === "browser" || layout === "focus") toast("Sent. The answer is in the chat.", { action: { label: "Open chat", onAction: () => setLayout("split") } });
       refreshJobs();
     } catch (e) { guard(e); throw e; }
@@ -330,7 +353,10 @@ export default function App({ route }: { route: Route }) {
     say(m === "auto" ? "Auto-approve: changes run without asking" : m === "every" ? "Ask for every change" : "Ask once per request");
   }
   const openInPreview = (url: string) => { showTab("preview"); setNavigate({ url, n: Date.now() }); };
-  const copy = (t: string) => { navigator.clipboard?.writeText(t).then(() => say("Copied"), () => say("Copy failed")); };
+  const copy = async (t: string) => {
+    try { await navigator.clipboard.writeText(t); return true; }
+    catch { say("Copy failed"); return false; }
+  };
   const openProject = (id: string, keepJob = false) => {
     const p = projects.find((x) => x.id === id);
     if (!p) return;
@@ -396,7 +422,8 @@ export default function App({ route }: { route: Route }) {
     document.body.classList.add("ws-dragging");
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
   };
-  const chatWidth = chatW || 440;
+  const maxChatWidth = Math.max(320, paneWidth - 360);
+  const chatWidth = Math.min(maxChatWidth, chatW || Math.min(740, Math.round(paneWidth * 0.54)));
 
   const addComment = (c: Omit<ElementComment, "n">, n?: number) => {
     setComments((cur) => {
@@ -424,13 +451,13 @@ export default function App({ route }: { route: Route }) {
   ) : undefined;
 
   const composer = (compact: boolean) => (
-    <Composer compact={compact} disabled={(working || waiting) && !jobId} model={model} context={ctx} draft={draft}
+    <Composer compact={compact} disabled={(working || waiting) && !jobId} model={model} context={ctx} externalFile={attachedFile}
       onStop={working && jobId ? stop : undefined} stopping={stopping}
       onAsk={(working || waiting) && jobId ? askOnTheSide : undefined}
       chips={commentChips} canSendExtra={comments.length > 0}
       notice={paused && <PausedBar kind={pauseKind} onKind={setPauseKind} onContinue={() => void cont()} />}
       placeholder={waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Working. Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Describe what to change on the selected element(s)…" : site ? `Ask for any change on ${site.name}` : "Describe the new website, or attach a screenshot / reference URL…"}
-      onClearContext={(k) => setCtx((c) => ({ ...c, [k]: undefined }))} onSend={send}
+      onClearContext={(k) => setCtx((c) => ({ ...c, [k]: undefined }))} onSend={(text, ids) => send(text, ids)}
       dictate={{ siteId: siteId || undefined, pageUrl: ctx.pageUrl }}
       addItems={[
         { key: "comment", icon: <Icon.Cursor size={16} />, label: commenting ? "Stop commenting" : "Comment on the page", hint: "click elements in the preview (C)", on: commenting, disabled: !site, onSelect: () => { showTab("preview"); setCommenting((v) => !v); } },
@@ -480,15 +507,20 @@ export default function App({ route }: { route: Route }) {
   );
 
   const previewPane = (
-    <PreviewPane siteUrl={site?.url} siteId={site?.id} pageUrl={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} device={device} onDevice={setDevice}
+    <PreviewPane key={site?.id} siteUrl={site?.url} siteId={site?.id} pageUrl={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} device={device} onDevice={setDevice}
       comments={comments} onComment={addComment} onRemoveComment={removeComment} commenting={commenting} onCommenting={setCommenting}
       browserOnly={browserOnly} onToggleBrowserOnly={() => setLayout(browserOnly ? "split" : "browser")}
+      onAttachScreenshot={(file, preview) => setAttachedFile({ file, preview, n: Date.now() })}
       onPage={(u) => setCtx((c) => (c.pageUrl === u ? c : { ...c, pageUrl: u }))} />
   );
 
   const paneTabs = (
     <Tabs className="ws-tabs" value={tab} onValueChange={(v) => { if (isPaneTab(v)) setTab(v); }}>
-      <div className="ws-tabbar">
+      {tab === "browser" && <button type="button" className="icon-btn pane-tabs-toggle"
+        aria-label={showPaneTabs ? "Hide workspace tabs" : "Show workspace tabs"}
+        title={showPaneTabs ? "Hide workspace tabs" : "Health, changes and activity"}
+        onClick={() => setShowPaneTabs(!showPaneTabs)} aria-expanded={showPaneTabs}><Icon.Layout size={16} /></button>}
+      <div className="ws-tabbar" hidden={tab === "browser" && !showPaneTabs}>
         <TabsList className="ws-tablist" aria-label="Browser pane">
           <Tip content={suggestions.length > 0 ? `Site health (${suggestions.length} suggestions)` : "Site health"}><TabsTab value="health"><Icon.Gauge size={15} />Health{suggestions.length > 0 && <span className="count num">{suggestions.length}</span>}</TabsTab></Tip>
           <Tip content="Browser & live preview"><TabsTab value="browser"><Icon.Window size={15} />Browser{browserBusy && <span className="live-dot" aria-label="working" />}</TabsTab></Tip>
@@ -505,7 +537,9 @@ export default function App({ route }: { route: Route }) {
         <div className="ws-pad"><RequestChanges jobId={jobId} groups={groups} busy={working} onRevert={revert} onOpen={openInPreview} /></div>
       </TabsPanel>
       <TabsPanel value="browser" className="ws-panel">
-        <AgentBrowser jobId={jobId} working={working} waiting={waiting} onDriver={setDriver} idleView={previewPane} />
+        <AgentBrowser jobId={jobId} working={working} waiting={waiting} onDriver={setDriver} idleView={previewPane}
+          onAttachScreenshot={(file, preview) => setAttachedFile({ file, preview, n: Date.now() })}
+          onSendAnnotations={(msg) => void send(msg, []).catch(() => {})} />
       </TabsPanel>
       {compare && <TabsPanel value="compare" className="ws-panel"><ComparePane data={compare} onAsk={ask} busy={working || waiting} /></TabsPanel>}
       <TabsPanel value="activity" className="ws-panel">
@@ -561,8 +595,7 @@ export default function App({ route }: { route: Route }) {
         {!narrow && <span className="ws-crumb-sep" aria-hidden="true">/</span>}
         <div className="ws-title">
           <span className="ws-title-text" title={title}>{title}</span>
-          {jobId && <Badge tone={STATUS_TONE[status] ?? "default"}>{working && <span className="spin" />}{STATUS_TEXT[status] ?? status}</Badge>}
-          {!live && jobId && <Badge tone="warning">Reconnecting</Badge>}
+          {!narrow && chatStatus}
           {driver && <Badge tone={driver === "person" ? "warning" : "info"} dot><span className="ws-driver">Browser: {driver === "person" ? "you" : "assistant"}</span></Badge>}
           {(status === "failed" || status === "interrupted") && <button type="button" className="btn ghost sm" onClick={() => api.resume(jobId).catch(guard)}><Icon.Retry size={14} />Resume</button>}
         </div>
@@ -611,7 +644,7 @@ export default function App({ route }: { route: Route }) {
             <MenuItem disabled={!jobId} onSelect={() => shell.togglePin(jobId)}><Icon.Pin size={15} />{pinned.includes(jobId) ? "Unpin chat" : "Pin chat"}</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => setRenaming(true)}><Icon.Edit size={15} />Rename</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => void deleteChat(jobId)}><Icon.Trash size={15} />Delete chat</MenuItem>
-            <MenuItem disabled={!jobId} onSelect={() => copy(`${location.origin}/?site=${siteId}&job=${jobId}`)}><Icon.Share size={15} />Copy link to this chat</MenuItem>
+            <MenuItem disabled={!jobId} onSelect={() => void copy(`${location.origin}/?site=${siteId}&job=${jobId}`).then((ok) => { if (ok) say("Link copied"); })}><Icon.Share size={15} />Copy link to this chat</MenuItem>
             {narrow && site && <MenuItem onSelect={() => setDeploying(true)}><Icon.Upload size={15} />Deploy to the live site</MenuItem>}
             <MenuSeparator />
             <MenuItem onSelect={() => setView(view === "quickstart" ? "work" : "quickstart")}><Icon.Plug size={15} />Quick start and plugin install</MenuItem>
@@ -646,14 +679,20 @@ export default function App({ route }: { route: Route }) {
               onHealthChanged={() => { setSwapped(prefsWs.swapped()); setWsTick((n) => n + 1); }} />
           </main>
         ) : (
-          <div className="ws-main" ref={mainRef} data-tick={wsTick} style={{ ["--chat-w" as string]: `${chatWidth}px` }}>
+          <div className="ws-main" ref={measurePanes} data-tick={wsTick} style={{ ["--chat-w" as string]: `${chatWidth}px` }}>
             {showChat && (
               <section className={cx("ws-chat", !both && "solo")} aria-label="Chat">
-                {problem && <div className="banner error top" role="alert"><span>{problem}</span><button type="button" aria-label="Dismiss" onClick={() => setProblem("")}><Icon.Close size={14} /></button></div>}
-                <Transcript items={timeline} model={model} busy={answering} working={working} status={status} welcome={welcome}
+                {narrow && jobId && (
+                  <div className="chat-mobile-title">
+                    <span className="ws-title-text" title={title}>{title}</span>
+                    <span className="chat-state" role="status">{chatStatus}</span>
+                  </div>
+                )}
+                {problem && <div className="banner error top chat-problem"><ErrorNote text={problem} /><button type="button" aria-label="Dismiss" onClick={() => setProblem("")}><Icon.Close size={14} /></button></div>}
+                <Transcript key={jobId} chatId={jobId} items={timeline} model={model} busy={answering} working={working} status={status} welcome={welcome}
                   onAsk={(t) => void send(t, []).catch(() => {})} onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={copy} onOpen={openInPreview}
-                  onBrowser={() => showTab("browser")} onEdit={(t) => setDraft({ text: t, n: Date.now() })}
-                  onRetry={(t) => { if (t && (status === "completed" || status === "failed" || status === "interrupted")) void send(t, []).catch(() => {}); }}
+                  onBrowser={() => showTab("browser")}
+                  onResend={(text, ids) => send(text, ids, true)}
                   siteId={siteId} onNeverAskLayout={neverAskLayout} subagents={subagents} onDeploy={site ? () => setDeploying(true) : undefined} />
                 <BackgroundStrip jobs={backgroundJobs.filter((j) => j.id !== jobId)} speedRuns={speedRuns} titles={titles} onOpen={openJob} onInspect={shell.openBackground} />
                 {composer(false)}
@@ -661,19 +700,19 @@ export default function App({ route }: { route: Route }) {
             )}
             {both && (
               <div className="ws-divider" role="separator" aria-orientation="vertical" aria-label="Resize the chat" tabIndex={0}
-                aria-valuemin={320} aria-valuemax={1200} aria-valuenow={chatWidth}
+                aria-valuemin={320} aria-valuemax={maxChatWidth} aria-valuenow={chatWidth}
                 onPointerDown={dragFrom} onDoubleClick={resetSizes}
                 onKeyDown={(e) => {
                   const step = e.shiftKey ? 80 : 24;
                   const dir = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
                   if (!dir) return;
                   e.preventDefault();
-                  const next = Math.max(320, Math.min(1200, chatWidth + (swapped ? -dir : dir) * step));
+                  const next = Math.max(320, Math.min(maxChatWidth, chatWidth + (swapped ? -dir : dir) * step));
                   setChatW(next); prefsWs.setChatWidth(next);
                 }} />
             )}
             {showPane && (
-              <section className="ws-pane" aria-label="Browser">
+              <section className={cx("ws-pane", tab === "browser" && "browser-panel")} aria-label="Browser">
                 {paneTabs}
                 {browserOnly && !narrow && (
                   <div className="ws-dock">
@@ -714,15 +753,18 @@ export default function App({ route }: { route: Route }) {
 /** Agent tools whose results change what the Health tab shows. */
 const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "mark_finding", "list_plugins"]);
 
-function AgentBrowser({ jobId, working, waiting, onDriver, idleView }: {
+function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScreenshot, onSendAnnotations }: {
   jobId: string; working: boolean; waiting: boolean;
   onDriver: (d: "assistant" | "person" | null) => void;
   idleView?: ReactNode;
+  onAttachScreenshot?: (file: UploadedFile, previewUrl: string) => void;
+  onSendAnnotations?: (message: string) => void;
 }) {
   return (
     <div className="ab">
       <div className="ab-stage">
-        <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={onDriver} idleView={idleView} />
+        <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={onDriver} idleView={idleView}
+          onAttachScreenshot={onAttachScreenshot} onSendAnnotations={onSendAnnotations} />
       </div>
     </div>
   );
@@ -751,8 +793,8 @@ function BackgroundStrip({ jobs, speedRuns, titles, onOpen, onInspect }: { jobs:
     <div className="bg-strip" role="status" aria-label="Running in the background">
       <button type="button" className="bg-chip bg-inspect" onClick={onInspect} title="Inspect everything running in the background">Background <span className="num">{jobs.length + speedRuns.length}</span><Icon.ChevronRight size={12} /></button>
       {jobs.slice(0, 3).map((j) => (
-        <button key={j.id} type="button" className="bg-item" onClick={() => onOpen(j.id)} title="Open this chat">
-          {j.status === "waiting_approval" ? <Icon.Alert size={12} /> : <span className="spin" />}{name(j)}{j.status === "waiting_approval" ? " · needs you" : ""}
+        <button key={j.id} type="button" className="bg-item" data-state={j.status} onClick={() => onOpen(j.id)} title={name(j)}>
+          {j.status === "waiting_approval" ? <Icon.Alert size={12} /> : <span className="spin" />}<span className="bg-name">{name(j)}</span>{j.status === "waiting_approval" ? " · needs you" : ""}
         </button>
       ))}
       {jobs.length > 3 && <span className="bg-more">+{jobs.length - 3} more</span>}

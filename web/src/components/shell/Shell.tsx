@@ -1,11 +1,12 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { ProjectDialog } from "../ProjectDialog";
+import { HistorySearch } from "../HistorySearch";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { api, setToken } from "../../api";
 import { Icon, Lu } from "../../icons";
 import { markRead, registerServiceWorker } from "../../notify";
 import { navigate, catchLinks, runHref, type Route, type RouteKey } from "../../router";
 import { isRun, type JobSummary } from "../../types";
-import { ago } from "../../util";
 import { BackgroundPanel } from "../BackgroundPanel";
 import { InstructionsDialog, PasswordDialog } from "../AccountDialogs";
 import { JiraDialog } from "../JiraDialog";
@@ -27,6 +28,43 @@ const LABEL: Record<RouteKey, string> = {
 };
 
 const busy = (j: JobSummary) => j.status === "running" || j.status === "queued";
+const MIN_SIDE = 240;
+const SIDE_KEY = "lc_sidebar_width";
+function useSidebarWidth() {
+  const [viewport, setViewport] = useState(window.innerWidth);
+  const [preferred, setPreferred] = useState(() => Number(localStorage.getItem(SIDE_KEY)) || 306);
+  useEffect(() => {
+    const resize = () => setViewport(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const max = Math.max(MIN_SIDE, Math.min(480, viewport - 650));
+  const clamp = (px: number) => Math.round(Math.max(MIN_SIDE, Math.min(max, px)));
+  const width = clamp(preferred);
+  const save = (px: number) => {
+    setPreferred(clamp(px));
+    try { localStorage.setItem(SIDE_KEY, String(clamp(px))); } catch { /* private browsing */ }
+  };
+  const divider = (
+    <div className="sb-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical"
+      aria-valuemin={MIN_SIDE} aria-valuemax={max} aria-valuenow={width} tabIndex={0}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) setPreferred(clamp(e.clientX)); }}
+      onPointerUp={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) save(e.clientX); }}
+      onDoubleClick={() => save(306)}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 40 : 10;
+        const next = { ArrowLeft: width - step, ArrowRight: width + step, Home: MIN_SIDE, End: max }[e.key];
+        if (next !== undefined) { e.preventDefault(); save(next); }
+      }} />
+  );
+  return { width, divider };
+}
+
 const RAIL_KEY = "lc_shell_rail";
 
 /**
@@ -36,6 +74,7 @@ const RAIL_KEY = "lc_shell_rail";
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
   const shell = useShell();
   const wide = useMediaQuery("(min-width: 900px)");
+  const sidebar = useSidebarWidth();
   const [rail, setRail] = useState(() => localStorage.getItem(RAIL_KEY) === "1");
   const [sheet, setSheet] = useState(false);
   useEffect(() => catchLinks(), []);
@@ -59,12 +98,12 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
 
   const running = shell.background.jobs.filter(busy).length + shell.background.speedRuns.length;
   const asking = shell.background.jobs.filter((j) => j.status === "waiting_approval").length;
-  const sideShown = wide && !shell.focus;
+  const sideShown = wide && !shell.focus && !rail;
   const openNote = (url?: string, section?: Parameters<typeof markRead>[0]) => { if (section) markRead(section); if (url) navigate(url); };
 
   return (
-    <div className={cx("lc-app", sideShown && (rail ? "with-rail" : "with-side"))}>
-      {sideShown && <div className="app-side"><Sidebar route={route} folded={rail} /></div>}
+    <div className={cx("lc-app", sideShown && "with-side")} style={{ "--sidebar-width": sidebar.width + "px" } as CSSProperties}>
+      {sideShown && <div className="app-side"><Sidebar route={route} />{sidebar.divider}</div>}
       <div className="app-col">
         <header className="app-top">
           {wide ? (
@@ -131,8 +170,8 @@ function ShellDialogs() {
 
 interface NavLink { key: RouteKey | "settings"; href: string; label: string; icon: ReactNode; badge?: number; staff?: boolean }
 
-/** The sidebar: where you can go, your recent chats, and your account. Folded, it is a rail of icons. */
-function Sidebar({ route, folded = false }: { route: Route; folded?: boolean }) {
+/** The sidebar: where you can go, your recent chats, and your account. */
+function Sidebar({ route }: { route: Route }) {
   const shell = useShell();
   const approvals = shell.autopilot?.approvals.length ?? 0;
   const escalations = shell.autopilot?.escalations.length ?? 0;
@@ -151,44 +190,44 @@ function Sidebar({ route, folded = false }: { route: Route; folded?: boolean }) 
   ];
   // A client sees their websites and their chats; the chat list is their main way around, so it gets a nav row too.
   if (shell.client) main.push({ key: "chats", href: "/chats", label: "All chats", icon: <Lu.Messages size={18} /> });
-  if (folded) main.splice(1, 0, { key: "chats", href: "/chats", label: "All conversations", icon: <Lu.Messages size={18} /> });
   const allowed = (n: NavLink) => !shell.client || !n.staff;
   const link = (n: NavLink) => {
     const on = n.key === "settings" ? settingsOn : (route.key === n.key || (route.key === "run" && n.key === "autopilot")) && !settingsOn;
     const label = n.badge ? `${n.label}, ${n.badge} waiting` : n.label;
-    const a = (
-      <a key={n.key} href={n.href} className={cx("sb-link", on && "on")} aria-current={on ? "page" : undefined} aria-label={folded ? label : undefined}>
-        <span className="sb-ico">{n.icon}{folded && !!n.badge && <span className="sb-dot" aria-hidden="true" />}</span>
-        {!folded && <span className="sb-text">{n.label}</span>}
-        {!folded && !!n.badge && <span className="sb-badge num">{n.badge}</span>}
+    return (
+      <a key={n.key} href={n.href} className={cx("sb-link", on && "on")} aria-current={on ? "page" : undefined} aria-label={label}>
+        <span className="sb-ico">{n.icon}</span>
+        <span className="sb-text">{n.label}</span>
+        {!!n.badge && <span className="sb-badge num">{n.badge}</span>}
       </a>
     );
-    return folded ? <Tip key={n.key} content={label} side="right" delay={120}>{a}</Tip> : a;
   };
   const group = (title: string, items: NavLink[]) => {
     const shown = items.filter(allowed);
     if (!shown.length) return null;
-    return <div className="sb-group" role="group" aria-label={title}>{!folded && <div className="sb-label">{title}</div>}{shown.map(link)}</div>;
+    return <div className="sb-group" role="group" aria-label={title}><div className="sb-label">{title}</div>{shown.map(link)}</div>;
   };
   const newSession = (
-    <button type="button" className="sb-new" onClick={() => shell.openChat({})} aria-label={folded ? "New session" : undefined}>
-      <Lu.Plus size={16} />{!folded && <span>New session</span>}
+    <button type="button" className="sb-new sb-link" onClick={() => shell.openChat({})}>
+      <span className="sb-ico"><Lu.Compose /></span><span className="sb-text">New session</span>
     </button>
   );
 
   return (
-    <aside className={cx("sb", folded && "folded")} aria-label="Sidebar">
+    <aside className="sb" aria-label="Sidebar">
       <div className="sb-head">
-        <a href="/" className="sb-brand" aria-label="Livecrafts, all websites"><span className="sb-mark"><Mark /></span>{!folded && <span className="sb-brand-name">Livecrafts</span>}</a>
+        <a href="/" className="sb-brand" aria-label="Livecrafts, all websites"><span className="sb-mark"><Mark /></span><span className="sb-brand-name">Livecrafts</span></a>
       </div>
-      {!folded && <Workspace />}
-      <div className="sb-actions">{folded ? <Tip content="New session" side="right" delay={120}>{newSession}</Tip> : newSession}</div>
-      <nav className="sb-nav thin-scroll" aria-label="Main">
-        <div className="sb-group">{main.filter(allowed).map(link)}</div>
-        {group("Insights", insight)}
-        {!folded && <ChatTree route={route} />}
+      <Workspace />
+      <div className="sb-actions">{newSession}</div>
+      <nav className="sb-nav" aria-label="Main">
+        <div className="sb-links thin-scroll">
+          <div className="sb-group">{main.filter(allowed).map(link)}</div>
+          {group("Insights", insight)}
+        </div>
+        <div className="sb-history thin-scroll"><ChatTree route={route} /></div>
       </nav>
-      <Account folded={folded} settingsOn={settingsOn} />
+      <Account />
     </aside>
   );
 }
@@ -234,6 +273,15 @@ const OPEN_KEY = "lc_sb_tree";
 const PER_NODE = 5;
 const readOpen = (): string[] => { try { const v = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "null"); return Array.isArray(v) ? v : []; } catch { return []; } };
 
+function chatAge(iso: string, now: number) {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60000);
+  if (!Number.isFinite(minutes) || minutes < 1) return "now";
+  if (minutes < 60) return minutes + "m ago";
+  if (minutes < 1440) return Math.floor(minutes / 60) + "h ago";
+  const days = Math.floor(minutes / 1440);
+  return days === 1 ? "1 day ago" : days + " days ago";
+}
+
 /**
  * Chat history, the way the work is organised: website, then project, then its chats. A site's own (default) project
  * has no folder of its own - its chats sit right under the site. Pinned chats stay on top; the full, searchable list
@@ -246,12 +294,38 @@ function ChatTree({ route }: { route: Route }) {
   const currentJob = current ? shell.jobs.find((j) => j.id === current) : undefined;
   const currentSite = currentJob?.siteId ?? q?.get("site") ?? null;
   const [open, setOpen] = useState<string[]>(readOpen);
+  const [order, setOrder] = useState("recent");
+  const [filter, setFilter] = useState("all");
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const [creating, setCreating] = useState(false);
+  const currentProject = currentJob?.projectId ?? q?.get("project");
+  const [search, setSearch] = useState("");
+  const [searching, setSearching] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(() => localStorage.getItem("lc_projects_folded") !== "1");
+  function showProjects(show: boolean) {
+    setExpanded(show);
+    try { localStorage.setItem("lc_projects_folded", show ? "0" : "1"); } catch { /* private browsing */ }
+  }
+  function toggleSearch() {
+    if (searching) {
+      setSearch("");
+      searchButton.current?.focus();
+    } else {
+      showProjects(true);
+    }
+    setSearching(!searching);
+  }
   const [more, setMore] = useState<string[]>([]);
   // The site and project you are in open by themselves, so the chat you are looking at is always in view.
   useEffect(() => {
-    const want = [currentSite != null ? `s:${currentSite || "_none"}` : "", currentJob ? `p:${currentJob.projectId}` : ""].filter(Boolean);
+    const want = [currentSite != null ? `s:${currentSite || "_none"}` : "", currentProject ? `p:${currentProject}` : ""].filter(Boolean);
     if (want.some((k) => !open.includes(k))) setOpen((o) => [...new Set([...o, ...want])]);
-  }, [currentSite, currentJob?.projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentSite, currentProject]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = (k: string) => setOpen((o) => {
     const next = o.includes(k) ? o.filter((x) => x !== k) : [...o, k];
     try { localStorage.setItem(OPEN_KEY, JSON.stringify(next.slice(-40))); } catch { /* private mode */ }
@@ -261,28 +335,56 @@ function ChatTree({ route }: { route: Route }) {
   if (!shell.loaded) return <div className="sb-group" aria-hidden="true"><div className="sb-label">Chat history</div>{[0, 1, 2].map((i) => <div key={i} className="sb-chat-skel skeleton" />)}</div>;
 
   // Automation runs live on their run page (Automation › run), not here
-  const sorted = shell.jobs.filter((j) => !isRun(j)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const sorted = shell.jobs.filter((j) => !isRun(j)).sort((a, b) => {
+    if (order === "title") return shell.titleOf(a).localeCompare(shell.titleOf(b));
+    if (order === "oldest") return a.updatedAt.localeCompare(b.updatedAt);
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
   const pinned = sorted.filter((j) => shell.pinned.includes(j.id));
   const projectOf = new Map(shell.projects.map((p) => [p.id, p]));
   const live = (j: JobSummary) => busy(j) || j.status === "waiting_approval";
   // websites in order of their latest chat; the one with work going on first
   const bySite = new Map<string, JobSummary[]>();
   for (const j of sorted) { const k = j.siteId || "_none"; bySite.set(k, [...(bySite.get(k) ?? []), j]); }
+  for (const site of shell.sites) if (!bySite.has(site.id)) bySite.set(site.id, []);
   const sites = [...bySite.entries()].sort((a, b) => Number(b[1].some(live)) - Number(a[1].some(live)));
   const siteName = (id: string) => id === "_none" ? "New websites" : shell.sites.find((s) => s.id === id)?.name ?? "Removed site";
+
+  const term = search.trim().toLowerCase();
+  const filtering = !!term || filter !== "all";
+  const matches = filtering ? sorted.filter((j) => {
+    if (filter === "active" && !busy(j)) return false;
+    if (filter === "attention" && !["waiting_approval", "failed", "interrupted", "paused"].includes(j.status)) return false;
+    if (filter === "pinned" && !shell.pinned.includes(j.id)) return false;
+    return !term || [shell.titleOf(j), j.prompt, projectOf.get(j.projectId)?.name, siteName(j.siteId || "_none")]
+      .some((v) => v?.toLowerCase().includes(term));
+  }) : [];
 
   const chat = (j: JobSummary, depth: number) => {
     const on = j.id === current;
     const pin = shell.pinned.includes(j.id);
-    const state = j.status === "waiting_approval" ? "Needs you" : busy(j) ? "Working" : j.status === "failed" ? "Failed" : j.status === "paused" ? "Paused" : null;
+    const title = shell.titleOf(j);
+    const state = busy(j) ? "Working" : j.status === "waiting_approval" ? "Needs approval" : j.status;
+    const remove = async () => {
+      if (await shell.deleteChat(j.id) && new URLSearchParams(location.search).get("job") === j.id) {
+        shell.openChat({ siteId: j.siteId, projectId: j.projectId });
+      }
+    };
     return (
       <div key={j.id} className={cx("sb-chat", on && "on")} style={{ "--d": depth } as CSSProperties}>
-        <a href={`/?${j.siteId ? `site=${encodeURIComponent(j.siteId)}&` : ""}job=${encodeURIComponent(j.id)}`} className="sb-chat-main" aria-current={on ? "page" : undefined} title={shell.titleOf(j)}>
-          <span className={cx("sb-state", j.status)} aria-hidden="true" />
-          <span className="sb-chat-text">{shell.titleOf(j)}</span>
-          {state ? <span className={cx("sb-chat-tag", j.status)}>{state}</span> : <span className="sb-chat-when num">{ago(j.updatedAt)}</span>}
+        <a href={`/?${j.siteId ? `site=${encodeURIComponent(j.siteId)}&` : ""}job=${encodeURIComponent(j.id)}`} className="sb-chat-main" aria-current={on ? "page" : undefined} title={title}>
+          <span className={cx("sb-state", j.status)} role="img" aria-label={state} title={state} />
+          <span className="sb-chat-text"><span>{title}</span></span>
+          <time className="sb-chat-when num" dateTime={j.updatedAt}>{chatAge(j.updatedAt, now)}</time>
         </a>
-        <button type="button" className={cx("sb-pin", pin && "on")} aria-label={pin ? `Unpin ${shell.titleOf(j)}` : `Pin ${shell.titleOf(j)}`} aria-pressed={pin} onClick={() => shell.togglePin(j.id)}><Icon.Pin size={13} /></button>
+        <Menu>
+          <MenuTrigger className="sb-chat-menu" aria-label={`Actions for ${title}`}><Icon.More size={16} /></MenuTrigger>
+          <MenuContent side="bottom" align="end" sideOffset={4}>
+            <MenuItem onSelect={() => shell.togglePin(j.id)}><Icon.Pin size={15} />{pin ? "Unpin chat" : "Pin chat"}</MenuItem>
+            <MenuSeparator />
+            <MenuItem className="sb-delete" onSelect={() => void remove()}><Icon.Trash size={15} />Delete chat</MenuItem>
+          </MenuContent>
+        </Menu>
       </div>
     );
   };
@@ -318,34 +420,99 @@ function ChatTree({ route }: { route: Route }) {
 
   return (
     <div className="sb-group sb-recent">
-      {pinned.length > 0 && <>
+      <div className="sb-conversations">
+        <a href="/chats" className={cx("sb-allchats", route.key === "chats" && "on")} aria-current={route.key === "chats" ? "page" : undefined} aria-keyshortcuts="Control+K Meta+K">
+          <Lu.Messages size={16} /><span className="grow">All conversations</span><kbd className="sb-kbd">{IS_MAC ? "⌘" : "Ctrl"} K</kbd>
+        </a>
+        <button ref={searchButton} type="button" className="icon-btn sb-action" aria-expanded={searching}
+          aria-label={searching ? "Close chat search" : "Search conversations"} onClick={toggleSearch}>
+          {searching ? <Icon.Close size={16} /> : <Icon.Search size={16} />}
+        </button>
+      </div>
+      {searching && <HistorySearch value={search} onChange={setSearch} onClose={toggleSearch} />}
+      {!filtering && pinned.length > 0 && <>
         <div className="sb-label">Pinned</div>
         {pinned.map((j) => chat(j, 0))}
         <div className="sb-gap" />
       </>}
-      <div className="sb-label"><span>Chat history</span></div>
+      <div className="sb-label sb-projects">
+        <button type="button" className="sb-fold" aria-expanded={expanded} onClick={() => {
+          if (expanded && searching) { setSearching(false); setSearch(""); }
+          showProjects(!expanded);
+        }}>
+          Projects <Lu.ChevronRight size={14} className={cx("sb-caret", expanded && "open")} />
+        </button>
+        <Menu>
+          <MenuTrigger className="icon-btn sb-action sb-filter"
+            aria-label="Sort and filter chats" title="Sort and filter chats"><Lu.Sliders size={16} /></MenuTrigger>
+          <MenuContent side="bottom" align="end" sideOffset={4} className="sb-sort-menu">
+            <MenuGroup>
+              <MenuGroupLabel>Sort chats by</MenuGroupLabel>
+              <MenuRadioGroup value={order} onValueChange={setOrder} name="chat-order">
+                {[["recent", "Latest activity"], ["oldest", "Oldest activity"], ["title", "Title A–Z"]].map(([value, label]) =>
+                  <MenuRadioItem key={value} value={value}>{label}<MenuItemIndicator><Icon.Check size={14} /></MenuItemIndicator></MenuRadioItem>)}
+              </MenuRadioGroup>
+            </MenuGroup>
+            <MenuSeparator />
+            <MenuGroup>
+              <MenuGroupLabel>Filter by</MenuGroupLabel>
+              <MenuRadioGroup value={filter} onValueChange={(value) => { setFilter(value); showProjects(true); }} name="chat-filter">
+                {[["all", "All chats"], ["active", "Working"], ["attention", "Needs attention"], ["pinned", "Pinned"]].map(([value, label]) =>
+                  <MenuRadioItem key={value} value={value}>{label}<MenuItemIndicator><Icon.Check size={14} /></MenuItemIndicator></MenuRadioItem>)}
+              </MenuRadioGroup>
+            </MenuGroup>
+            <MenuSeparator />
+            <MenuItem onSelect={() => {
+              setOpen([]); setFilter("all"); setSearch("");
+              try { localStorage.setItem(OPEN_KEY, "[]"); } catch { /* private browsing */ }
+            }}>Collapse all projects</MenuItem>
+          </MenuContent>
+        </Menu>
+        {!shell.client && shell.sites.length > 0 && (
+          <button className="icon-btn sb-action" type="button" aria-label="New project" title="New project" onClick={() => setCreating(true)}>
+            <Lu.Plus size={17} />
+          </button>
+        )}
+      </div>
+      {creating && <ProjectDialog sites={shell.sites} siteId={currentSite || undefined} onClose={() => setCreating(false)}
+        onSaved={(project) => {
+          showProjects(true); setFilter("all"); setSearch("");
+          shell.setProjects((projects) => [...projects.filter((p) => p.id !== project.id), project]);
+          shell.openChat({ siteId: project.siteId, projectId: project.id });
+        }} />}
+      {expanded && <>
+      {filter !== "all" && <button className="sb-clear-filter" onClick={() => setFilter("all")}>
+        {filter === "active" ? "Working" : filter === "attention" ? "Needs attention" : "Pinned"} <Icon.Close size={13} />
+      </button>}
+      {filtering ? <>
+        {!matches.length && <p className="sb-empty" role="status">No matching chats</p>}
+        {matches.map((j) => chat(j, 0))}
+      </> : <>
       {sites.length === 0 && <p className="sb-empty">Chats you start show here, by website and project.</p>}
       <div role="tree" aria-label="Chat history">
         {sites.map(([siteId, list]) => {
           const groups = new Map<string, JobSummary[]>();
           const loose: JobSummary[] = [];
+          for (const p of shell.projects) {
+            if (p.siteId === siteId && !p.isDefault && !p.archived) groups.set(p.id, []);
+          }
           for (const j of list) {
             const p = projectOf.get(j.projectId);
             if (!p || p.isDefault || siteId === "_none") loose.push(j);
             else groups.set(p.id, [...(groups.get(p.id) ?? []), j]);
           }
           const body = <>
-            {[...groups.entries()].map(([pid, pl]) => node(`p:${pid}`, projectOf.get(pid)!.name, <Lu.Folder size={14} />, pl, 1, chats(`p:${pid}`, pl, 2),
+            {[...groups.entries()].map(([pid, pl]) => node(`p:${pid}`, projectOf.get(pid)!.name, <Lu.FolderOpen size={16} />, pl, 1, pl.length ? chats(`p:${pid}`, pl, 2) :
+              <button type="button" className="sb-more" onClick={() => shell.openChat({ siteId, projectId: pid })}>Start a chat</button>,
               () => shell.openChat({ siteId: siteId === "_none" ? undefined : siteId, projectId: pid })))}
             {chats(`s:${siteId}`, loose, 1)}
           </>;
-          return node(`s:${siteId}`, siteName(siteId), siteId === "_none" ? <Lu.Sparkles size={14} /> : <SiteGlyph name={siteName(siteId)} />, list, 0, body,
+          return node(`s:${siteId}`, siteName(siteId), siteId === "_none" ? <Lu.Sparkles size={14} /> : <Lu.FolderOpen size={17} />, list, 0, body,
             () => shell.openChat({ siteId: siteId === "_none" ? undefined : siteId }));
         })}
       </div>
-      <a href="/chats" className={cx("sb-allchats", route.key === "chats" && "on")} aria-current={route.key === "chats" ? "page" : undefined} aria-keyshortcuts="Control+K Meta+K">
-        <Lu.Messages size={16} /><span className="grow">All conversations</span><kbd className="sb-kbd">{IS_MAC ? "⌘" : "Ctrl"} K</kbd>
-      </a>
+      </>}
+      </>}
     </div>
   );
 }
@@ -364,28 +531,23 @@ const THEMES: Array<{ value: ThemePref; label: string; icon: ReactNode }> = [
 ];
 
 /** Who is signed in; settings, account dialogs, theme and signing out. */
-function Account({ folded, settingsOn }: { folded: boolean; settingsOn: boolean }) {
+function Account() {
   const shell = useShell();
   const [theme, setTheme] = useTheme();
   const acc = shell.me?.account ?? null;
   const name = acc?.name ?? (shell.me?.root ? "Root key" : "Livecrafts");
   const role = acc ? `${acc.role[0].toUpperCase()}${acc.role.slice(1)}` : shell.me?.root ? "Full access" : "Open backend";
   const signOut = async () => { await api.logout().catch(() => {}); setToken(""); location.href = "/"; };
-  const settings = (
-    <a href="/chat?view=settings" className={cx("sb-link sb-settings", settingsOn && "on")} aria-current={settingsOn ? "page" : undefined} aria-label={folded ? "Settings" : undefined}>
-      <span className="sb-ico"><Lu.Cog size={18} /></span>{!folded && <span className="sb-text">Settings</span>}
-    </a>
-  );
   return (
     <div className="sb-foot">
-      {folded ? <Tip content="Settings" side="right" delay={120}>{settings}</Tip> : settings}
       <Menu>
         <MenuTrigger className="sb-user" aria-label={`Account: ${name}`}>
           <span className="sb-avatar" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
-          {!folded && <span className="sb-user-meta"><strong>{name}</strong><small>{acc ? `${role} · ${acc.email}` : role}</small></span>}
-          {!folded && <Icon.ChevronUp size={14} />}
+          <span className="sb-user-meta"><strong>{name}</strong><small>{acc ? `${role} · ${acc.email}` : role}</small></span>
+          <Icon.ChevronUp size={14} />
         </MenuTrigger>
-        <MenuContent side={folded ? "right" : "top"} align={folded ? "end" : "start"} sideOffset={6} className="sb-user-menu">
+        <MenuContent side="top" align="start" sideOffset={6} className="sb-user-menu">
+          <MenuItem onSelect={() => navigate("/chat?view=settings")}><Lu.Cog size={16} />Settings</MenuItem>
           {acc && <>
             <MenuItem onSelect={() => shell.openDialog("instructions")}><Icon.Edit size={15} />My instructions{acc.instructions ? " (custom)" : ""}</MenuItem>
             <MenuItem onSelect={() => shell.openDialog("password")}><Icon.Key size={15} />Change password</MenuItem>

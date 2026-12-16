@@ -435,12 +435,45 @@ export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<Ti
   );
 }
 
-export function Transcript({ items, model, busy, working, status, welcome, spoken, onAnswer, onCopy, onEdit, onRetry, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents }: {
+function CopyMessage({ text, onCopy }: { text: string; onCopy: (text: string) => Promise<boolean> }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <button type="button" aria-label={copied ? "Copied" : "Copy message"} title={copied ? undefined : "Copy message"}
+      data-copied={copied || undefined} onClick={async () => setCopied(await onCopy(text))}>
+      {copied ? <><Icon.Check size={16} /><span className="copy-pill" role="status">Copied</span></> : <Icon.Copy size={16} />}
+    </button>
+  );
+}
+
+function ChatProgress({ label }: { label: string }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="chat-progress">
+      <span className="chat-motion" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+      <span role="status">{label}</span>
+      {seconds >= 5 && <span className="chat-elapsed num" title="Time since this view started tracking the request">
+        {seconds >= 60 ? Math.floor(seconds / 60) + "m " : ""}{seconds % 60}s
+      </span>}
+    </div>
+  );
+}
+
+export function Transcript({ chatId, items, model, busy, working, status, welcome, spoken, onAnswer, onCopy, onResend, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents }: {
   /** The chat's status: says why an unfinished task list stopped (paused, failed, stopped) and when Retry is offered. */
   status?: JobStatus | "idle" | (string & {});
   /** Helpers this chat started (spawn_subagent / parallel_subagents): shown as a card under the step that started them. */
   subagents?: SubagentRun[];
-  items: TimelineItem[]; model: string; busy: boolean; working: boolean; welcome: React.ReactNode; onOpen?: (url: string) => void;
+  chatId?: string; items: TimelineItem[]; model: string; busy: boolean; working: boolean; welcome: React.ReactNode; onOpen?: (url: string) => void;
   /** Show the assistant's own browser (the chat page's side panel; the widget has none). */
   onBrowser?: () => void;
   /** How far the voice has read the answer with this seq: everything before `to` has been heard. */
@@ -448,7 +481,7 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
   /** Open the site's deploy dialog (the widget passes it when the person may deploy). */
   onDeploy?: () => void;
   onAnswer: (approvalId: string, approved: boolean, reason?: string) => void;
-  onCopy: (text: string) => void; onEdit: (text: string) => void; onRetry: (text: string) => void;
+  onCopy: (text: string) => Promise<boolean>; onResend: (text: string, fileIds: string[]) => Promise<unknown>;
   /** The answers to an ask_person form go back as one ordinary message. */
   onAsk?: (text: string) => void;
   /** Called when they start filling the question form in (voice mode stops reading it out). */
@@ -460,10 +493,38 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true); // follow the stream only while the reader is at the bottom
+  // Keep server events chronological for approvals, tools and retry. Only the
+  // transcript groups later revisions into the original user/answer slot.
+  const revisionKey = chatId ? "lc.revisions." + chatId : "";
+  const [slots, setSlots] = useState<Record<number, number>>(() => {
+    try { return JSON.parse(localStorage.getItem(revisionKey) || "{}") || {}; }
+    catch { return {}; }
+  });
+  const [pending, setPending] = useState<{ target: number; after: number; text: string } | null>(null);
+  const replacement = pending && items.find(i => i.kind === "user" && i.seq > pending.after &&
+    i.text.replace(/^(?:✏️ Correction|📝 Note): /, "").trim() === pending.text.trim());
+  const revisions = pending && replacement
+    ? { ...slots, [replacement.seq]: slots[pending.target] ?? pending.target } : slots;
+  useEffect(() => {
+    if (!replacement) return;
+    setSlots(revisions);
+    setPending(null);
+    if (revisionKey) try { localStorage.setItem(revisionKey, JSON.stringify(revisions)); } catch { /* Session only */ }
+  }, [replacement, revisions, revisionKey]);
   const blocks = toBlocks(items);
+  const turns = new Map<number, typeof blocks>();
+  let slot = -1;
+  for (const block of blocks) {
+    if (block.kind === "user") {
+      slot = revisions[block.item.seq] ?? block.item.seq;
+      turns.set(slot, []);
+    }
+    if (!turns.has(slot)) turns.set(slot, []);
+    turns.get(slot)!.push(block);
+  }
+  const visibleBlocks = Array.from(turns.values()).flat();
   const last = items[items.length - 1];
   const lastUser = [...items].reverse().find((i) => i.kind === "user");
-  const toolRunning = items.some((i) => i.kind === "tool" && i.state === "running");
   // The assistant asked for facts and is waiting: show the form until the person sends something.
   /**
    * The offer STAYS once it is answered, folded up, with the chosen layout named and reopenable. It used to vanish
@@ -514,8 +575,10 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
     return null;
   })();
   const runningTool = [...items].reverse().find((i): i is ToolItem => i.kind === "tool" && i.state === "running");
-  // "Thinking" only while the model is busy and nothing new is on screen yet (no text streaming, no step running).
-  const thinking = working && !toolRunning && last?.kind !== "assistant" && !livePlan;
+  const progress = status === "queued" ? "Queued"
+    : runningTool ? doingLabel(runningTool.tool)
+    : last?.kind === "assistant" && last.streaming ? "Writing reply"
+    : livePlan ? "Working through the plan" : "Thinking";
   const size = items.reduce((n, i) => n + (i.kind === "assistant" ? i.text.length : 1), 0);
   // Why the newest request's list is no longer live; an older request's unfinished list was simply left behind.
   const lastHalt: PlanHalt = status === "paused" ? "paused" : status === "failed" ? "failed" : "stopped";
@@ -531,8 +594,34 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
   };
   // Retry re-sends the newest request; offered once the chat has stopped working on it.
   // (A paused chat continues from its own bar above the composer instead.)
-  const canRetry = !working && lastUser?.kind === "user" && status !== "waiting_approval" && status !== "paused";
-  const retry = () => { if (lastUser?.kind === "user") onRetry(lastUser.text); };
+  const [editing, setEditing] = useState<{ seq: number; text: string } | null>(null);
+  const [sending, setSending] = useState(false);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
+  const canRetry = !working && lastUser?.kind === "user" && (status === "completed" || status === "failed" || status === "interrupted");
+  const canEdit = canRetry || status === "paused";
+  const cancelEdit = () => {
+    setEditing(null);
+    requestAnimationFrame(() => editTrigger.current?.focus());
+  };
+  async function resend(text: string, ids: string[]) {
+    if (sending || !canEdit) return;
+    setSending(true);
+    try {
+      if (editing && lastUser) setPending({ target: editing.seq, after: lastUser.seq, text });
+      await onResend(text, ids);
+      setEditing(null);
+      if (!editing || editing.seq === lastUser?.seq) jump();
+    } catch {
+      setPending(null);
+      // The parent shows the request error. Keep the correction available for another attempt.
+    } finally {
+      setSending(false);
+    }
+  }
+  const promptText = (text: string) => text.replace(/^(?:✏️ Correction|📝 Note): /, "");
+  const retry = () => {
+    if (canRetry && !editing) void resend(promptText(lastUser.text), lastUser.fileIds);
+  };
   const lastIndex = (kind: TimelineItem["kind"]) => { for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === kind) return i; return -1; };
   const lastUserIdx = lastIndex("user");
   const latestError = lastIndex("error");
@@ -545,15 +634,15 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
   // Away from the bottom: a floating arrow takes the reader to the newest message (with a dot once something new came).
   const [away, setAway] = useState(false);
   const [fresh, setFresh] = useState(false);
-  useEffect(() => { const el = scroller.current; if (el && stick.current) toBottom(el); else if (away) setFresh(true); }, [size, thinking]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const el = scroller.current; if (el && stick.current) toBottom(el); else if (away) setFresh(true); }, [size, working]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new message from the person (a new task, an answer): always go to it, wherever they had scrolled.
-  const userCount = items.filter((i) => i.kind === "user").length;
+  const userCount = visibleBlocks.filter(b => b.kind === "user").length;
   const seenUsers = useRef(userCount);
   useEffect(() => {
     if (userCount > seenUsers.current) {
       const el = scroller.current;
       stick.current = true; setAway(false); setFresh(false);
-      if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     }
     seenUsers.current = userCount;
   }, [userCount]);
@@ -561,7 +650,7 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
     const el = scroller.current;
     if (!el) return;
     stick.current = true; setAway(false); setFresh(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   };
   // Content can grow after render (screenshots, images loading) - keep the newest message in view.
   const inner = useRef<HTMLDivElement>(null);
@@ -570,10 +659,11 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
     if (!el || !box || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => { if (stick.current) toBottom(el); });
     ro.observe(box);
+    ro.observe(el);
     return () => ro.disconnect();
-  }, [items.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [items.length > 0 || working]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!items.length) return <div className="transcript empty">{welcome}</div>;
+  if (!items.length && !working) return <div className="transcript empty">{welcome}</div>;
   return (
     <div className="transcript" ref={scroller} onScroll={(e) => {
       const el = e.currentTarget, gap = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -582,7 +672,7 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
       if (far !== away) { setAway(far); if (!far) setFresh(false); }
     }}>
       <div className="transcript-inner" ref={inner}>
-        {blocks.map((b, idx) => {
+        {visibleBlocks.map((b) => {
           switch (b.kind) {
             case "user": {
               const marker = "Comments on elements of the page (one change per comment, in this order):\n";
@@ -591,9 +681,21 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
               const rawProps = idx >= 0 ? b.item.text.slice(idx + marker.length).trim() : "";
               const elemLines = rawProps ? rawProps.split("\n").filter((l) => /^\d+\.\s/.test(l)) : [];
               return (
-                <div key={b.key} className="turn user">
+                <div key={"user-" + (revisions[b.item.seq] ?? b.item.seq)} className="turn user">
                   {b.item.fileIds.length > 0 && <div className="attach-row">{b.item.fileIds.map((f) => <Thumb key={f} id={f} size={120} />)}</div>}
-                  <div className="u-bubble">
+                  {editing?.seq === b.item.seq ? (
+                    <textarea className="turn-edit" aria-label="Edit message" autoFocus rows={1}
+                      value={editing.text} readOnly={sending}
+                      onChange={(e) => setEditing({ seq: b.item.seq, text: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || sending) return;
+                        if (e.key === "Escape") { e.stopPropagation(); cancelEdit(); }
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          if (editing.text.trim()) void resend(editing.text.trim(), b.item.fileIds);
+                        }
+                      }} />
+                  ) : <div className="u-bubble">
                     {mainText || `${elemLines.length} element${elemLines.length === 1 ? "" : "s"} selected`}
                     {elemLines.length > 0 && (
                       <details className="u-elems">
@@ -603,11 +705,27 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
                         </ul>
                       </details>
                     )}
-                  </div>
-                  <div className="row-actions">
-                    <button title="Copy" onClick={() => onCopy(b.item.text)}><Icon.Copy size={14} /></button>
-                    <button title="Edit and resend" onClick={() => onEdit(b.item.text)}><Icon.Edit size={14} /></button>
-                  </div>
+                  </div>}
+                  {editing?.seq === b.item.seq ? (
+                    <div className="row-actions">
+                      {working && <span className="edit-wait">Pause to send this edit</span>}
+                      <button type="button" aria-label="Cancel edit" title="Cancel (Esc)" disabled={sending} onClick={cancelEdit}><Icon.Close size={15} /></button>
+                      <button type="button" aria-label="Send edit" title="Send edit (Enter)" data-agent-confirm="Send this edit in the current chat"
+                        disabled={!canEdit || sending || !editing.text.trim()} onClick={() => void resend(editing.text.trim(), b.item.fileIds)}>
+                        {sending ? <span className="spin" /> : <Icon.Check size={16} />}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="row-actions">
+                      <CopyMessage text={b.item.text} onCopy={onCopy} />
+                      <button type="button" title="Edit message" aria-label="Edit message" disabled={!!editing || sending || (!working && !canEdit)}
+                        onClick={(e) => {
+                          editTrigger.current = e.currentTarget;
+                          stick.current = false;
+                          setEditing({ seq: b.item.seq, text: promptText(b.item.text) });
+                        }}><Icon.Edit size={15} /></button>
+                    </div>
+                  )}
                 </div>
               );
             }
@@ -635,8 +753,8 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
                   )}
                   {!b.item.streaming && (
                     <div className="row-actions bot-actions">
-                      <button title="Copy" onClick={() => onCopy(b.item.text)}><Icon.Copy size={14} /></button>
-                      {lastUser?.kind === "user" && idx === blocks.length - 1 && !working && <button title="Ask again" onClick={() => onRetry(lastUser.text)}><Icon.Retry size={14} /></button>}
+                      <CopyMessage text={b.item.text} onCopy={onCopy} />
+                      {canRetry && b === lastBlock && <button type="button" title="Retry last request" aria-label="Retry" disabled={sending || !!editing} onClick={retry}>{sending ? <span className="spin" /> : <Icon.Retry size={16} />}</button>}
                       <span className="b-model">{model}</span>
                     </div>
                   )}
@@ -648,7 +766,7 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
             case "error": {
               // Only the newest error, after the newest request, can be retried; older ones are history.
               const latest = items.indexOf(b.item) === latestError && latestError > lastUserIdx;
-              return <div key={b.key} className="turn bot"><ErrorNote text={b.item.text} onRetry={latest && canRetry ? retry : undefined} /></div>;
+              return <div key={b.key} className="turn bot"><ErrorNote text={b.item.text} onRetry={latest && canRetry && !editing && !sending ? retry : undefined} /></div>;
             }
             case "plan":
               if (b.item === livePlan) return null; // drawn pinned below
@@ -682,7 +800,7 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
             <div className="stopped-row" role="status">
               <Icon.Pause size={14} />
               <span>{status === "failed" ? "This request stopped with a problem before it finished." : "This request stopped before it finished."}</span>
-              <button type="button" className="btn sm" onClick={retry}><Icon.Retry size={14} />Retry</button>
+              <button type="button" className="btn sm" disabled={sending || !!editing} onClick={retry}><Icon.Retry size={14} />Retry</button>
             </div>
           </div>
         )}
@@ -694,7 +812,7 @@ export function Transcript({ items, model, busy, working, status, welcome, spoke
             onDismiss={() => onAsk("You choose the layout - pick whichever fits the page best.")}
             onNeverAsk={() => { onNeverAskLayout?.(); onAsk("You choose the layout, and do not ask me about layouts again."); }} />
         )}
-        {thinking && <div className="thinking"><span className="dots"><i /><i /><i /></span><span className="shimmer">Thinking</span></div>}
+        {working && <ChatProgress label={progress} />}
       </div>
       <div className="jump-wrap" aria-hidden={!away}>
         <button type="button" className={away ? "jump-latest on" : "jump-latest"} tabIndex={away ? 0 : -1} onClick={jump} aria-label="Go to the newest message" title="Go to the newest message">

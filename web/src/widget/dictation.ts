@@ -130,13 +130,16 @@ export class Dictation {
       return false;
     }
 
+    if (!this.active) { this.stream.getTracks().forEach(t => t.stop()); this.stream = null; return false; }
     try {
       // Ask for the rate the service wants. Chrome gives it; Safari does not, and the worklet resamples instead.
       this.ctx = new AudioContext({ sampleRate: RATE });
       await this.ctx.resume().catch(() => {});
+      if (!this.active) return false;
       // A plain file in public/, NOT a bundled module: Vite inlines a small module as a data: URL, and
       // addModule() refuses a data: URL in Safari and Firefox - which is precisely where this has to work.
       await this.ctx.audioWorklet.addModule("/pcm-worklet.js");
+      if (!this.active) return false;
       this.node = new AudioWorkletNode(this.ctx, "pcm-worklet", { processorOptions: { targetRate: RATE } });
       this.ctx.createMediaStreamSource(this.stream).connect(this.node);
       this.node.connect(this.ctx.destination); // keeps the graph running; the worklet emits no sound

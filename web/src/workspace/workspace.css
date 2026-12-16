@@ -41,50 +41,50 @@
 /* ---------------------------------------------------------------- the assistant's own browser: one real browser */
 .bp { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
 .bp.bp-mine { border-color: var(--warning); box-shadow: 0 0 0 1px var(--warning); }
-.bp-chrome { flex: none; background: var(--rail); border-bottom: 1px solid var(--line); }
-/* tab strip: the active tab joins the toolbar below it */
-.bp-strip { display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; min-height: 38px; overflow-x: auto; scrollbar-width: none; }
-.bp-strip::-webkit-scrollbar { display: none; }
-.bp-tab {
-  position: relative; display: flex; align-items: center; flex: 0 1 220px; min-width: 96px; height: 32px;
-  border-radius: 8px 8px 0 0; color: var(--fg-3); transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+/* compact single-row chrome (~36px) so ≥92% of the pane is the live website */
+.bp-chrome { flex: none; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bp-topbar { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; }
+.bp-nav { display: inline-flex; align-items: center; gap: 1px; flex: none; }
+.ghost-icon.xs { width: 24px; height: 24px; border-radius: var(--r-sm); }
+.bp-tabs-inline { display: flex; align-items: center; gap: 3px; flex: 0 1 auto; max-width: 42%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.bp-tabs-inline::-webkit-scrollbar { display: none; }
+.bp-tab-pill {
+  position: relative; display: inline-flex; align-items: center; flex: 0 1 150px; min-width: 68px; height: 26px;
+  border-radius: var(--r-sm); color: var(--fg-3); background: transparent;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.bp-tab:not(.on):hover { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg-2); }
-.bp-tab.on { background: var(--surface); color: var(--fg); box-shadow: 0 -1px 0 var(--line), 1px 0 0 var(--line), -1px 0 0 var(--line); }
-.bp-tab:not(.on) + .bp-tab:not(.on)::before { content: ""; position: absolute; left: -2px; top: 9px; bottom: 9px; width: 1px; background: var(--line); }
+.bp-tab-pill:not(.on):hover { background: var(--hover); color: var(--fg-2); }
+.bp-tab-pill.on { background: var(--inset); color: var(--fg); border: 1px solid var(--line); }
 .bp-tab-main {
-  flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px;
-  border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+  flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 8px;
+  border: 0; background: none; color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer;
 }
 .bp-tab-main:disabled { cursor: default; }
-.bp-tab-main:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 8px 8px 0 0; }
+.bp-tab-main:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: var(--r-sm); }
 .bp-tab-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bp-tab.on .bp-tab-text { font-weight: 550; }
-.bp-fav { flex: none; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 4px; color: var(--fg-3); }
-.bp-fav.wp { background: #2271b1; color: #fff; font: 700 10px/1 var(--font-sans); border-radius: 50%; }
+.bp-tab-pill.on .bp-tab-text { font-weight: 550; }
+.bp-fav { flex: none; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 3px; color: var(--fg-3); }
+.bp-fav.wp { background: #2271b1; color: #fff; font: 700 9px/1 var(--sans); border-radius: 50%; }
 .bp-tab-x {
-  flex: none; width: 20px; height: 20px; margin-right: 6px; display: grid; place-items: center; padding: 0;
+  flex: none; width: 16px; height: 16px; margin-right: 4px; display: grid; place-items: center; padding: 0;
   border: 0; border-radius: 50%; background: none; color: var(--fg-4); cursor: pointer;
 }
 .bp-tab-x:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); }
 .bp-tab-x:focus-visible { outline: 2px solid var(--ring); }
 .bp-newtab {
-  flex: none; width: 28px; height: 28px; margin: 0 0 2px 4px; display: grid; place-items: center; padding: 0;
-  border: 0; border-radius: 50%; background: none; color: var(--fg-3); cursor: pointer;
+  flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--fg-3); cursor: pointer;
 }
-.bp-newtab:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); }
-/* toolbar: back / forward / reload and the address */
-.bp-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: var(--surface); }
-.bp-nav { display: inline-flex; gap: 1px; flex: none; }
+.bp-newtab:hover { background: var(--hover); color: var(--fg); }
 .bp-addr {
-  flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
-  border: 1px solid transparent; border-radius: 999px; background: var(--inset); transition: border-color var(--dur) var(--ease-out);
+  flex: 1; min-width: 100px; height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  border: 1px solid transparent; border-radius: 999px; background: var(--inset); transition: border-color var(--dur-fast) var(--ease-out);
 }
 .bp-addr:focus-within { border-color: var(--primary); background: var(--surface); }
 .bp-addr svg { color: var(--fg-4); flex: none; }
-.bp-addr input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--fg-2); font-size: 12.5px; outline: none; text-overflow: ellipsis; }
+.bp-addr input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--fg-2); font-size: 12px; outline: none; text-overflow: ellipsis; }
 .bp-addr input:focus { color: var(--fg); }
-.bp-device { flex: none; font-size: 11.5px; color: var(--fg-3); padding: 0 6px; }
+.bp-device { flex: none; font-size: 11px; color: var(--fg-3); padding: 0 4px; }
 .bp-banner {
   display: flex; align-items: flex-start; gap: 8px; flex: none; padding: 9px 12px;
   border-bottom: 1px solid var(--warning-line); background: var(--warning-bg);
@@ -130,24 +130,80 @@
 }
 .bp-ring.on { opacity: 1; }
 .bp-ripple {
-  position: absolute; z-index: 2; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none;
-  border: 2px solid var(--primary); opacity: 0; animation: bp-ripple 700ms 520ms cubic-bezier(.2, .7, .3, 1) both;
+  position: absolute; z-index: 2; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; pointer-events: none;
+  border: 2px solid var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent);
+  opacity: 0; animation: bp-ripple 650ms cubic-bezier(.2, .7, .3, 1) both;
 }
 @keyframes bp-ripple { 0% { transform: scale(.3); opacity: .9; } 100% { transform: scale(1.4); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .bp-cursor { transition: opacity 150ms; } .bp-ripple { animation: none; } }
 
-/* status bar: live link and delay, who drives, Take control / Return to agent */
-.bp-foot { display: flex; align-items: center; gap: 10px; flex: none; min-height: 44px; padding: 6px 10px 6px 12px; border-top: 1px solid var(--line); background: var(--rail); font-size: 12.5px; }
+/* floating bottom status & control pill (maximizes website screen real estate) */
+.bp-pill {
+  position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
+  display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 20px);
+  height: 32px; padding: 0 6px 0 11px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-pop);
+  font-size: 12px; white-space: nowrap;
+}
 .bp-live { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--fg-3); }
 .bp-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent); }
 .bp-live.lost .bp-live-dot { background: var(--warning); box-shadow: none; }
-.bp-sep { width: 1px; height: 16px; background: var(--line); flex: none; }
-.bp-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.bp-sep { width: 1px; height: 14px; background: var(--line); flex: none; }
+.bp-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); max-width: 240px; }
 .bp-who.mine { color: var(--warning); font-weight: 550; }
+.bp-who.warn { color: var(--warning); font-weight: 550; }
 .bp-who.busy { color: var(--fg); }
-.bp-foot .grow { flex: 1; }
-.bp-hint { color: var(--fg-4); white-space: nowrap; }
-@media (max-width: 900px) { .bp-hint { display: none; } }
+.bp-who.wait { color: var(--info); }
+.bp-ctrl-btn { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; flex: none; }
+
+/* in-built Comment + Property Inspector popover (matching clean browser annotate UX) */
+.bp-ann-btn.on { background: var(--primary-soft); color: var(--primary); }
+.bp-pin-box, .bp-inspect-box {
+  position: absolute; z-index: 4; pointer-events: none;
+  border: 2px solid var(--info); border-radius: 4px;
+  background: color-mix(in srgb, var(--info) 8%, transparent);
+}
+.bp-pin-num {
+  position: absolute; left: -10px; top: -10px; width: 20px; height: 20px;
+  display: grid; place-items: center; border-radius: 50%;
+  background: var(--info); color: #fff; font-size: 11px; font-weight: 600;
+  box-shadow: 0 2px 6px rgb(0 0 0 / .24);
+}
+.bp-annotate-pop {
+  position: absolute; z-index: 7; width: 268px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl);
+  box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 8px;
+}
+.bp-annotate-pop.expanded { width: 296px; padding: 10px; }
+.bp-ann-head { display: flex; align-items: center; gap: 6px; }
+.bp-ann-head .ghost-icon.xs.on { background: var(--primary-soft); color: var(--primary); }
+.bp-ann-input {
+  flex: 1; min-width: 0; height: 28px; border: 0; background: none; color: var(--fg);
+  font: inherit; font-size: 13px; outline: none; padding: 0 2px;
+}
+.bp-ann-ok {
+  flex: none; width: 26px; height: 26px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: var(--fg-3); color: var(--surface); cursor: pointer;
+}
+.bp-ann-ok:hover { background: var(--primary); color: var(--primary-ink); }
+.bp-ann-props { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.bp-ann-tag { font-size: 11.5px; color: var(--fg-3); }
+.bp-prop-row { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); }
+.bp-prop-row .input.sm { height: 28px; font-size: 12px; padding: 0 8px; }
+.bp-color-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bp-color-wrap input[type="color"] {
+  flex: none; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line);
+  border-radius: 50%; background: none; cursor: pointer; overflow: hidden;
+}
+.bp-color-wrap input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.bp-color-wrap input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.bp-color-wrap .input { flex: 1; min-width: 0; }
+.bp-ann-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 4px; }
+.bp-ann-bar { background: var(--g-900, #1e1f22); color: #fff; border-color: rgb(255 255 255 / .12); }
+.bp-ann-bar .bp-live { color: #fff; }
+.bp-ann-bar .ghost-icon { color: rgb(255 255 255 / .75); }
+.bp-ann-bar .ghost-icon:hover { color: #fff; background: rgb(255 255 255 / .1); }
+.pv2-host-inline { font-size: 11.5px; color: var(--fg-3); white-space: nowrap; flex: none; }
 
 /* in the chat: "Watch it work in the browser" */
 .act-watch { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; margin: 2px 0 0 2px; }

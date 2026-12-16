@@ -12,6 +12,7 @@ const RULES: Array<{ test: RegExp; title: string; hint?: string }> = [
   { test: /Type validation failed|invalid_union|invalid_request_error|Invalid input: expected/i, title: "The AI service sent a reply Livecrafts could not read.", hint: "Usually a one-off. Try again; if it keeps happening, switch the model in the composer." },
   { test: /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid api key|incorrect api key|authentication/i, title: "Access was refused.", hint: "A password or key may have changed. Check the site's connection or the AI key in Settings." },
   { test: /timed? ?out|ETIMEDOUT|deadline exceeded|aborted due to timeout/i, title: "It took too long and timed out.", hint: "The site or service was slow to answer. Try again." },
+  { test: /failed to fetch|networkerror when attempting to fetch|^load failed$/i, title: "Couldn’t connect to Livecrafts.", hint: "Check your connection and try again. If you sent a request, check the chat for a reply first." },
   { test: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network error|socket hang up|ECONNRESET/i, title: "Livecrafts could not reach the site or service.", hint: "Check the site is online, then try again." },
   { test: /overloaded|\b5\d\d\b|internal server error|service unavailable|bad gateway/i, title: "The service had a problem on its side.", hint: "Try again in a moment." },
 ];

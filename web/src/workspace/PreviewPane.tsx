@@ -1,8 +1,12 @@
+import { ConnectionNotice, useOffline } from "./ConnectionNotice";
 import { useEffect, useRef, useState } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { api } from "../api";
-import { Icon } from "../icons";
+import { api, fileUrl } from "../api";
+import { Icon, Lu } from "../icons";
 import { Tip, cx, toast } from "../components/ui";
+import type { UploadedFile } from "../types";
+import { PageInspector } from "./PageInspector";
+import { BrowserTabs } from "./BrowserTabs";
 import type { Device, ElementComment } from "./layout";
 
 const WIDTH: Record<Device, number> = { desktop: 1366, tablet: 820, mobile: 390 };
@@ -15,12 +19,10 @@ const withBust = (url: string, n: number) => { try { const u = new URL(url); u.s
  * The site, framed at a real device width and scaled to fit, under one strip of browser controls: back, forward,
  * reload, the address, open in a new tab, Comment, the device and view, the layout and more.
  *
- * Comment mode swaps the live frame for a full-page picture of the same page (the backend's browser takes it, with
- * where every heading, text, button, image and Elementor widget sits). Hovering outlines the element under the
- * pointer; a click numbers it and asks what should change. The comments go with the next message, together.
+ * Comment mode uses a sandboxed HTML copy. Proposed changes go with the next chat message.
  */
 export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, device, onDevice, comments, onComment, onRemoveComment,
-  commenting, onCommenting, browserOnly, onToggleBrowserOnly, onPage, onOpenAdmin }: {
+  commenting, onCommenting, browserOnly, onToggleBrowserOnly, onPage, onOpenAdmin, onAttachScreenshot }: {
   siteUrl?: string; siteId?: string; pageUrl?: string; reloadKey: number; navigate?: { url: string; n: number };
   device: Device; onDevice: (d: Device) => void;
   comments: ElementComment[];
@@ -31,13 +33,41 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   /** The page on screen changed (for the chat's context and the Health tab). */
   onPage?: (url: string) => void;
   onOpenAdmin?: () => void;
+  onAttachScreenshot?: (file: UploadedFile, previewUrl: string) => void;
 }) {
   const origin = siteUrl ? siteUrl.replace(/\/+$/, "") : "";
-  const [hist, setHist] = useState<{ list: string[]; at: number }>({ list: ["/"], at: 0 });
+  const [tabs, setTabs] = useState([{ id: 1, list: ["/"], at: 0 }]);
+  const [active, setActive] = useState(1);
+  const nextId = useRef(1);
+  const hist = tabs.find((t) => t.id === active) ?? tabs[0];
+  const setHist = (update: (h: typeof hist) => { list: string[]; at: number }) =>
+    setTabs((all) => all.map((t) => t.id === active ? { ...t, ...update(t) } : t));
+  const [fitPanel, setFitPanel] = useState(device === "desktop");
+  const [capturing, setCapturing] = useState(false);
+  const [hideTabs, setHideTabs] = useState(false);
+  const selectTab = (id: number) => {
+    setActive(id);
+    const selected = tabs.find((t) => t.id === id);
+    setDraftPath(selected ? selected.list[selected.at] : "/");
+    setStamp(Date.now());
+    onCommenting(false);
+  };
+  const newTab = () => {
+    const id = ++nextId.current;
+    setTabs((all) => [...all, { id, list: ["/"], at: 0 }]);
+    setHideTabs(false);
+    selectTab(id);
+  };
+  const closeTab = (id: number) => {
+    const next = tabs.filter((t) => t.id !== id);
+    if (!next.length) return;
+    if (id === active) selectTab(next[Math.min(next.length - 1, tabs.findIndex((t) => t.id === id))].id);
+    setTabs(next);
+  };
   const path = hist.list[hist.at] ?? "/";
   const [draftPath, setDraftPath] = useState(path);
   const [stamp, setStamp] = useState(Date.now());
-  const [loading, setLoading] = useState(true);
+  const [loadedSrc, setLoadedSrc] = useState("");
   const [flash, setFlash] = useState(false);
   const [view, setView] = useState<"draft" | "live">(() => (localStorage.getItem("lc_view") as "draft" | "live") || "draft");
   const [token, setToken] = useState<{ value: string; param: string; at: number } | null>(null);
@@ -47,7 +77,15 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   const [boxH, setBoxH] = useState(600);
 
   const go = (p: string) => {
+    if (/^https?:/i.test(p)) {
+      try {
+        const address = new URL(p);
+        if (address.origin !== new URL(origin).origin) { toast.error("Enter an address on this site."); return; }
+        p = address.pathname + address.search + address.hash;
+      } catch { toast.error("Check the page address."); return; }
+    }
     const clean = p.startsWith("/") ? p : "/" + p;
+    setDraftPath(clean);
     setHist((h) => (h.list[h.at] === clean ? h : { list: [...h.list.slice(0, h.at + 1), clean], at: h.at + 1 }));
     setStamp(Date.now());
   };
@@ -55,7 +93,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   // Start on the page the person came from, else the home page; a new site starts a new history.
   useEffect(() => {
     const start = pageUrl && origin && pageUrl.startsWith(origin) ? pageUrl.slice(origin.length) || "/" : "/";
-    setHist({ list: [start], at: 0 });
+    setTabs([{ id: 1, list: [start], at: 0 }]); setActive(1);
   }, [origin]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!navigate || !origin || !navigate.url.startsWith(origin)) return;
@@ -89,27 +127,69 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   const draftReady = view === "live" || !siteId || !!token || !!tokenErr;
   const withToken = (u: string) => { if (view !== "draft" || !token) return u; try { const x = new URL(u); x.searchParams.set(token.param, token.value); return x.href; } catch { return u; } };
   const src = draftReady ? withToken(withBust(full, stamp)) : "about:blank";
-  useEffect(() => { setLoading(true); }, [stamp, device]);
+  const loading = loadedSrc !== src;
+  const offline = useOffline();
+  const [failedSrc, setFailedSrc] = useState("");
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current && !offline) setStamp(Date.now());
+    wasOffline.current = offline;
+  }, [offline]);
+  useEffect(() => {
+    if (!origin || !draftReady || commenting || offline) return;
+    if (loading) {
+      const timer = window.setTimeout(() => setFailedSrc(src), 18000);
+      return () => clearTimeout(timer);
+    }
+    // Cross-origin iframe load fires even on network errors. Reuse the
+    // inspector's existing page fetch to check reachability.
+    const key = `${siteId}|${full}|${view}|${stamp}`;
+    if (!siteId || htmlCache.has(key)) return;
+    let stale = false;
+    void api.previewHtml(siteId, { url: full, view }).then(r => {
+      if (!stale) htmlCache.set(key, r.html);
+    }).catch(e => {
+      if (!stale && (!e.status || e.status >= 500)) setFailedSrc(src);
+    });
+    return () => { stale = true; };
+  }, [src, siteId, full, origin, view, stamp, loading, commenting, offline, draftReady]);
 
   if (!origin) {
     return <div className="pv2-empty"><span className="viewfinder"><Icon.Eye size={22} /></span><b>No site yet</b><p>Connect a site to see it here.</p></div>;
   }
-  const w = WIDTH[device];
-  const scale = Math.min(1, boxW / w);
-  const DevIcon = DEVICE_ICON[device];
+  const w = fitPanel && device === "desktop" ? Math.max(1, boxW) : WIDTH[device];
+  const scale = Math.min(1, Math.max(1, boxW) / w);
   const host = origin.replace(/^https?:\/\//, "");
   const pageComments = comments.filter((c) => c.url === full && c.device === device);
   const back = () => { setHist((h) => ({ ...h, at: Math.max(0, h.at - 1) })); setStamp(Date.now()); };
   const forward = () => { setHist((h) => ({ ...h, at: Math.min(h.list.length - 1, h.at + 1) })); setStamp(Date.now()); };
   const openTab = () => window.open(src === "about:blank" ? full : src, "_blank", "noopener");
-  // A narrow panel keeps only the address; everything else goes into one menu.
-  const compact = boxW < 520;
+  const capturePreview = async () => {
+    if (!siteId || capturing || !onAttachScreenshot) return;
+    setCapturing(true);
+    try {
+      const r = await api.snapshot(siteId, { url: full, device, view });
+      const res = await fetch(await fileUrl(r.screenshotId));
+      const blob = await res.blob();
+      const f = new File([blob], `preview-${Date.now()}.jpg`, { type: blob.type || "image/jpeg" });
+      const uploaded = await api.uploadFile(f);
+      onAttachScreenshot(uploaded, URL.createObjectURL(blob));
+      toast.success("Screenshot added to chat");
+    } catch (e) {
+      toast.error((e as Error).message || "Could not capture screenshot");
+    } finally {
+      setCapturing(false);
+    }
+  };
 
   const deviceAndView = (
     <>
       <MenuGroup>
         <MenuGroupLabel>Device</MenuGroupLabel>
-        <MenuRadioGroup value={device} onValueChange={(v) => onDevice(v as Device)}>
+        <MenuRadioGroup value={fitPanel && device === "desktop" ? "fit" : device} onValueChange={(v) => {
+          setFitPanel(v === "fit"); onDevice(v === "fit" ? "desktop" : v as Device);
+        }}>
+          <MenuRadioItem value="fit"><Icon.Window size={15} />Fit panel<MenuItemIndicator /></MenuRadioItem>
           {(Object.keys(WIDTH) as Device[]).map((d) => { const I = DEVICE_ICON[d]; return <MenuRadioItem key={d} value={d}><I size={15} />{DEVICE_LABEL[d]} <span className="menu-aside num">{WIDTH[d]}px</span><MenuItemIndicator /></MenuRadioItem>; })}
         </MenuRadioGroup>
       </MenuGroup>
@@ -131,82 +211,69 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
     </>
   );
 
-  const compactStrip = (
-        <div className="strip compact" role="toolbar" aria-label="Browser controls">
-          <form className="strip-url" onSubmit={(e) => { e.preventDefault(); go(draftPath.trim() || "/"); }}>
-            <span className={cx("strip-view", view)} title={view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>{view === "draft" ? "Draft" : "Live"}</span>
-            <input value={draftPath} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
-          </form>
-          <Tip content={commenting ? "Stop commenting (C)" : "Comment on an element (C)"}>
-            <button type="button" className={cx("strip-btn", commenting && "on")} aria-pressed={commenting} aria-label="Comment on an element" onClick={() => onCommenting(!commenting)}>
-              <Icon.Cursor size={16} />{pageComments.length > 0 && <span className="strip-count num">{pageComments.length}</span>}
-            </button>
-          </Tip>
-          <Menu>
-            <Tip content="Browser controls menu"><MenuTrigger className="strip-btn" aria-label="Browser controls menu"><Icon.Menu size={17} /></MenuTrigger></Tip>
-            <MenuContent side="bottom" align="end" sideOffset={6}>
-              <MenuItem disabled={hist.at === 0} onSelect={back}><Icon.ChevronLeft size={15} />Back</MenuItem>
-              <MenuItem disabled={hist.at >= hist.list.length - 1} onSelect={forward}><Icon.ChevronRight size={15} />Forward</MenuItem>
-              <MenuItem onSelect={() => setStamp(Date.now())}><Icon.Retry size={15} />Reload</MenuItem>
-              <MenuItem onSelect={openTab}><Icon.External size={15} />Open in a new tab</MenuItem>
-              <MenuItem onSelect={() => onCommenting(!commenting)}><Icon.Cursor size={15} />{commenting ? "Stop commenting" : "Comment on an element"}</MenuItem>
-              <MenuItem onSelect={onToggleBrowserOnly}><Icon.Sidebar size={15} />{browserOnly ? "Show the chat" : "Browser only"}</MenuItem>
-              <MenuSeparator />
-              {deviceAndView}
-              <MenuSeparator />
-              {moreItems}
-            </MenuContent>
-          </Menu>
-        </div>
-  );
-
   return (
     <div className="pv2">
-      {compact ? compactStrip : <div className="strip" role="toolbar" aria-label="Browser controls">
-        <Tip content="Back"><button type="button" className="strip-btn" aria-label="Back" disabled={hist.at === 0} onClick={back}><Icon.ChevronLeft size={17} /></button></Tip>
-        <Tip content="Forward"><button type="button" className="strip-btn" aria-label="Forward" disabled={hist.at >= hist.list.length - 1} onClick={forward}><Icon.ChevronRight size={17} /></button></Tip>
-        <Tip content="Reload"><button type="button" className="strip-btn" aria-label="Reload" onClick={() => setStamp(Date.now())}><Icon.Retry size={15} /></button></Tip>
-        <form className="strip-url" onSubmit={(e) => { e.preventDefault(); go(draftPath.trim() || "/"); }}>
-          <span className="strip-host" title={view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>
-            <span className={cx("strip-view", view)}>{view === "draft" ? "Draft" : "Live"}</span>{host}
-          </span>
-          <input value={draftPath} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
-          <Tip content="Open in a new tab"><button type="button" className="strip-in" aria-label="Open in a new tab" onClick={openTab}><Icon.External size={14} /></button></Tip>
-        </form>
-        <Tip content={commenting ? "Stop commenting (C)" : "Comment on an element (C)"}>
-          <button type="button" className={cx("strip-btn", commenting && "on")} aria-pressed={commenting} aria-label="Comment on an element" onClick={() => onCommenting(!commenting)}>
-            <Icon.Cursor size={16} />{pageComments.length > 0 && <span className="strip-count num">{pageComments.length}</span>}
-          </button>
-        </Tip>
-        <Menu>
-          <Tip content={`${DEVICE_LABEL[device]}, ${view === "draft" ? "draft" : "live"}`}><MenuTrigger className="strip-btn" aria-label="Device and view"><DevIcon size={16} /></MenuTrigger></Tip>
-          <MenuContent side="bottom" align="end" sideOffset={6}>{deviceAndView}</MenuContent>
-        </Menu>
-        <Tip content={browserOnly ? "Show the chat" : "Browser only"}>
-          <button type="button" className={cx("strip-btn", browserOnly && "on")} aria-pressed={browserOnly} aria-label={browserOnly ? "Show the chat" : "Browser only"} onClick={onToggleBrowserOnly}><Icon.Sidebar size={16} /></button>
-        </Tip>
-        <Menu>
-          <Tip content="More options"><MenuTrigger className="strip-btn" aria-label="More"><Icon.More size={16} /></MenuTrigger></Tip>
-          <MenuContent side="bottom" align="end" sideOffset={6}>{moreItems}</MenuContent>
-        </Menu>
-      </div>}
+      <div className="bp-chrome">
+        {!hideTabs && <BrowserTabs active={String(active)} tabs={tabs.map((t) => ({
+          id: String(t.id), title: t.list[t.at] === "/" ? host : t.list[t.at]
+        }))} onSelect={(id) => selectTab(Number(id))} onClose={tabs.length > 1 ? (id) => closeTab(Number(id)) : undefined}
+          onAdd={newTab} onHide={() => setHideTabs(true)} />}
+        <div className="bp-topbar" role="toolbar" aria-label="Browser controls">
+          <div className="bp-nav">
+            <Tip content="Back"><button type="button" className="ghost-icon xs" aria-label="Back" disabled={hist.at === 0} onClick={back}><Icon.NavBack size={14} /></button></Tip>
+            <Tip content="Forward"><button type="button" className="ghost-icon xs" aria-label="Forward" disabled={hist.at >= hist.list.length - 1} onClick={forward}><Lu.ArrowRight size={14} /></button></Tip>
+            <Tip content="Reload"><button type="button" className="ghost-icon xs" aria-label="Reload" onClick={() => setStamp(Date.now())}><Lu.RefreshCw size={13} /></button></Tip>
+          </div>
+          <Tip content={commenting ? "Stop commenting (C)" : "Comment on an element (C)"}>
+            <button type="button" className={cx("ghost-icon xs bp-ann-btn", commenting && "on")} aria-pressed={commenting} aria-label="Comment on an element" onClick={() => onCommenting(!commenting)}>
+              <Icon.PickElement size={16} />{pageComments.length > 0 && <span className="strip-count num">{pageComments.length}</span>}
+            </button>
+          </Tip>
+          <form className="bp-addr" onSubmit={(e) => { e.preventDefault(); go(draftPath.trim() || "/"); }}>
+            <span className={cx("strip-view", view)} title={tokenErr && view === "draft" ? "Draft view needs Livecrafts 0.10+; showing live page" : view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>{view === "draft" ? "Draft" : "Live"}</span>
+            <span className="pv2-host-inline mono">{host}</span>
+            <input className="mono" value={draftPath} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
+          </form>
+          <div className="bp-nav">
+            {onAttachScreenshot && siteId && (
+              <Tip content="Add screenshot to chat">
+                <button type="button" className="ghost-icon xs" aria-label="Add screenshot to chat" disabled={capturing} onClick={() => void capturePreview()}>
+                  <Icon.Image size={14} />
+                </button>
+              </Tip>
+            )}
+            <Menu>
+              <MenuTrigger render={<button type="button" className="ghost-icon xs" aria-label="More options" />}><Icon.More size={14} /></MenuTrigger>
+              <MenuContent side="bottom" align="end" sideOffset={6}>
+                <MenuItem onSelect={newTab}><Icon.Plus size={15} />New preview tab</MenuItem>
+                <MenuItem onSelect={() => setHideTabs(!hideTabs)}><Icon.Window size={15} />{hideTabs ? "Show tabs" : "Hide tabs"}</MenuItem>
+                <MenuItem onSelect={openTab}><Icon.External size={15} />Open in a new tab</MenuItem>
+                <MenuItem onSelect={onToggleBrowserOnly}><Icon.Sidebar size={15} />{browserOnly ? "Show the chat" : "Browser only"}</MenuItem>
+                <MenuSeparator />
+                {deviceAndView}
+                <MenuSeparator />
+                {moreItems}
+              </MenuContent>
+            </Menu>
+          </div>
+        </div>
+      </div>
 
       {flash && !commenting && <div className="pv2-flash" role="status"><Icon.Check size={13} /> Change applied, preview reloaded</div>}
-      {tokenErr && view === "draft" && !commenting && <div className="pv2-note" role="status"><Icon.Info size={13} /> The draft view needs Livecrafts 0.10 or newer; showing the live page.</div>}
 
       <div className="pv2-stage" ref={box}>
+        {(offline || (!commenting && failedSrc === src)) && <ConnectionNotice
+          detail={offline ? "Check your internet connection." : "Couldn’t reach " + host + "."}
+          retry={() => setStamp(Date.now())} />}
         {commenting && siteId ? (
-          <CommentLayer siteId={siteId} url={full} device={device} view={view} width={w} height={boxH / scale} scale={scale} stamp={stamp}
+          <CommentLayer key={JSON.stringify([siteId, full, device, view, stamp])} siteId={siteId} url={full} device={device} view={view} width={w} height={boxH / scale} scale={scale} stamp={stamp}
             comments={pageComments} onComment={onComment} onDone={() => onCommenting(false)} />
         ) : (
           <>
             <div className="pv2-frame" style={{ width: w, height: boxH / scale, transform: `translateX(-50%) scale(${scale})` }}>
               <iframe key={src} src={src} title={`${host} preview`} onLoad={() => {
-                setLoading(false);
-                if (siteId) {
-                  const k = `${siteId}|${full}|${view}|${stamp}`;
-                  if (!htmlCache.has(k)) void api.previewHtml(siteId, { url: full, view }).then((r) => htmlCache.set(k, r.html)).catch(() => {});
-                }
+                setLoadedSrc(src);
+                setFailedSrc("");
               }} />
             </div>
             {loading && <div className="pv2-loading" role="status"><span className="spin" /> Loading {host}{path === "/" ? "" : path}</div>}
@@ -243,35 +310,6 @@ function CommentLayer({ siteId, url, device, view, width, height, scale, stamp, 
     return () => { off = true; };
   }, [key, siteId, url, view, attempt]);
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onDone(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onDone]);
-
-  useEffect(() => {
-    const onMsg = (e: MessageEvent) => {
-      const d = e.data;
-      if (!d || d.type !== "lc-element-picked") return;
-      onComment({
-        text: "",
-        url,
-        device,
-        label: String(d.label || "Element"),
-        selector: String(d.selector || ""),
-        snippet: typeof d.snippet === "string" ? d.snippet : undefined,
-        elementor: d.elementor,
-        screenshotId: "",
-        box: d.box && typeof d.box.x === "number" ? d.box : { x: 0, y: 0, w: 0, h: 0 },
-      });
-      requestAnimationFrame(() => {
-        document.querySelector<HTMLTextAreaElement>(".ws-chat .composer textarea, .ws-float .composer textarea")?.focus();
-      });
-    };
-    window.addEventListener("message", onMsg);
-    return () => window.removeEventListener("message", onMsg);
-  }, [url, device, onComment]);
-
   if (err) {
     return (
       <div className="pv2-empty" role="alert">
@@ -286,22 +324,7 @@ function CommentLayer({ siteId, url, device, view, width, height, scale, stamp, 
     );
   }
 
-  return (
-    <div className="cm">
-      <div className="cm-bar" role="status">
-        <Icon.Cursor size={14} />
-        <span className="grow">{comments.length ? `${comments.length} element${comments.length === 1 ? "" : "s"} added to your message box. Type your request and press Send.` : "Click any element on the page to add it to your message."}</span>
-        <button type="button" className="btn sm" onClick={onDone}>Done</button>
-      </div>
-      <div className="pv2-stage" style={{ flex: 1, position: "relative" }}>
-        {html ? (
-          <div className="pv2-frame" style={{ width, height, transform: `translateX(-50%) scale(${scale})` }}>
-            <iframe key={key} srcDoc={html} title="Comment on page" sandbox="allow-scripts allow-same-origin" />
-          </div>
-        ) : (
-          <div className="pv2-loading" role="status"><span className="spin" /> Loading element picker…</div>
-        )}
-      </div>
-    </div>
-  );
+  return html ? <PageInspector html={html} url={url} device={device} width={width} height={height} scale={scale}
+    comments={comments} onComment={onComment} onDone={onDone} /> :
+    <div className="pv2-loading" role="status"><span className="spin" /> Loading element picker…</div>;
 }

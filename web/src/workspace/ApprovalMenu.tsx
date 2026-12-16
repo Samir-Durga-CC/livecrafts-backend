@@ -1,6 +1,6 @@
 import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { useState } from "react";
-import { Icon } from "../icons";
+import { Icon, Lu } from "../icons";
 import { cx } from "../components/ui";
 import type { ApprovalMode } from "../types";
 
@@ -18,7 +18,7 @@ export function ApprovalMenu({ mode, onChange }: { mode: ApprovalMode; onChange:
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <MenuTrigger className={cx("cm-pill", mode === "auto" && "auto")} aria-label={`Approvals: ${cur.label}`}>
-        {mode === "auto" ? <Icon.Play size={13} /> : <Icon.Shield size={13} />}<span>{cur.short}</span><Icon.ChevronDown size={12} />
+        {mode === "auto" ? <Lu.ShieldCheck size={16} /> : <Icon.Shield size={13} />}<span>{cur.short}</span><Icon.ChevronDown size={12} />
       </MenuTrigger>
       <MenuContent side="top" align="end" sideOffset={6} className="approval-menu">
         <MenuGroup>

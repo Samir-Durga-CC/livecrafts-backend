@@ -60,7 +60,7 @@ export function BackgroundPanel({ initial, titles, currentJobId, onOpen, onClose
             const plan = j.plan;
             const done = plan ? plan.items.filter((i) => i.status === "completed").length : 0;
             return (
-              <article key={j.id} className="bgp-job" aria-label={name(j)}>
+              <article key={j.id} className="bgp-job" data-state={j.status} aria-label={name(j)}>
                 <div className="bgp-head">
                   <span className="bgp-title" title={j.origin ? j.origin.title : j.prompt}>{j.origin && <Badge tone="outline">Automation</Badge>}{name(j)}</span>
                   {j.id === currentJobId && <Badge tone="outline">This chat</Badge>}

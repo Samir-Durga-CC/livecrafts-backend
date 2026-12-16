@@ -1,3 +1,5 @@
+import { HistorySearch } from "../components/HistorySearch";
+import { ErrorNote } from "../components/ErrorNote";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -208,6 +210,10 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
   const [menu, setMenu] = useState<"" | "history">("");
   const [answering, setAnswering] = useState(false);
   const [problem, setProblem] = useState("");
+  const [historySearch, setHistorySearch] = useState("");
+  const historyTerm = historySearch.trim().toLowerCase();
+  const historyMatches = historyTerm ? jobs.filter((j) =>
+    [titleOf(j, {}), j.prompt].some((t) => t?.toLowerCase().includes(historyTerm))) : jobs;
   const [confirmClear, setConfirmClear] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(store.get("lcw_refresh") !== "0");
   const baseline = useRef<number | null>(null);
@@ -601,7 +607,7 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
   const layoutPickerOn = () => localStorage.getItem("lc_layout_picker") !== "off";
   const neverAskLayout = () => localStorage.setItem("lc_layout_picker", "off");
 
-  async function send(prompt: string, fileIds: string[], extraContext?: string, spoken = false): Promise<string> {
+  async function send(prompt: string, fileIds: string[], extraContext?: string, spoken = false, replay = false): Promise<string> {
     setProblem("");
     try {
       // They have answered (typed, spoken, or filled the form): stop reading out whatever was still queued, or the
@@ -610,8 +616,11 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
       const args = { prompt, fileIds, pageUrl: cfg.pageUrl, approvalMode: mode, extraContext, ...(spoken ? { voice: true } : {}),
         ...(layoutPickerOn() ? {} : { layoutPicker: false }), ...(pick ? { model: pick } : {}) };
       let id = jobId;
-      if (jobId && paused) await api.message(jobId, { ...args, kind: pauseKind });
-      else if (jobId && (status === "completed" || status === "failed")) await api.message(jobId, args);
+      if (replay) {
+        if (!jobId) throw new Error("Open the original chat to resend this message.");
+        await api.message(jobId, { ...args, kind: paused ? "edit" : "new" });
+      } else if (jobId && paused) await api.message(jobId, { ...args, kind: pauseKind });
+      else if (jobId && (status === "completed" || status === "failed" || status === "interrupted")) await api.message(jobId, args);
       else { const j = await api.createJob(site.id, args); freshJob.current = j.id; setJobId(j.id); id = j.id; }
       setTab("chat");
       refreshJobs();
@@ -867,7 +876,7 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
     setConfirmClear(false);
     let failed = 0;
     for (const j of jobs) await api.deleteJob(j.id).catch(() => { failed++; });
-    setJobId(""); setMenu(""); refreshJobs();
+    setJobId(""); setMenu(""); setHistorySearch(""); refreshJobs();
     say(failed ? `${failed} chat(s) still working - not deleted` : "History cleared");
   }
 
@@ -889,7 +898,7 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
     </div>
   );
   // What the assistant is doing, said once in the header: blue while it works, amber while it waits for the person.
-  const state = looking > 0 ? "looking" : working ? "working" : waiting ? "waiting" : paused ? "paused" : "idle";
+  const state = looking > 0 ? "looking" : working ? "working" : waiting ? "waiting" : paused ? "paused" : status === "failed" || status === "interrupted" ? status : "idle";
 
   return (
     <div className="w-app">
@@ -901,22 +910,26 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
             {state === "looking" ? <><Icon.Eye size={12} /> Looking at the page…</>
               : state === "working" ? <><span className="live-dot info" /> Working…</>
               : state === "waiting" ? <><span className="live-dot warn" /> Waiting for your approval</>
-              : state === "paused" ? <><Icon.Stop size={11} /> Paused</>
+              : state === "paused" ? <><Icon.Pause size={12} /> Paused</>
+              : state === "failed" ? <><Icon.Alert size={12} /> Failed</>
+              : state === "interrupted" ? <><Icon.Alert size={12} /> Interrupted</>
               : site.name}
           </small>
         </div>
         <Tip content="New chat" side="bottom">
           <button type="button" className="w-icon" aria-label="New chat" onClick={() => { setJobId(""); setTab("chat"); }}><Icon.Plus size={17} /></button>
         </Tip>
-        <Popover open={menu === "history"} onOpenChange={(o) => { setMenu(o ? "history" : ""); if (!o) setConfirmClear(false); }}>
+        <Popover open={menu === "history"} onOpenChange={(o) => { setMenu(o ? "history" : ""); if (!o) { setConfirmClear(false); setHistorySearch(""); } }}>
           <PopoverTrigger className="w-icon" aria-label="Chat history" title="Chat history"><Icon.Clock size={17} /></PopoverTrigger>
           <PopoverContent side="bottom" align="end" sideOffset={6} collisionPadding={8} className="w-history">
             <div className="w-hist-head"><span>Chats on this site</span>{jobs.length > 0 && <span className="count">{jobs.length}</span>}</div>
+            {jobs.length > 0 && <HistorySearch value={historySearch} onChange={setHistorySearch} />}
             {jobs.length === 0 ? <p className="w-hist-empty">No chats yet. What you ask here is kept for this site.</p> : (
               <div className="w-hist-list thin-scroll">
-                {jobs.map((j) => (
+                {!historyMatches.length && <p className="w-hist-empty" role="status">No matching chats</p>}
+                {historyMatches.map((j) => (
                   <button type="button" key={j.id} className={cx("w-hist-item", j.id === jobId && "on")} aria-current={j.id === jobId || undefined}
-                    onClick={() => { setJobId(j.id); setMenu(""); setTab("chat"); }}>
+                    onClick={() => { setJobId(j.id); setMenu(""); setHistorySearch(""); setTab("chat"); }}>
                     <span className={`dot ${j.status}`} /><span className="grow hist-text">{titleOf(j, {})}</span>
                   </button>
                 ))}
@@ -951,17 +964,20 @@ function Widget({ cfg, site }: { cfg: WidgetConfig; site: Site }) {
           <TabsIndicator />
         </TabsList>
 
-        {problem && <div className="banner error w-banner" role="alert"><span>{problem}</span><button type="button" className="w-icon sm" aria-label="Dismiss" onClick={() => setProblem("")}><Icon.Close size={13} /></button></div>}
+        {problem && <div className="banner error w-banner chat-problem"><ErrorNote text={problem} /><button type="button" className="w-icon sm" aria-label="Dismiss" onClick={() => setProblem("")}><Icon.Close size={13} /></button></div>}
 
         <div className="w-body">
           <TabsPanel value="chat" className="w-panel">
             <div className="w-chat">
-              <Transcript items={timeline} model={name} busy={answering} working={working} welcome={welcome} spoken={readAloud}
+              <Transcript key={jobId} chatId={jobId} items={timeline} model={name} busy={answering} working={working} status={status} welcome={welcome} spoken={readAloud}
                 siteId={site.id} onNeverAskLayout={neverAskLayout}
                 onAsk={(t) => void send(t, [])}
                 onAskTouch={() => { if (voiceOn) { voice.stopSpeaking(); setSaying(""); } }}
-                onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={(t) => { navigator.clipboard?.writeText(t); say("Copied"); }}
-                onEdit={() => {}} onRetry={(t) => { if (t && (status === "completed" || status === "failed")) void send(t, []); }}
+                onAnswer={(a, ok, r) => void answer(a, ok, r)} onCopy={async (t) => {
+                  try { await navigator.clipboard.writeText(t); return true; }
+                  catch { say("Copy failed"); return false; }
+                }}
+                onResend={(text, ids) => send(text, ids, undefined, false, true)}
                 onOpen={(url) => post({ type: "lc:navigate", url })} onDeploy={cfg.canDeploy ? () => post({ type: "lc:deploy" }) : undefined} />
               {voiceOn && voiceMode === "agent" && (
                 <VoiceBar agent={voice} state={voiceState} heard={heard} busy={working} waiting={waiting} queued={queued} blocked={blocked}

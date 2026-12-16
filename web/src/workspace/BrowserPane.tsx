@@ -1,7 +1,11 @@
+import { ConnectionNotice, useOffline } from "./ConnectionNotice";
+import { BrowserTabs } from "./BrowserTabs";
 import { notify } from "../notify";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CompositionEvent, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { ApiError, api, type BrowserStatus, type BrowserTab, type BrowserTabInfo } from "../api";
-import { Icon } from "../icons";
+import type { UploadedFile } from "../types";
+import { Icon, Lu } from "../icons";
 import { EmptyState, Skeleton, Tip, cx, reduceMotion, toast } from "../components/ui";
 import { curve, type Pt } from "./cursorPath";
 
@@ -43,8 +47,7 @@ function keyMessage(e: KeyboardEvent): Out | null {
   if (e.ctrlKey && !altGr) mods.push("Control");
   if (e.altKey && !altGr) mods.push("Alt");
   if (e.metaKey) mods.push("Meta");
-  // Tab keeps moving focus through this app (nobody gets trapped in the picture); Ctrl+V arrives as a paste event.
-  if (k === "Tab" && !mods.length) return null;
+  // Allow Tab / Shift+Tab inside login forms and pages while the user has control; Ctrl+V arrives as a paste event.
   if ((k === "v" || k === "V") && (e.ctrlKey || e.metaKey) && !e.altKey) return null;
   const single = [...k].length === 1;
   if (single && !mods.length) return /^[\x20-\x7e]$/.test(k) ? { type: "key", key: k } : { type: "text", text: k };
@@ -66,7 +69,39 @@ function splitUrl(url: string) {
   try { const u = new URL(url); return { host: u.host, path: decodeURI(u.pathname + u.search) }; } catch { return { host: "", path: url }; }
 }
 
-export function BrowserPane({ jobId, running, waiting = false, onDriver, idleView }: { jobId: string; running: boolean; waiting?: boolean; /** Who drives the open browser, for the top bar; null when none is open. */ onDriver?: (d: "assistant" | "person" | null) => void; idleView?: ReactNode }) {
+/** Convert computed rgb(...) or rgba(...) to #rrggbb for <input type="color">; fallback #000000. */
+function toHexColor(c: string): string {
+  const m = c.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (!m) return /^#[0-9a-f]{6}$/i.test(c) ? c : "#000000";
+  return "#" + [m[1], m[2], m[3]].map((v) => Number(v).toString(16).padStart(2, "0")).join("");
+}
+
+interface InspectedEl {
+  tag: string;
+  selector: string;
+  text: string;
+  box: { x: number; y: number; w: number; h: number };
+  styles: { color: string; backgroundColor: string; opacity: string; fontFamily: string; fontSize: string; fontWeight: string };
+}
+
+interface Annotation {
+  id: string;
+  n: number;
+  el: InspectedEl;
+  comment: string;
+  edits: Partial<InspectedEl["styles"] & { text: string }>;
+}
+
+export function BrowserPane({ jobId, running, waiting = false, onDriver, idleView, onAttachScreenshot, onSendAnnotations }: {
+  jobId: string; running: boolean; waiting?: boolean;
+  /** Who drives the open browser, for the top bar; null when none is open. */
+  onDriver?: (d: "assistant" | "person" | null) => void;
+  idleView?: ReactNode;
+  onAttachScreenshot?: (file: UploadedFile, previewUrl: string) => void;
+  onSendAnnotations?: (message: string) => void;
+}) {
+  const offline = useOffline();
+  const [attempt, setAttempt] = useState(0);
   const [link, setLink] = useState<Link>("connecting");
   const [known, setKnown] = useState(false); // the first ticket answered: we know whether there is a browser at all
   const [available, setAvailable] = useState(true);
@@ -80,6 +115,16 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   const [act, setAct] = useState<Act | null>(null);
   const [framed, setFramed] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [hideTabs, setHideTabs] = useState(false);
+  const [annotating, setAnnotating] = useState(false);
+  const [inspecting, setInspecting] = useState<InspectedEl | null>(null);
+  const [propsOpen, setPropsOpen] = useState(false);
+  const [annComment, setAnnComment] = useState("");
+  const [annEdits, setAnnEdits] = useState({ text: "", color: "", backgroundColor: "", opacity: "1", fontFamily: "", fontSize: "" });
+  const inspectionId = useRef(0);
+  const [backdrop, setBackdrop] = useState("white");
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [capturing, setCapturing] = useState(false);
   const sock = useRef<WebSocket | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const screenEl = useRef<HTMLDivElement>(null);
@@ -172,7 +217,8 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
     };
     const connect = async () => {
       try {
-        const t = await api.browserTicket(jobId);
+        const curBox = boxRef.current;
+        const t = await api.browserTicket(jobId, curBox.w && curBox.h ? { width: curBox.w, height: curBox.h } : undefined);
         if (stop) return;
         setKnown(true); setAvailable(t.available); setControl(t.control);
         if (!t.available) { setLink("live"); return; }
@@ -181,7 +227,12 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
         ws = new WebSocket(`${proto}://${location.host}/jobs/${encodeURIComponent(jobId)}/browser?ticket=${encodeURIComponent(t.ticket)}`);
         ws.binaryType = "blob";
         sock.current = ws;
-        ws.onopen = () => { tries = 0; setLink("live"); };
+        ws.onopen = () => {
+          tries = 0;
+          setLink("live");
+          const b = boxRef.current;
+          if (b.w && b.h) ws?.send(JSON.stringify({ type: "viewport", width: b.w, height: b.h }));
+        };
         ws.onmessage = (e) => {
           if (typeof e.data === "string") { try { event(JSON.parse(e.data)); } catch { /* not for us */ } }
           else void frame(e.data as Blob);
@@ -200,35 +251,46 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
       if (ws) { ws.onclose = null; ws.close(); }
       sock.current = null;
     };
-  }, [jobId, visible]);
+  }, [jobId, visible, attempt, offline]);
 
-  // ---- fit the page into the pane (never larger than life)
+  // ---- fit the page into the pane dynamically (zero fixed-size letterboxing)
   const [box, setBox] = useState({ w: 0, h: 0 });
+  const boxRef = useRef({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = stage.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    const update = () => {
+      const next = { w: el.clientWidth, h: el.clientHeight };
+      boxRef.current = next;
+      setBox(next);
+    };
+    update();
+    const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // Like a real browser window: the page takes the pane's size (the server keeps it within a desktop range).
+  // Like a real browser window: the page takes the pane's exact aspect ratio and size.
   useEffect(() => {
     if (!box.w || !box.h || link !== "live" || !open) return;
-    const t = window.setTimeout(() => send({ type: "viewport", width: box.w, height: box.h }), 250);
+    const t = window.setTimeout(() => send({ type: "viewport", width: box.w, height: box.h }), 100);
     return () => clearTimeout(t);
   }, [box.w, box.h, link, open, send]);
   const fit = box.w && box.h ? Math.min(1, box.w / screen.width, box.h / screen.height) : 0;
   const dw = Math.max(0, Math.round(screen.width * fit)), dh = Math.max(0, Math.round(screen.height * fit));
 
-  // ---- the assistant's cursor: the ring shows the target for a moment, the label a little longer
+  // ---- the assistant's cursor: only ONE cursor is ever visible; fades out when idle or when the user's pointer enters
   const [ring, setRing] = useState(false);
   const [label, setLabel] = useState(false);
+  const [cursorOn, setCursorOn] = useState(false);
+  const [hovering, setHovering] = useState(false);
   useEffect(() => {
-    if (!act) return;
-    setRing(true); setLabel(true);
-    const a = window.setTimeout(() => setRing(false), 1400);
-    const b = window.setTimeout(() => setLabel(false), 3200);
-    return () => { clearTimeout(a); clearTimeout(b); };
+    if (!act) { setCursorOn(false); return; }
+    setRing(true); setLabel(true); setCursorOn(true);
+    const ms = act.dur ?? 520;
+    const a = window.setTimeout(() => setRing(false), ms + 900);
+    const b = window.setTimeout(() => setLabel(false), ms + 2400);
+    const c = window.setTimeout(() => setCursorOn(false), ms + 1600);
+    return () => { clearTimeout(a); clearTimeout(b); clearTimeout(c); };
   }, [act]);
   const here = act && act.tab === screen.active && !mine ? act : null;
   const clickish = !!here && ["click", "dblclick", "save", "check", "select"].includes(here.kind);
@@ -276,22 +338,63 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   const clicks = useRef({ t: 0, x: 0, y: 0, n: 1 });
   const moveAt = useRef<{ x: number; y: number } | null>(null);
   const moveTimer = useRef(0);
+  const takingClick = useRef(false);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (!mine) { if (control && open) { e.preventDefault(); takeOver(true); } return; }
+    const p = pt(e), c = clicks.current, now = performance.now();
+    if (annotating) {
+      e.preventDefault();
+      if (!jobId) return;
+      const id = ++inspectionId.current;
+      void api.browserInspect(jobId, p.x, p.y).then((r) => {
+        if (id !== inspectionId.current) return;
+        if (!r?.element) { toast("Select an element inside the page."); return; }
+        const el = r.element;
+        // Transparent text needs a backing colour to mask the original stream pixels.
+        const c = canvas.current;
+        const pixel = c?.getContext("2d")?.getImageData(
+          clamp(Math.round((el.box.x + 1) * c.width / screen.width), 0, c.width - 1),
+          clamp(Math.round((el.box.y + 1) * c.height / screen.height), 0, c.height - 1), 1, 1
+        ).data;
+        setBackdrop(pixel ? `rgb(${pixel[0]}, ${pixel[1]}, ${pixel[2]})` : "white");
+        setInspecting(el);
+        setAnnComment("");
+        setAnnEdits({
+          text: el.text,
+          color: el.styles.color,
+          backgroundColor: el.styles.backgroundColor,
+          opacity: el.styles.opacity || "1",
+          fontFamily: el.styles.fontFamily,
+          fontSize: el.styles.fontSize,
+        });
+      }).catch(() => toast.error("Could not inspect this element."));
+      return;
+    }
+    if (!mine) {
+      if (control && open) {
+        e.preventDefault();
+        takingClick.current = true;
+        takeOver(true);
+        keys.current?.focus({ preventScroll: true });
+        e.currentTarget.setPointerCapture(e.pointerId);
+        c.n = 1; c.t = now; c.x = p.x; c.y = p.y;
+        send({ type: "mouse", action: "down", ...p, button: BUTTONS[e.button] ?? "left", count: 1 });
+      }
+      return;
+    }
     e.preventDefault();
     keys.current?.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
-    const p = pt(e), c = clicks.current, now = performance.now();
     c.n = now - c.t < 450 && Math.abs(p.x - c.x) < 6 && Math.abs(p.y - c.y) < 6 ? Math.min(3, c.n + 1) : 1;
     c.t = now; c.x = p.x; c.y = p.y;
     send({ type: "mouse", action: "down", ...p, button: BUTTONS[e.button] ?? "left", count: c.n });
   };
   const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
-    if (!mine) return;
+    if (annotating || (!mine && !takingClick.current)) return;
+    takingClick.current = false;
     send({ type: "mouse", action: "up", ...pt(e), button: BUTTONS[e.button] ?? "left", count: clicks.current.n });
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!mine) return;
+    if (!mine || annotating) return;
     moveAt.current = pt(e);
     if (moveTimer.current) return;
     moveTimer.current = window.setTimeout(() => {
@@ -303,7 +406,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   // The wheel scrolls the page in the picture, not this app (a native listener: React's is passive).
   useEffect(() => {
     const el = screenEl.current;
-    if (!el || !mine) return;
+    if (!el || !mine || inspecting) return;
     let dx = 0, dy = 0, t = 0, at = { x: 0, y: 0 };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -313,7 +416,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => { el.removeEventListener("wheel", onWheel); clearTimeout(t); };
-  }, [mine, pt, send]);
+  }, [mine, pt, send, inspecting]);
   // Keys go as keys (the page sees keydown and keyup); what arrives only as text - a phone keyboard, an IME, dictation -
   // lands in the hidden field and goes as text.
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -343,12 +446,82 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   }, [mine]);
   const openAdmin = async () => {
     setOpening(true);
-    try { await api.openBrowser(jobId); }
+    try { await api.openBrowser(jobId, undefined, box.w && box.h ? { width: box.w, height: box.h } : undefined); }
     catch (e) { toast.error((e as Error).message); }
     finally { setOpening(false); }
   };
 
+  const captureToChat = async () => {
+    const c = canvas.current;
+    if (!c || capturing || !onAttachScreenshot) return;
+    setCapturing(true);
+    try {
+      const blob = await new Promise<Blob | null>((res) => c.toBlob(res, "image/png"));
+      if (!blob) throw new Error("Could not capture frame");
+      const fileObj = new File([blob], `browser-${Date.now()}.png`, { type: "image/png" });
+      const uploaded = await api.uploadFile(fileObj);
+      onAttachScreenshot(uploaded, URL.createObjectURL(blob));
+      toast.success("Screenshot added to chat");
+    } catch (e) {
+      toast.error((e as Error).message || "Could not capture screenshot");
+    } finally {
+      setCapturing(false);
+    }
+  };
+
+  const diffs: Annotation["edits"] = {};
+  if (inspecting) {
+    const original = { ...inspecting.styles, text: inspecting.text };
+    for (const key of Object.keys(annEdits) as (keyof typeof annEdits)[]) {
+      if (annEdits[key] !== original[key]) diffs[key] = annEdits[key];
+    }
+  }
+  const confirmAnnotation = () => {
+    if (!inspecting) return;
+    if (!annComment.trim() && !Object.keys(diffs).length) return;
+    setAnnotations((prev) => [
+      ...prev,
+      { id: Math.random().toString(36).slice(2), n: prev.length + 1, el: inspecting, comment: annComment.trim(), edits: diffs },
+    ]);
+    setInspecting(null);
+    setPropsOpen(false);
+    setAnnComment("");
+  };
+
+  const sendAllAnnotations = () => {
+    if (!annotations.length || !onSendAnnotations) return;
+    const lines = annotations.map((a) => {
+      const parts: string[] = [];
+      if (a.comment) parts.push(a.comment);
+      if (a.edits.text !== undefined) parts.push(`Text: "${a.el.text}" → "${a.edits.text}"`);
+      if (a.edits.color !== undefined) parts.push(`Text color: ${a.edits.color}`);
+      if (a.edits.backgroundColor !== undefined) parts.push(`Background: ${a.edits.backgroundColor}`);
+      if (a.edits.opacity !== undefined) parts.push(`Opacity: ${a.edits.opacity}`);
+      if (a.edits.fontSize !== undefined) parts.push(`Font size: ${a.edits.fontSize}`);
+      if (a.edits.fontFamily !== undefined) parts.push(`Font: ${a.edits.fontFamily}`);
+      return `${a.n}. [${a.el.selector}] ${parts.join(" | ")}`;
+    });
+    const urlLine = page.url ? `On ${page.url}:\n` : "";
+    onSendAnnotations(`${urlLine}${lines.join("\n")}`);
+    setAnnotations([]);
+    setAnnotating(false);
+    setInspecting(null);
+    setPropsOpen(false);
+  };
+
   const page = addr[screen.active] ?? { url: "", title: "" };
+  useEffect(() => {
+    setInspecting(null);
+    setPropsOpen(false);
+    return () => { inspectionId.current++; };
+  }, [jobId, page.url, screen.active, screen.width, screen.height, annotating, open]);
+  const selectionTop = (box.h - dh) / 2 + (inspecting?.box.y ?? 0) * fit;
+  const selectionBottom = selectionTop + (inspecting?.box.h ?? 0) * fit;
+  const popHeight = propsOpen ? 366 : 52;
+  const above = box.h - selectionBottom < popHeight + 16 && selectionTop > box.h - selectionBottom;
+  // Large containers can occupy the whole viewport. Keep the controls reachable.
+  const popOffset = clamp(above ? box.h - selectionTop + 8 : selectionBottom + 8,
+    8, Math.max(8, box.h - (propsOpen ? 200 : 64)));
   const busy = !mine && (run === "working" || run === "starting" || (running && open && run !== "closed"));
   const canSwitch = control && (mine || !running);
   const [typed, setTyped] = useState<string | null>(null); // the address bar while the person edits it
@@ -383,7 +556,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
       action={control ? <button type="button" className="btn sm" onClick={() => void openAdmin()} disabled={opening}><Icon.Window size={14} /> Open wp-admin</button> : undefined} />;
   }
 
-  if ((!jobId || (!open && !opening && run !== "starting" && known && available && link !== "gone")) && idleView) {
+  if ((!jobId || (!open && !opening && run !== "starting" && known && link === "live")) && idleView) {
     return <>{idleView}</>;
   }
 
@@ -391,32 +564,25 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
     <div className={cx("bp", mine && "bp-mine")}>
       {open && (
         <div className="bp-chrome">
-          <div className="bp-strip" aria-label="Browser tabs">
-            {list.map((t) => {
-              const on = t.id === screen.active;
-              return (
-                <div key={t.id} className={cx("bp-tab", on && "on")}>
-                  <button type="button" className="bp-tab-main" aria-pressed={on} disabled={!canSwitch && !on} title={tabTitle(t)}
-                    onClick={() => { if (!on && canSwitch) send({ type: "tab", tab: t.id }); }}>
-                    <span className={cx("bp-fav", t.id === "admin" && "wp")} aria-hidden="true">{t.id === "admin" ? "W" : <Icon.Globe size={11} />}</span>
-                    <span className="bp-tab-text">{tabTitle(t)}</span>
-                  </button>
-                  {list.length > 1 && control && (
-                    <button type="button" className="bp-tab-x" aria-label={`Close ${tabTitle(t)}`} onClick={() => asPerson({ type: "closetab", tab: t.id })}><Icon.Close size={12} /></button>
-                  )}
-                </div>
-              );
-            })}
-            {control && <Tip content="New tab"><button type="button" className="bp-newtab" aria-label="New tab" onClick={() => asPerson({ type: "newtab" })}><Icon.Plus size={14} /></button></Tip>}
-          </div>
-          <div className="bp-bar">
+          {!hideTabs && <BrowserTabs active={screen.active} tabs={list.map((t) => ({ id: t.id, title: tabTitle(t) }))}
+            locked={!canSwitch} onSelect={(tab) => send({ type: "tab", tab })}
+            onAdd={control ? () => asPerson({ type: "newtab" }) : undefined}
+            onClose={control ? (tab) => asPerson({ type: "closetab", tab }) : undefined}
+            onHide={() => setHideTabs(true)} />}
+          <div className="bp-topbar" role="toolbar" aria-label="Browser controls">
             <div className="bp-nav">
-              <Tip content="Back"><button type="button" className="ghost-icon sm" aria-label="Back" disabled={!control} onClick={() => asPerson({ type: "nav", action: "back" })}><Icon.ChevronLeft size={16} /></button></Tip>
-              <Tip content="Forward"><button type="button" className="ghost-icon sm" aria-label="Forward" disabled={!control} onClick={() => asPerson({ type: "nav", action: "forward" })}><Icon.ChevronRight size={16} /></button></Tip>
-              <Tip content="Reload"><button type="button" className="ghost-icon sm" aria-label="Reload" disabled={!control} onClick={() => asPerson({ type: "nav", action: "reload" })}><Icon.Retry size={14} /></button></Tip>
+              <Tip content="Back"><button type="button" className="ghost-icon xs" aria-label="Back" disabled={!control} onClick={() => asPerson({ type: "nav", action: "back" })}><Icon.NavBack size={14} /></button></Tip>
+              <Tip content="Forward"><button type="button" className="ghost-icon xs" aria-label="Forward" disabled={!control} onClick={() => asPerson({ type: "nav", action: "forward" })}><Lu.ArrowRight size={14} /></button></Tip>
+              <Tip content="Reload"><button type="button" className="ghost-icon xs" aria-label="Reload" disabled={!control} onClick={() => asPerson({ type: "nav", action: "reload" })}><Lu.RefreshCw size={13} /></button></Tip>
             </div>
+            <Tip content={annotating ? "Exit comment mode" : "Comment & edit element properties"}>
+              <button type="button" className={cx("ghost-icon xs bp-ann-btn", annotating && "on")} aria-pressed={annotating} aria-label="Comment on page"
+                onClick={() => { setAnnotating((v) => !v); setInspecting(null); setPropsOpen(false); }}>
+                <Icon.PickElement size={16} />
+              </button>
+            </Tip>
             <form className="bp-addr" onSubmit={(e) => { e.preventDefault(); if (typed && typed.trim()) asPerson({ type: "goto", url: typed.trim() }); setTyped(null); (document.activeElement as HTMLElement | null)?.blur(); }}>
-              <Icon.Lock size={12} />
+              <Icon.Lock size={11} />
               <input className="mono" aria-label="Address" spellCheck={false} readOnly={!control}
                 value={typed ?? page.url} placeholder="Loading…"
                 onFocus={(e) => { if (control) { setTyped(page.url); requestAnimationFrame(() => e.target.select()); } }}
@@ -424,6 +590,24 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
                 onKeyDown={(e) => { if (e.key === "Escape") { setTyped(null); e.currentTarget.blur(); } }} />
             </form>
             {screen.device !== "desktop" && <span className="bp-device mono">{screen.width}×{screen.height}</span>}
+            <div className="bp-nav">
+              {onAttachScreenshot && (
+                <Tip content="Add screenshot to chat">
+                  <button type="button" className="ghost-icon xs" aria-label="Add screenshot to chat" disabled={!framed || capturing} onClick={() => void captureToChat()}>
+                    <Icon.Image size={14} />
+                  </button>
+                </Tip>
+              )}
+              <Menu>
+                <MenuTrigger render={<button type="button" className="ghost-icon xs" aria-label="Browser options" />}><Icon.More size={14} /></MenuTrigger>
+                <MenuContent align="end" sideOffset={4}>
+                  <MenuItem onSelect={() => setHideTabs(!hideTabs)}><Icon.Window size={14} />{hideTabs ? "Show tabs" : "Hide tabs"}</MenuItem>
+                  {control && <MenuItem onSelect={() => asPerson({ type: "newtab" })}><Icon.Plus size={14} />New tab</MenuItem>}
+                  {page.url && <MenuItem onSelect={() => { void navigator.clipboard?.writeText(page.url); toast("Address copied"); }}><Icon.Copy size={14} />Copy page address</MenuItem>}
+                  {page.url && <MenuItem onSelect={() => window.open(page.url, "_blank", "noopener")}><Icon.External size={14} />Open in new tab</MenuItem>}
+                </MenuContent>
+              </Menu>
+            </div>
           </div>
         </div>
       )}
@@ -435,7 +619,8 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
       )}
 
       <div className="bp-stage" ref={stage}>
-        <div ref={screenEl} className={cx("bp-screen", mine && "is-mine", !mine && control && open && "can-take")} hidden={!open} style={{ width: dw, height: dh }}
+        <div ref={screenEl} className={cx("bp-screen", annotating && "picking", mine && "is-mine", !mine && control && open && "can-take")} hidden={!open} style={{ width: dw, height: dh }}
+          onPointerEnter={() => setHovering(true)} onPointerLeave={() => setHovering(false)}
           onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerMove={onPointerMove}
           onContextMenu={(e) => { if (mine) e.preventDefault(); }}>
           <canvas ref={canvas} role="img" aria-label={`Live view: ${page.title || "the assistant's browser"}`} />
@@ -445,32 +630,117 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
               onPaste={(e) => { const t = e.clipboardData.getData("text/plain"); e.preventDefault(); if (t) send({ type: "text", text: t.slice(0, 2000) }); }} />
           )}
           {ringBox && <div className={cx("bp-ring", ring && "on")} style={ringBox} />}
-          {here && clickish && <span key={here.n} className="bp-ripple" style={{ left: cx0, top: cy0 }} aria-hidden="true" />}
-          <div ref={cursorEl} className={cx("bp-cursor", (here || (busy && act)) && !mine && "on", cx0 > dw - 190 && "flip")} aria-hidden="true">
+          {here && clickish && <span key={here.n} className="bp-ripple" style={{ left: cx0, top: cy0, animationDelay: `${here.dur ?? 520}ms` }} aria-hidden="true" />}
+          <div ref={cursorEl} className={cx("bp-cursor", here && cursorOn && !hovering && !mine && "on", cx0 > dw - 190 && "flip")} aria-hidden="true">
             <svg width="20" height="24" viewBox="0 0 18 22"><path d="M2 1.6v17.1l4.5-4.3 3.1 6.5 3-1.4-3.1-6.4h6.3z" fill="#16181b" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg>
             {here?.label && <span className={cx("bp-label", label && "on")}>Livecrafts · {here.label}</span>}
           </div>
           {open && !framed && <div className="bp-wait" role="status"><span className="spin" /> Loading the page…</div>}
+          {annotations.map((a) => (
+            <div key={a.id} className="bp-pin-box" style={{ left: a.el.box.x * fit, top: a.el.box.y * fit, width: Math.max(12, a.el.box.w * fit), height: Math.max(12, a.el.box.h * fit) }}>
+              <span className="bp-pin-num">{a.n}</span>
+            </div>
+          ))}
+          {inspecting && Object.keys(diffs).length > 0 && (
+            <div className="bp-local-proof" style={{ left: inspecting.box.x * fit, top: inspecting.box.y * fit,
+              width: inspecting.box.w * fit, height: inspecting.box.h * fit, backgroundColor: backdrop }}>
+              <div style={{ transform: `scale(${fit})`, width: inspecting.box.w, minHeight: inspecting.box.h,
+                color: annEdits.color, backgroundColor: annEdits.backgroundColor, opacity: annEdits.opacity,
+                fontFamily: annEdits.fontFamily, fontWeight: inspecting.styles.fontWeight, fontSize: annEdits.fontSize }}>
+                {annEdits.text}
+              </div>
+            </div>
+          )}
+          {inspecting && (
+            <div className="bp-inspect-box" style={{ left: inspecting.box.x * fit, top: inspecting.box.y * fit, width: Math.max(12, inspecting.box.w * fit), height: Math.max(12, inspecting.box.h * fit) }}>
+              <span className="bp-pin-num">+</span>
+            </div>
+          )}
         </div>
+        {inspecting && (
+          <div
+            className={cx("bp-annotate-pop", propsOpen && "expanded")}
+            style={{
+              left: clamp((box.w - dw) / 2 + inspecting.box.x * fit, 12, Math.max(12, box.w - (propsOpen ? 352 : 312))),
+              top: above ? undefined : popOffset,
+              bottom: above ? popOffset : undefined,
+              maxHeight: box.h - popOffset - 8,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="bp-ann-head">
+              <button type="button" className={cx("ghost-icon xs", propsOpen && "on")} title="Edit element properties" aria-label="Edit element properties" onClick={() => setPropsOpen((v) => !v)}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></svg>
+              </button>
+              <input
+                className="bp-ann-input"
+                autoFocus
+                value={annComment}
+                onChange={(e) => setAnnComment(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); confirmAnnotation(); } else if (e.key === "Escape") { setInspecting(null); setPropsOpen(false); } }}
+                placeholder={propsOpen ? "Describe these changes…" : "Add a comment…"}
+              />
+              {!propsOpen && (
+                <button type="button" className="bp-ann-ok" aria-label="Confirm comment" onClick={confirmAnnotation}><Icon.Check size={13} /></button>
+              )}
+            </div>
+            {propsOpen && (
+              <div className="bp-ann-props">
+                <div className="bp-ann-tag mono">&lt;{inspecting.tag}&gt; · Local preview</div>
+                <label className="bp-prop-row"><span>Text</span><input className="input sm" value={annEdits.text} onChange={(e) => setAnnEdits((p) => ({ ...p, text: e.target.value }))} /></label>
+                <label className="bp-prop-row"><span>Text color</span><span className="bp-color-wrap"><input type="color" value={toHexColor(annEdits.color)} onChange={(e) => setAnnEdits((p) => ({ ...p, color: e.target.value }))} /><input className="input sm mono" value={annEdits.color} onChange={(e) => setAnnEdits((p) => ({ ...p, color: e.target.value }))} /></span></label>
+                <label className="bp-prop-row"><span>Background</span><span className="bp-color-wrap"><input type="color" value={toHexColor(annEdits.backgroundColor)} onChange={(e) => setAnnEdits((p) => ({ ...p, backgroundColor: e.target.value }))} /><input className="input sm mono" value={annEdits.backgroundColor} onChange={(e) => setAnnEdits((p) => ({ ...p, backgroundColor: e.target.value }))} /></span></label>
+                <label className="bp-prop-row"><span>Opacity</span><input className="input sm mono" value={annEdits.opacity} onChange={(e) => setAnnEdits((p) => ({ ...p, opacity: e.target.value }))} /></label>
+                <label className="bp-prop-row"><span>Font</span><input className="input sm" value={annEdits.fontFamily} onChange={(e) => setAnnEdits((p) => ({ ...p, fontFamily: e.target.value }))} /></label>
+                <label className="bp-prop-row"><span>Font size</span><input className="input sm mono" value={annEdits.fontSize} onChange={(e) => setAnnEdits((p) => ({ ...p, fontSize: e.target.value }))} /></label>
+                <div className="bp-ann-foot">
+                  <button type="button" className="btn sm ghost" onClick={() => { setInspecting(null); setPropsOpen(false); }}>Cancel</button>
+                  <button type="button" className="bp-ann-ok" aria-label="Confirm changes" onClick={confirmAnnotation}><Icon.Check size={13} /></button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {(offline || link === "lost" || (open && link === "gone") || page.url.startsWith("chrome-error:")) &&
+          <ConnectionNotice detail={offline ? "Check your internet connection." : link === "lost" ? "Reconnecting to the browser…" : "The page is unavailable."}
+            retry={() => page.url.startsWith("chrome-error:") && control ? asPerson({ type: "nav", action: "reload" }) : setAttempt(n => n + 1)} />}
         {empty && <div className="bp-empty">{empty}</div>}
-      </div>
 
-      {open && (
-        <div className="bp-foot" role="status">
-          <span className={cx("bp-live", link === "lost" && "lost")}><span className="bp-live-dot" />{link === "lost" ? "Reconnecting…" : <>Live{lag !== null && <> · <span className="num">{lag}</span> ms</>}</>}</span>
-          <span className="bp-sep" />
-          <span className={cx("bp-who", mine ? "mine" : busy ? "busy" : waiting ? "wait" : "")}>
-            {mine ? "You have control · the assistant is paused" : waiting ? "Waiting for your answer in the chat" : busy ? (here && label ? here.label : "The assistant is working") : "Idle"}
-          </span>
-          <span className="grow" />
-          {control && (mine
-            ? <Tip content="The assistant reads the page as you left it, then carries on."><button type="button" className="btn sm primary" onClick={() => takeOver(false)}><Icon.Check size={14} /> Return to agent</button></Tip>
-            : <>
-                <span className="bp-hint">Click anywhere in the page to take control</span>
-                <button ref={takeBtn} type="button" className="btn sm" onClick={() => takeOver(true)}><Icon.Cursor size={14} /> Take control</button>
-              </>)}
-        </div>
-      )}
+        {open && annotating && (
+          <div className="bp-pill bp-ann-bar" role="status">
+            <span className="bp-live"><Icon.Cursor size={12} /> Annotating{annotations.length > 0 && <span className="num"> · {annotations.length}</span>}</span>
+            {annotations.length > 0 && (
+              <>
+                <span className="bp-sep" />
+                <button type="button" className="ghost-icon xs" title="Clear annotations" aria-label="Clear annotations" onClick={() => setAnnotations([])}><Icon.Trash size={13} /></button>
+                <button type="button" className="btn xs primary bp-ctrl-btn" onClick={sendAllAnnotations}>Send</button>
+              </>
+            )}
+            <button type="button" className="ghost-icon xs" title="Exit annotate mode" aria-label="Exit annotate mode" onClick={() => { setAnnotating(false); setInspecting(null); setPropsOpen(false); }}><Icon.Close size={13} /></button>
+          </div>
+        )}
+
+        {open && !annotating && (
+          <div className="bp-pill" role="status">
+            <span className={cx("bp-live", link === "lost" && "lost")}>
+              <span className="bp-live-dot" />
+              {link === "lost" ? "Reconnecting…" : <>Live{lag !== null && <> · <span className="num">{lag}</span>ms</>}</>}
+            </span>
+            <span className="bp-sep" />
+            <span className={cx("bp-who", mine ? "mine" : signedOut ? "warn" : busy ? "busy" : waiting ? "wait" : "")}>
+              {mine ? "You have control" : signedOut ? "Sign-in needed" : waiting ? "Waiting in chat" : busy ? (here && label ? here.label : "Working…") : "Idle"}
+            </span>
+            {control && (
+              <>
+                <span className="bp-sep" />
+                {mine
+                  ? <Tip content="The assistant reads the page as you left it, then carries on."><button type="button" className="btn xs primary bp-ctrl-btn" onClick={() => takeOver(false)}><Icon.Check size={12} /> Return to agent</button></Tip>
+                  : <button ref={takeBtn} type="button" className="btn xs bp-ctrl-btn" onClick={() => takeOver(true)}><Icon.Cursor size={12} /> Take control</button>}
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

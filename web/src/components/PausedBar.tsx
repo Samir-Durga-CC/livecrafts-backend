@@ -5,19 +5,14 @@ export type PauseKind = "note" | "edit";
 /** Shown above the message box while a chat is paused: continue as is, or say something first. */
 export function PausedBar({ kind, onKind, onContinue, busy }: { kind: PauseKind; onKind: (k: PauseKind) => void; onContinue: () => void; busy?: boolean }) {
   return (
-    <div className="paused-bar" role="status">
-      <div className="pb-top">
-        <span className="pb-badge" aria-hidden="true"><Icon.Pause size={12} /></span>
-        <span className="pb-title">Paused</span>
-      </div>
-      <p className="pb-hint">Everything finished so far is kept. Continue where it stopped, or type below first: add a note to this request, or correct it.</p>
-      <div className="pb-actions">
-        <button className="pb-btn primary" onClick={onContinue} disabled={busy}><Icon.Play size={12} /> Continue</button>
-        <div className="pb-kind" role="radiogroup" aria-label="What your message is">
-          <button role="radio" aria-checked={kind === "note"} className={kind === "note" ? "pb-btn on" : "pb-btn"} onClick={() => onKind("note")} title="Extra instruction - the same request continues">Add a note</button>
-          <button role="radio" aria-checked={kind === "edit"} className={kind === "edit" ? "pb-btn on" : "pb-btn"} onClick={() => onKind("edit")} title="Replace what you asked for - changes already made that conflict are reverted">Correct my request</button>
-        </div>
-      </div>
+    <div className="pause-strip">
+      <span role="status">Paused</span>
+      <select aria-label="Message type" value={kind} onChange={e => onKind(e.target.value as PauseKind)}>
+        <option value="note">Add a note</option>
+        <option value="edit">Correct my request</option>
+      </select>
+      <button type="button" onClick={onContinue} disabled={busy}><Icon.Play size={12} /> Resume</button>
+      {kind === "edit" && <small>Sending replaces your request and reverts conflicting changes.</small>}
     </div>
   );
 }
@@ -32,7 +27,7 @@ export function InterruptedBar({ failed, error, onContinue }: { failed: boolean;
       </div>
       <p className="pb-hint">{failed ? (error ? error.slice(0, 160) : "Something went wrong.") : "The server restarted while I was working."} Everything finished so far is kept.</p>
       <div className="pb-actions">
-        <button className="pb-btn primary" onClick={onContinue}><Icon.Play size={12} /> Continue</button>
+        <button className="pb-btn primary" onClick={onContinue}><Icon.Play size={12} /> Resume</button>
       </div>
     </div>
   );

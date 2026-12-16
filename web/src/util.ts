@@ -19,8 +19,22 @@ export const prefs = {
 
 // chats started from the task board before 2026-12-15 were titled by the board's context line, not the request
 const BOARD_CONTEXT = /^This request comes from the Livecrafts task board/i;
-export const titleOf = (j: JobSummary, titles: Record<string, string>) =>
-  titles[j.id] ?? (j.title && !BOARD_CONTEXT.test(j.title) ? j.title : undefined) ?? (j.prompt.split("Comments on elements of the page")[0]?.split("\n")[0]?.trim() || "New chat");
+export function titleOf(j: JobSummary, titles: Record<string, string>) {
+  if (titles[j.id]?.trim()) return titles[j.id];
+  if (j.origin?.title) return j.origin.title;
+  const fallback = j.title && !BOARD_CONTEXT.test(j.title) ? j.title : "New chat";
+  const prompt = j.prompt.split("Comments on elements of the page")[0]
+    .replace(/\[(?:Attached|Page)[^\]]*\]/gi, " ")
+    .split("\n").filter((line) => !BOARD_CONTEXT.test(line)).join(" ")
+    .replace(/\s+/g, " ").trim();
+  const request = prompt
+    .replace(/^(?:hello|hey|hi|okay|ok)\b[,.!\s]*/i, "")
+    .replace(/^(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?/i, "")
+    .split(/(?<=[.!?])\s/)[0].trim();
+  if (!request || /^(?:test|testing|thanks|thank you)[.! ]*$/i.test(request)) return fallback;
+  const title = request.length > 120 ? request.slice(0, 120).replace(/\s+\S*$/, "") + "…" : request;
+  return title.charAt(0).toUpperCase() + title.slice(1);
+}
 
 // ---------------------------------------------------------------- history grouping: Pinned / Today / Yesterday / Previous 7 days / Older
 export interface JobGroup { label: string; jobs: JobSummary[] }

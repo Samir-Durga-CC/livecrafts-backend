@@ -6,6 +6,8 @@ const svg = (paths: ReactNode, { size = 18, className }: P) => (
 );
 
 export const Icon = {
+  NavBack: (p: P) => svg(<path d="M20 12H4m7-7-7 7 7 7" />, p),
+  PickElement: (p: P) => svg(<path d="M8 4H6a2 2 0 0 0-2 2v2m12-4h2a2 2 0 0 1 2 2v2M4 16v2a2 2 0 0 0 2 2h2m2-10 11 4-5 2-2 5z" />, p),
   Search: (p: P) => svg(<><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></>, p),
   Sidebar: (p: P) => svg(<><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></>, p),
   Plus: (p: P) => svg(<path d="M12 5v14M5 12h14" />, p),
@@ -100,6 +102,9 @@ const lu = (paths: ReactNode, { size = 18, className }: P) => (
   <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths}</svg>
 );
 export const Lu = {
+  FolderOpen: (p: P) => lu(<><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h6a2 2 0 0 1 2 2v1" /><path d="M3 18.5 5.7 11H22l-2.6 7.6A2 2 0 0 1 17.5 20H5a2 2 0 0 1-2-1.5Z" /></>, p),
+  Compose: (p: P) => lu(<><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7" /><path d="m10 11 8-8a2.12 2.12 0 0 1 3 3l-8 8-4 1z" /></>, p),
+  Sliders: (p: P) => lu(<><path d="M3 7h4m5 0h9M3 17h9m5 0h4" /><circle cx="9.5" cy="7" r="2.5" /><circle cx="14.5" cy="17" r="2.5" /></>, p),
   House: (p: P) => lu(<><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></>, p),
   Monitor: (p: P) => lu(<><rect width="20" height="14" x="2" y="3" rx="2" /><path d="M8 21h8M12 17v4" /></>, p),
   Layers: (p: P) => lu(<><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></>, p),
