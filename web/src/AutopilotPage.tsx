@@ -237,8 +237,11 @@ const inWords = (iso: string) => {
 };
 /** "6d 14h" / "3h 20m" / "12m" until a time: the routine's countdown. */
 const countdown = (iso: string) => {
-  const m = Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 60_000));
-  if (m < 60) return `${Math.max(1, m)}m`;
+  const ms = Date.parse(iso) - Date.now();
+  if (ms <= 0) return "now";
+  if (ms < 60_000) return `${Math.ceil(ms / 1000)}s`;
+  const m = Math.round(ms / 60_000);
+  if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return h < 48 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
 };
@@ -297,8 +300,10 @@ export default function AutopilotPage() {
 
   useEffect(() => { void load(); }, [load]);
   const running = !!data?.recent.some((t) => t.runs.some(live) || t.preflight?.status === "checking");
-  // every 4 s while a run is going (the live panel follows it), every 15 s otherwise
-  usePoll(() => { if (!modalOpen && !jiraOpen) void load(); }, running ? 4_000 : 15_000, [modalOpen, jiraOpen, running]);
+  // a routine due within 2 minutes (or already due): follow it closely so its run shows the moment it starts
+  const dueSoon = !!data?.routines.some((r) => r.active && Date.parse(r.nextRunAt) - Date.now() < 120_000);
+  // every 4 s while a run is going or about to (the live panel follows it), every 15 s otherwise
+  usePoll(() => { if (!modalOpen && !jiraOpen) void load(); }, running || dueSoon ? 4_000 : 15_000, [modalOpen, jiraOpen, running, dueSoon]);
 
   const siteMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   const siteName = (id: string) => siteMap.get(id)?.name ?? id;
@@ -376,7 +381,7 @@ export default function AutopilotPage() {
                           </span>
                           <span className="rt-card-meta">
                             <span><Lu.CalendarClock size={13} />{formatSchedule(r)}</span>
-                            {r.active && <span className="num"><Lu.Clock size={13} />in {countdown(r.nextRunAt)}</span>}
+                            {r.active && <span className="num"><Lu.Clock size={13} />{Date.parse(r.nextRunAt) <= Date.now() ? "starting" : `in ${countdown(r.nextRunAt)}`}</span>}
                           </span>
                           {runs.length > 0 && <span className={cx("rt-card-bar", state)} aria-hidden="true">{runs.map((x) => <span key={x.siteId} className={x.state} />)}</span>}
                           {runs.length > 0 && <span className="rt-card-foot num">{done} of {runs.length} site{runs.length === 1 ? "" : "s"} done</span>}
@@ -509,7 +514,8 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
   const going = runs.filter(live);
   const pre = task?.preflight;
   const checking = pre?.status === "checking";
-  useTick(going.length > 0 || checking);
+  // the countdown ticks by the second in its last minute
+  useTick(going.length > 0 || checking || (r.active && Date.parse(r.nextRunAt) - Date.now() < 120_000));
   const lastDone = [...runs].filter((x) => x.finishedAt).sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0];
   const focus = runs.find((x) => x.siteId === selectedSiteId) ?? runs.find((x) => x.state === "running") ?? going[0] ?? lastDone ?? runs[0];
   const count = (st: RunState) => runs.filter((x) => x.state === st).length;
@@ -540,7 +546,9 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
         </div>
         <div className="rt-next" aria-label="Next run">
           {going.length ? <><small>Running now</small><b className="num">{overall}%</b><span className="num">{going.length} of {runs.length} site{runs.length === 1 ? "" : "s"} going</span></>
-            : r.active ? <><small>Next run in</small><b className="num">{countdown(r.nextRunAt)}</b><span>{exactly(r.nextRunAt)}</span></>
+            : r.active ? (Date.parse(r.nextRunAt) <= Date.now()
+              ? <><small>Scheduled for {exactly(r.nextRunAt)}</small><b className="rt-starting"><span className="spin xs" aria-hidden="true" />Starting</b><span>within a few seconds</span></>
+              : <><small>Next run in</small><b className="num">{countdown(r.nextRunAt)}</b><span>{exactly(r.nextRunAt)}</span></>)
             : <><small>Next run</small><b>Paused</b><span>Resume the schedule to run it again</span></>}
         </div>
         <div className="rt-acts">

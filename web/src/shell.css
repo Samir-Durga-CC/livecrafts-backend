@@ -957,3 +957,4 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 .run-found-st.run { color: var(--info); }
 .run-found-st.warn { color: var(--warning); }
 .run-found-row.left .run-found-title, .run-found-row.skipped .run-found-title { color: var(--fg-3); }
+.rt-starting { display: inline-flex; align-items: center; gap: 8px; color: var(--info); font-size: 20px; }

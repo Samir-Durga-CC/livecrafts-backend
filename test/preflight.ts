@@ -106,6 +106,18 @@ const routine = (ap: InstanceType<typeof Autopilot>) => ap.create({ kinds: ["hea
   board.stop(after.id);
 }
 ok(made === 0, "no session was made while checking or after a skip");
+{
+  // staging runs two server processes on one data folder: a due routine starts once, not twice
+  const dir = path.join(data, "ap-two");
+  const one = new Autopilot(dir, { testModel: modelOk, openBrowser: browserBad, sleep: noWait });
+  const two = new Autopilot(dir, { testModel: modelOk, openBrowser: browserBad, sleep: noWait });
+  const r = routine(one);
+  const later = new Date(Date.parse(r.nextRunAt) + 1000);
+  const ran = [...one.tick(later), ...two.tick(later)];
+  ok(ran.length === 1, "two processes, one due routine: it runs once");
+  await Promise.all([...one.checking.values(), ...two.checking.values()]);
+  ok(one.tick(later).length === 0 && two.tick(later).length === 0, "and not again at the same time");
+}
 
 fs.rmSync(data, { recursive: true, force: true });
 console.log(failed ? `\n${failed} FAILED` : "\nall preflight checks passed"); process.exit(failed ? 1 : 0);

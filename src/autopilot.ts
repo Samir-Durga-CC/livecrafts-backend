@@ -10,6 +10,7 @@
  *              everything else still asks. Content, layout and settings are never "safe".
  * A run that fails or cannot fix becomes an escalation record (what, where, evidence, what was tried, next step).
  */
+import fs from "node:fs";
 import path from "node:path";
 import { board, statusOf, type BoardTask } from "./board.js";
 import { config } from "./config.js";
@@ -137,7 +138,27 @@ export class Autopilot {
   private timer?: NodeJS.Timeout;
   /** Preflights still running, by task id (tests wait on these). */
   readonly checking = new Map<string, Promise<PreflightResult | undefined>>();
-  constructor(dir = path.join(config.dataDir, "autopilot"), private checks: PreflightDeps = realChecks) { this.store = new JsonStore<Routine>(dir); }
+  private claims: string;
+  constructor(dir = path.join(config.dataDir, "autopilot"), private checks: PreflightDeps = realChecks) {
+    this.store = new JsonStore<Routine>(dir);
+    this.claims = path.join(dir, ".claims");
+  }
+
+  /**
+   * One scheduled run per routine and due time, even when two server processes share the data folder (staging runs
+   * two): the process that creates the claim file first runs it, the other skips. Old claims are tidied away.
+   */
+  private claim(r: Routine): boolean {
+    try {
+      fs.mkdirSync(this.claims, { recursive: true });
+      fs.closeSync(fs.openSync(path.join(this.claims, `${r.id}-${Date.parse(r.nextRunAt)}`), "wx"));
+    } catch { return false; }
+    try {
+      const old = Date.now() - 7 * 24 * 3_600_000;
+      for (const f of fs.readdirSync(this.claims)) if (Number(f.split("-").pop()) < old) fs.rmSync(path.join(this.claims, f), { force: true });
+    } catch { /* tidy next time */ }
+    return true;
+  }
 
   list() { return this.store.list().sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
   get(id: string) { return this.store.get(id); }
@@ -245,11 +266,13 @@ export class Autopilot {
     const ran: string[] = [];
     for (const r of this.list()) {
       if (!r.active || new Date(r.nextRunAt) > now) continue;
+      if (!this.claim(r)) continue; // the other server process has it
       try { this.run(r.id); ran.push(r.id); } catch { this.store.put({ ...r, nextRunAt: nextRun(r, now).toISOString() }); }
     }
     return ran;
   }
-  attach() { if (!this.timer) { this.timer = setInterval(() => { try { this.tick(); } catch { /* next minute */ } }, 60_000); this.timer.unref?.(); } }
+  /** Checks every 5 s (reading a few small files), so a routine starts within seconds of its time, not up to a minute late. */
+  attach(everyMs = 5_000) { if (!this.timer) { this.timer = setInterval(() => { try { this.tick(); } catch { /* next check */ } }, everyMs); this.timer.unref?.(); } }
 }
 export const autopilot = new Autopilot();
 
