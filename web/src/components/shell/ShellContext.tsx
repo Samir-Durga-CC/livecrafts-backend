@@ -4,7 +4,7 @@ import { ApiError, api, getToken, setToken } from "../../api";
 import type { AccountInfo, AutopilotState, JobSummary, Project, Site } from "../../types";
 import type { SpeedRunSummary } from "../../speed";
 import { prefs, titleOf } from "../../util";
-import { navigate } from "../../router";
+import { navigate, runHref } from "../../router";
 import { isSiteMuted, notify } from "../../notify";
 import { confirmAction, toast } from "../ui";
 
@@ -180,11 +180,20 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       if (looking) continue;
       const name = titles[j.id] || j.prompt.split("\n")[0].slice(0, 60) || "A session";
       const url = j.siteId ? `/?site=${encodeURIComponent(j.siteId)}&job=${encodeURIComponent(j.id)}` : `/?job=${encodeURIComponent(j.id)}`;
+      // an Automation run says which website and which routine, and opens its run page
+      if (j.origin?.kind === "automation") {
+        const site = sites.find((x) => x.id === j.siteId)?.name ?? "a website";
+        const at = runHref(j.origin.taskId, j.siteId);
+        if (j.status === "completed") notify({ key: `job:${j.id}:completed`, siteId: j.siteId || undefined, section: "autopilot", title: `Scheduled task completed for ${site}`, body: j.origin.title, url: at, tone: "ok" });
+        else if (j.status === "failed") notify({ key: `job:${j.id}:failed`, siteId: j.siteId || undefined, section: "autopilot", title: `Scheduled task failed on ${site}`, body: j.origin.title, url: at, tone: "error" });
+        else if (j.status === "waiting_approval") notify({ key: `job:${j.id}:waiting_approval`, siteId: j.siteId || undefined, section: "autopilot", title: `${site} needs your review`, body: j.origin.title, url: at, tone: "warn" });
+        continue;
+      }
       if (j.status === "completed") notify({ key: `job:${j.id}:completed`, siteId: j.siteId || undefined, section: "chat", title: "Session finished", body: name, url, tone: "ok" });
       else if (j.status === "failed") notify({ key: `job:${j.id}:failed`, siteId: j.siteId || undefined, section: "chat", title: "Session stopped with a problem", body: name, url, tone: "error" });
       else if (j.status === "waiting_approval") notify({ key: `job:${j.id}:waiting_approval`, siteId: j.siteId || undefined, section: "chat", title: "Livecrafts needs your OK", body: name, url, tone: "warn" });
     }
-  }, [jobs, loaded, titles]);
+  }, [jobs, loaded, titles, sites]);
 
   const seenTasks = useRef<Map<string, string> | null>(null);
   useEffect(() => {
@@ -198,9 +207,9 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       if (was === t.status) continue;
       if (t.runs.length > 0 && t.runs.every((r) => isSiteMuted(r.siteId))) continue;
       if (t.status === "active") {
-        notify({ key: `rtn:${t.id}:active`, section: "autopilot", title: "Routine started", body: t.title, url: "/autopilot" });
+        notify({ key: `rtn:${t.id}:active`, section: "autopilot", title: "Routine started", body: t.title, url: runHref(t.id) });
       } else if (t.status === "review") {
-        notify({ key: `rtn:${t.id}:review`, section: "autopilot", title: "Routine needs your review", body: t.title, url: "/autopilot", tone: "warn" });
+        notify({ key: `rtn:${t.id}:review`, section: "autopilot", title: "Routine needs your review", body: t.title, url: runHref(t.id), tone: "warn" });
       } else if (t.status === "done") {
         const failed = t.runs.filter((r) => r.state === "failed" && !isSiteMuted(r.siteId)).length;
         notify({
@@ -208,7 +217,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
           section: "autopilot",
           title: failed ? "Routine finished with issues" : "Routine finished",
           body: failed ? `${t.title} · ${failed} site${failed === 1 ? "" : "s"} failed` : t.title,
-          url: "/autopilot",
+          url: runHref(t.id),
           tone: failed ? "error" : "ok",
         });
       }

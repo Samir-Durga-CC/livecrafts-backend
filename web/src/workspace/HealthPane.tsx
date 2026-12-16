@@ -141,7 +141,9 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
   const runAsks = run?.status === "waiting_approval";
   const busy = chatBusy || runLive || runAsks;
   const act = runLive ? run!.activity : null;
-  const pluginTool = act && /(^|_)(update|rollback|install|activate|deactivate)_plugin$/.test(act.tool.replace(/^livecraft_/, "")) ? act : null;
+  // update_plugin (one, named in detail) or update_plugins (several at once: no single name, the whole list is updating)
+  const pluginTool = act && /(^|_)(update|rollback|install|activate|deactivate)_plugins?$/.test(act.tool.replace(/^livecraft_/, "")) ? act : null;
+  const allPlugins = !!pluginTool && /_plugins$/.test(pluginTool.tool);
   const runPlan = run?.plan?.items ?? [];
   const runStep = runPlan.findIndex((i) => i.status === "in_progress");
   // when the run finishes a tool that changes plugins or speed, read them again so this page shows the new state
@@ -297,6 +299,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
         <div className="hp-sec-head">
           <h3 id="hp-plugins">Plugins</h3>
           {d.plugins && <span className="hp-sub">WordPress {d.plugins.wp}, PHP {d.plugins.php}</span>}
+          {pluginTool && <Badge tone="info"><span className="spin" />Automation is updating{pluginTool.detail ? ` ${pluginTool.detail.split("/")[0]}` : " plugins"}</Badge>}
           <span className="grow" />
           {old.length > 1 && <button type="button" className="btn sm" disabled={busy} onClick={() => { const s = suggestions.find((x) => x.key === "plugins"); if (s) onAsk(s.prompt); }}>Update all safely</button>}
         </div>
@@ -311,7 +314,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
                 <span role="cell" className="mono num">{p.version} → {p.update!.version}</span>
                 <span role="cell">{p.update!.compatible ? <Badge tone="outline">Compatible</Badge> : <Badge tone="warning"><Icon.Alert size={12} />Not marked compatible</Badge>}</span>
                 <span role="cell" className="hp-act">
-                  {pluginTool && (pluginTool.detail === p.plugin || pluginTool.detail === p.plugin.split("/")[0] || pluginTool.detail === p.name)
+                  {pluginTool && (allPlugins || pluginTool.detail === p.plugin || pluginTool.detail === p.plugin.split("/")[0] || pluginTool.detail === p.name)
                     ? <Badge tone="info"><span className="spin" />Updating</Badge>
                     : updatable(p) && d.plugins!.canModify
                     ? <button type="button" className="btn sm" disabled={!!updating} onClick={() => void updateOne(p)}>{updating === p.plugin ? <><span className="spin" />Updating</> : "Update"}</button>

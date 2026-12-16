@@ -7,6 +7,7 @@ import { doingLabel } from "./Messages";
 import { TaskCard, elapsed, useTick } from "./TaskCard";
 import { ago } from "../util";
 import { Badge, EmptyState, MiniMeter, SidePanel, toast, usePoll } from "./ui";
+import { useShell } from "./shell/ShellContext";
 
 const ENDED: Record<string, { label: string; tone: "success" | "danger" | "warning" | "default" }> = {
   completed: { label: "Done", tone: "success" }, failed: { label: "Failed", tone: "danger" },
@@ -31,7 +32,12 @@ export function BackgroundPanel({ initial, titles, currentJobId, onOpen, onClose
   const [stopping, setStopping] = useState<Record<string, boolean>>({});
   usePoll(() => { api.backgroundTasks().then(setData).catch(() => {}); }, 2000);
   useTick(true);
-  const name = (j: JobSummary) => titles[j.id] || (j.prompt.length > 60 ? j.prompt.slice(0, 59) + "…" : j.prompt);
+  const shell = useShell();
+  const siteName = (id: string) => shell.sites.find((x) => x.id === id)?.name ?? "";
+  // an Automation run is named by its website first (every site of a routine shares the routine's name)
+  const name = (j: JobSummary) => j.origin
+    ? `${siteName(j.siteId) || "Website"} · ${j.origin.title}`
+    : titles[j.id] || (j.prompt.length > 60 ? j.prompt.slice(0, 59) + "…" : j.prompt);
   const stop = async (id: string) => {
     setStopping((s) => ({ ...s, [id]: true }));
     try { await api.stop(id); toast("Stopping after the current step"); }
@@ -56,7 +62,7 @@ export function BackgroundPanel({ initial, titles, currentJobId, onOpen, onClose
             return (
               <article key={j.id} className="bgp-job" aria-label={name(j)}>
                 <div className="bgp-head">
-                  <span className="bgp-title" title={j.prompt}>{name(j)}</span>
+                  <span className="bgp-title" title={j.origin ? j.origin.title : j.prompt}>{j.origin && <Badge tone="outline">Automation</Badge>}{name(j)}</span>
                   {j.id === currentJobId && <Badge tone="outline">This chat</Badge>}
                   {waiting ? <Badge tone="warning">Needs you</Badge> : j.status === "queued" ? <Badge tone="outline">Starting</Badge> : <Badge tone="info" dot>Working</Badge>}
                 </div>

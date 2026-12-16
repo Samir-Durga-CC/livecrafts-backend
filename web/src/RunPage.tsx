@@ -18,7 +18,7 @@ import type { RunLogLine, RunSite, RunStep, RunView } from "./types";
  * Runs work in the background; nothing here is a chat. "Open as chat" is there for when you want to talk to the agent.
  */
 
-const STATE: Record<string, string> = { todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed", stopped: "Paused" };
+const STATE: Record<string, string> = { early: "Finished early", todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed", stopped: "Paused" };
 const host = (url?: string) => (url ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "");
 const clock = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
@@ -43,12 +43,24 @@ const stateOf = (s: RunSite): RunSite["state"] =>
 const isLive = (s: RunSite) => { const st = stateOf(s); return st === "running" || st === "queued"; };
 
 /** How far a website's run is: its steps ticked off (a finished run is 100% whatever its list says). */
+/**
+ * The board calls a website "done" when the agent stops, even if it stopped at step 2 of 4. That is not done: it
+ * finished early, and the page says so (amber, the real share of steps, the steps left "Not done").
+ */
+const early = (s: RunSite) => stateOf(s) === "done" && s.steps.length > 0 && s.steps.some((x) => x.status !== "completed" && x.status !== "cancelled");
+/** The state to draw: the board's, or "early". */
+const look = (s: RunSite): string => (early(s) ? "early" : stateOf(s));
+
+/** How far a website's run is: the share of its steps ticked off (100% only when every step is). */
 function progressOf(s: RunSite) {
   const total = s.steps.length;
   const done = s.steps.filter((x) => x.status === "completed" || x.status === "cancelled").length;
-  const st = stateOf(s);
-  const pct = st === "done" ? 100 : total ? Math.round((done / total) * 100) : 0;
-  return { done: st === "done" && total ? total : done, total, pct };
+  const pct = total ? Math.round((done / total) * 100) : stateOf(s) === "done" ? 100 : 0;
+  return { done, total, pct };
+}
+
+function SiteIcon({ s }: { s: RunSite }) {
+  return early(s) ? <Lu.TriangleAlert size={13} /> : <RunIcon state={stateOf(s)} />;
 }
 
 /** A thin bar in the colour of the state: blue working, amber waiting for you, green done, red failed. */
@@ -101,14 +113,15 @@ export default function RunPage() {
   );
 
   const counts = view ? {
-    done: view.sites.filter((s) => s.state === "done").length,
+    done: view.sites.filter((s) => s.state === "done" && !early(s)).length,
+    early: view.sites.filter(early).length,
     failed: view.sites.filter((s) => s.state === "failed").length,
     review: view.sites.filter((s) => s.approvals.length).length,
   } : null;
   const started = view?.sites.map((s) => s.startedAt).filter(Boolean).sort()[0] ?? view?.task.createdAt;
   // the whole run: every website's share of its steps, averaged
   const overall = view?.sites.length ? Math.round(view.sites.reduce((n, x) => n + progressOf(x).pct, 0) / view.sites.length) : 0;
-  const overallState = !view ? "running" : counts?.failed ? "failed" : counts?.review ? "review" : running ? "running" : overall === 100 ? "done" : "todo";
+  const overallState = !view ? "running" : counts?.failed ? "failed" : counts?.review ? "review" : running ? "running" : counts?.early ? "early" : overall === 100 ? "done" : "todo";
   const ended = view && !running ? view.sites.map((s) => s.finishedAt).filter(Boolean).sort().at(-1) : undefined;
 
   return (
@@ -123,6 +136,7 @@ export default function RunPage() {
               {running ? <span className="num">{running} running · {took(started)}</span> : ended ? <span className="num">Took {took(started, ended)}</span> : null}
               {counts.done > 0 && <span className="run-sum-ok num">{counts.done} done</span>}
               {counts.review > 0 && <span className="run-sum-warn num">{counts.review} waiting for review</span>}
+              {counts.early > 0 && <span className="run-sum-warn num">{counts.early} finished early</span>}
               {counts.failed > 0 && <span className="run-sum-bad num">{counts.failed} failed</span>}
             </span>
           ) : "Loading"}
@@ -144,11 +158,11 @@ export default function RunPage() {
           <div className="run-grid">
             <nav className="run-jobs" aria-label="Websites in this run">
               {view.sites.map((s) => {
-                const st = stateOf(s);
+                const st = look(s);
                 return (
                   <button key={s.siteId} type="button" className={cx("run-job", s.siteId === site?.siteId && "on")} aria-current={s.siteId === site?.siteId ? "true" : undefined}
                     onClick={() => setPicked(s.siteId)}>
-                    <span className={cx("run-job-ico", st)}><RunIcon state={st} /></span>
+                    <span className={cx("run-job-ico", st)}><SiteIcon s={s} /></span>
                     <span className="run-job-name"><b>{s.siteName}</b><small>{STATE[st] ?? st}{s.approvals.length ? <> · <span className="num">{s.approvals.length}</span> to review</> : null}</small></span>
                     <span className="run-job-time num">{s.startedAt ? took(s.startedAt, isLive(s) ? undefined : s.finishedAt) : ""}</span>
                     <RunBar pct={progressOf(s).pct} state={st} label={`Progress on ${s.siteName}`} />
@@ -186,7 +200,7 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
           <h2>{s.siteName}</h2>
           <small className="mono">{host(s.siteUrl)}</small>
         </div>
-        <span className={cx("run-chip", st)}><RunIcon state={st} />{STATE[st] ?? st}</span>
+        <span className={cx("run-chip", look(s))}><SiteIcon s={s} />{STATE[look(s)] ?? st}</span>
         <span className="grow" />
         {s.startedAt && <span className="run-site-time num">{clock(s.startedAt)}{s.finishedAt && !isLive(s) ? <> – {clock(s.finishedAt)}</> : null} · {took(s.startedAt, isLive(s) ? undefined : s.finishedAt)}</span>}
         <SiteControls s={s} taskId={taskId} after={after} />
@@ -199,7 +213,8 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
         return (
           <div className="run-site-prog">
             <span className="num">
-              {st === "done" ? (p.total ? `All ${p.total} steps done` : "Done")
+              {early(s) ? <>Stopped after <b className="num">{p.done}</b> of {p.total} steps: the agent ended without finishing. Its last words are in the report below.</>
+                : st === "done" ? (p.total ? `All ${p.total} steps done` : "Done")
                 : p.total ? <>Step {now >= 0 ? now + 1 : Math.min(p.done + 1, p.total)} of {p.total}{now >= 0 ? `: ${s.steps[now].content}` : ""}</>
                 : st === "todo" || st === "queued" ? "Not started" : "Starting"}
             </span>
@@ -230,7 +245,7 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
       {s.state === "failed" && s.error && <ErrorNote text={s.error} />}
 
       <ol className="run-steps">
-        {steps.map((step, i) => <Step key={`${i}-${step.content}`} step={step} n={i + 1} log={logFor(s.log, steps, i)}
+        {steps.map((step, i) => <Step key={`${i}-${step.content}`} step={step} n={i + 1} log={logFor(s.log, steps, i)} ended={!isLive(s) && st !== "review" && st !== "stopped" ? s.finishedAt ?? "" : undefined}
           open={step.status === "in_progress" || (s.state === "failed" && i === lastStarted(steps))} />)}
       </ol>
 
@@ -259,21 +274,23 @@ function logFor(log: RunLogLine[], steps: RunStep[], i: number): RunLogLine[] {
   return log.filter((l) => { const t = Date.parse(l.ts); return t >= from && t < to; });
 }
 
-function Step({ step, n, log, open: openFirst }: { step: RunStep; n: number; log: RunLogLine[]; open: boolean }) {
+function Step({ step, n, log, open: openFirst, ended }: { step: RunStep; n: number; log: RunLogLine[]; open: boolean; /** set when the run is over: when it ended */ ended?: string }) {
   const [open, setOpen] = useState(openFirst);
   useEffect(() => { if (openFirst) setOpen(true); }, [openFirst]);
-  const st = step.status;
+  // a step still "in progress" or "pending" in a run that is over was never finished
+  const notDone = ended !== undefined && (step.status === "in_progress" || step.status === "pending");
+  const st = notDone ? "notdone" : step.status;
   const failed = log.some((l) => l.kind === "error" || (l.kind === "tool" && l.ok === false));
   return (
     <li className={cx("run-step", st, open && "open")}>
       <button type="button" className="run-step-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="run-step-ico" aria-hidden="true">
-          {st === "completed" ? <Lu.CircleCheck size={16} /> : st === "in_progress" ? <span className="spin xs" /> : st === "cancelled" ? <Lu.Square size={13} /> : <Lu.CircleDashed size={16} />}
+          {st === "completed" ? <Lu.CircleCheck size={16} /> : st === "in_progress" ? <span className="spin xs" /> : st === "cancelled" || st === "notdone" ? <Lu.Square size={13} /> : <Lu.CircleDashed size={16} />}
         </span>
         <span className="run-step-n num">{n}</span>
         <span className="run-step-text">{step.content}</span>
         {failed && <span className="badge badge-danger">Had errors</span>}
-        <span className="run-step-time num">{step.startedAt ? <>{clock(step.startedAt)} · {took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</> : st === "pending" ? "Waiting" : ""}</span>
+        <span className="run-step-time num">{notDone ? <span className="run-step-notdone">Not done</span> : step.startedAt ? <>{clock(step.startedAt)} · {took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</> : st === "pending" ? "Waiting" : ""}</span>
         <Lu.ChevronDown size={15} className="run-step-caret" />
       </button>
       {open && (
@@ -296,6 +313,7 @@ function LogLine({ l }: { l: RunLogLine }) {
       <span className="run-log-what">
         {l.running ? doingLabel(l.tool ?? "") : doneLabel(l.tool ?? "")}{l.detail && <span className="mono run-log-detail"> {l.detail}</span>}
         {l.text && (more || l.ok === false) && <span className="run-log-out">{l.text}</span>}
+        {!l.text && l.ok === false && <span className="run-log-out muted">No reason was recorded for this run (runs from now on keep it).</span>}
       </span>
       {l.text && l.ok !== false && <button type="button" className="run-log-more" onClick={() => setMore((m) => !m)}>{more ? "Less" : "Output"}</button>}
       {l.ms != null && <span className="run-log-ms num">{span(l.ms) || "<1s"}</span>}

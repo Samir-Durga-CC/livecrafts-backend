@@ -515,7 +515,8 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
     const plan = jobOf(run)?.plan;
     const total = plan?.items.length ?? routineKinds.length;
     const done = plan ? plan.items.filter((i) => i.status === "completed").length : (run.state === "done" ? total : 0);
-    return { plan, total, done, pct: run.state === "done" ? 100 : total ? Math.round((done / total) * 100) : 0 };
+    // a run the agent ended before its last step is not 100%, whatever the board says
+    return { plan, total, done, pct: plan?.items.length ? Math.round((done / total) * 100) : run.state === "done" ? 100 : 0 };
   };
   const overall = runs.length ? Math.round(runs.reduce((n, x) => n + progressOf(x).pct, 0) / runs.length) : 0;
 
@@ -584,7 +585,9 @@ function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onVi
                   return (
                     <tr key={run.siteId} className={cx(run === focus && "focus")} style={{ cursor: "pointer" }} onClick={() => setSelectedSiteId(run.siteId)}>
                       <td><span className="st-site"><SiteGlyph name={siteName(run.siteId)} /><span><b>{siteName(run.siteId)}</b>{site && <small className="mono">{host(site.url)}</small>}</span></span></td>
-                      <td><span className={cx("run-chip", run.state)}><RunIcon state={run.state} />{RUN_LABEL[run.state]}</span></td>
+                      <td>{run.state === "done" && p.plan?.items.length && p.done < p.total
+                        ? <span className="run-chip early"><Lu.TriangleAlert size={13} />Finished early</span>
+                        : <span className={cx("run-chip", run.state)}><RunIcon state={run.state} />{RUN_LABEL[run.state]}</span>}</td>
                       <td className="rt-progress">
                         {run.state === "running" ? <>
                           <span className="rt-bar"><span style={{ width: `${Math.max(4, p.pct)}%` }} /></span>

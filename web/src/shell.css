@@ -723,7 +723,7 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 .ap-run-link:hover b { text-decoration: underline; }
 
 /* Health following an Automation run on this site */
-.hp-run { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--info-line); background: var(--info-bg); border-radius: var(--r-lg); color: var(--info); text-decoration: none; }
+.hp-run { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--info-line); background: var(--info-bg); border-radius: var(--r-lg); color: var(--info); text-decoration: none; }
 .hp-run.asks { border-color: var(--warning-line); background: var(--warning-bg); color: var(--warning); }
 .hp-run b { display: block; color: var(--fg); font-weight: 500; font-size: 13.5px; }
 .hp-run small { display: block; color: var(--fg-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -845,3 +845,15 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
   .rt-list { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 2px; }
   .rt-list .rt-card { min-width: 230px; }
 }
+
+/* a website the agent left before its last step: amber, not green */
+.run-chip.early { border-color: var(--warning-line); background: var(--warning-bg); color: var(--warning); }
+.run-job-ico.early { color: var(--warning); }
+.run-bar.early > span { background: var(--warning); }
+.run-step.notdone .run-step-text { color: var(--fg-3); }
+.run-step.notdone .run-step-ico { color: var(--fg-4); }
+.run-step-notdone { color: var(--warning); font-weight: 500; }
+.run-log-out.muted { font-style: italic; color: var(--fg-4); font-family: var(--sans); }
+/* sticky: a solid surface under the tint, so the page does not show through while scrolling */
+.hp-run { background: var(--surface); box-shadow: inset 0 0 0 999px var(--info-bg); }
+.hp-run.asks { background: var(--surface); box-shadow: inset 0 0 0 999px var(--warning-bg); }

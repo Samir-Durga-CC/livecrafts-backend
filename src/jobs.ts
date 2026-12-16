@@ -979,7 +979,8 @@ export class JobRunner {
           this.emit(job, "tool_end", {
             tool: toolName,
             ok: !threw && value?.ok !== false,
-            error: threw ? String(out.error?.message ?? out.error) : value?.error,
+            // a tool that returns { ok: false } says why in error, message or reason (a plugin update: message)
+            error: threw ? String(out.error?.message ?? out.error) : value?.error ?? (value?.ok === false ? failReason(value) : undefined),
             ui: threw ? undefined : uiSummary(toolName, value),
             changeId: rec?.id,
           });
@@ -1122,6 +1123,14 @@ function fallbackAnswer(tools: { toolName: string; output: any; error?: string }
 }
 
 /** Small, safe bits of a tool result the chat UI needs (screenshot ids, which file changed) - never whole file contents. */
+/** Why a tool result says ok: false, in one line for the log. */
+function failReason(v: any): string {
+  const why = v?.message ?? v?.reason ?? v?.note ?? v?.detail;
+  if (typeof why === "string" && why.trim()) return why.trim().slice(0, 400);
+  if (v?.rolledBack) return `It broke the site, so it was rolled back${v.from ? ` to ${v.from}` : ""}.`;
+  return "It did not succeed (no reason was given).";
+}
+
 function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | undefined {
   if (!v || typeof v !== "object" || v.ok === false) return undefined;
   if (tool === "show_in_workspace") return { view: v.view, layout: v.layout, url: v.url, device: v.device, compare: v.compare };
