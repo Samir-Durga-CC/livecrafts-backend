@@ -857,3 +857,64 @@ a.run-chip:hover { border-color: var(--line-strong); color: var(--fg); }
 /* sticky: a solid surface under the tint, so the page does not show through while scrolling */
 .hp-run { background: var(--surface); box-shadow: inset 0 0 0 999px var(--info-bg); }
 .hp-run.asks { background: var(--surface); box-shadow: inset 0 0 0 999px var(--warning-bg); }
+
+/* ---------------------------------------------------------------- run page, Stitch pass: cards, notice, steps card, speed */
+.run-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 16px 18px; }
+.run-card-title { margin: 0 0 10px; font: 600 15px/1.3 var(--display); color: var(--fg); }
+.run-card-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.run-card-title-row .run-card-title { margin: 0; }
+.run-card-title-row .mono { font-size: 12px; color: var(--fg-3); }
+
+.run-overall { display: block; margin: -6px 0 18px; }
+.run-overall-head { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 13px; color: var(--fg-2); }
+.run-overall-head b { font-weight: 600; color: var(--fg); }
+.run-overall .run-bar { height: 8px; }
+
+/* websites: one card each */
+.run-jobs { padding: 0; border: 0; background: transparent; gap: 10px; }
+.run-jobs-title { margin: 0 0 2px; font-size: 13px; font-weight: 500; color: var(--fg-2); }
+.run-job { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.run-job:hover { background: var(--surface); border-color: var(--line-strong); }
+.run-job.on { background: var(--surface); border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+.run-job-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.run-job-top .run-job-name { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-job-facts { display: flex; justify-content: space-between; font-size: 12px; color: var(--fg-3); }
+.run-job .run-bar { grid-column: auto; height: 5px; margin: 0; }
+
+/* the chosen website's header card */
+.run-site.run-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.run-site-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.run-site-line h2 { margin: 0; font: 600 18px/1.25 var(--display); color: var(--fg); }
+.run-site-line small { font-size: 12.5px; color: var(--fg-3); }
+.run-site.run-card .run-site-time { display: block; margin-top: 4px; font-size: 12px; color: var(--fg-3); }
+
+/* why it stopped */
+.run-notice { display: flex; align-items: flex-start; gap: 10px; padding: 12px 16px; border: 1px solid var(--warning-line); border-radius: var(--r-lg); background: var(--warning-bg); }
+.run-notice p { margin: 0; color: var(--fg); font-size: 13.5px; line-height: 1.5; }
+.run-notice-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--warning); }
+
+/* steps inside their card */
+.run-steps-card { padding-bottom: 8px; }
+.run-steps-card .run-steps { border: 0; background: transparent; border-radius: 0; margin: 0 -18px; }
+.run-steps-card .run-step + .run-step { border-top: 0; }
+.run-steps-card .run-step-head { padding: 9px 18px; }
+.run-steps-card .run-step::before, .run-steps-card .run-step::after { left: 26px; }
+.run-step-bad { color: var(--danger); }
+.run-steps-card .run-log { margin: 2px 18px 8px 44px; padding: 8px 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--inset); }
+.run-steps-card .run-step .run-log { padding-left: 0; }
+
+/* speed and report side by side */
+.run-bottom { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; align-items: start; }
+.run-bottom:empty { display: none; }
+.run-report.run-card h3 { display: block; }
+.run-speed-row { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
+.run-speed-head { display: flex; justify-content: space-between; font-size: 13.5px; color: var(--fg-2); }
+.run-speed-head b { font-weight: 600; color: var(--fg); }
+.run-speed-head b.up { color: var(--success); }
+.run-speed-head b.down { color: var(--danger); }
+.run-speed-bar { display: block; height: 6px; border-radius: 999px; background: var(--inset); overflow: hidden; }
+.run-speed-bar > span { display: block; height: 100%; border-radius: inherit; }
+.run-speed-bar.before > span { background: var(--fg-4); }
+.run-speed-bar.after > span { background: var(--success); }
+.run-speed-bar.down > span { background: var(--danger); }
+.run-job-facts { align-items: center; gap: 8px; }

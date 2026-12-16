@@ -11,6 +11,7 @@ import { RunIcon } from "./AutopilotPage";
 import { Lu } from "./icons";
 import { navigate, replaceUrl, useRoute } from "./router";
 import type { RunLogLine, RunSite, RunStep, RunView } from "./types";
+import type { SpeedRunSummary } from "./speed";
 
 /**
  * /runs/<taskId>?site=<siteId> - one Automation run, read like a CI run: its websites on the left (one job each), and
@@ -128,7 +129,7 @@ export default function RunPage() {
     <AppShell active="autopilot">
       <div className="page wide route-enter run-page">
         <a className="run-back" href="/autopilot"><Lu.ArrowRight size={14} className="flip" />Automation</a>
-        <PageHeader title={view?.task.title ?? "Run"}
+        <PageHeader title={view ? view.task.title.replace(/\s*\(([^)]+)\)\s*$/, " · $1") : "Run"}
           description={view && counts ? (
             <span className="run-sum">
               <span className="num">{view.sites.length} website{view.sites.length === 1 ? "" : "s"}</span>
@@ -150,22 +151,29 @@ export default function RunPage() {
 
         {view && (
           <div className="run-overall">
+            <div className="run-overall-head"><span>Overall run progress</span><b className="num">{overall}%</b></div>
             <RunBar pct={overall} state={overallState} label="Progress of the whole run" />
-            <span className="num">{overall}%</span>
           </div>
         )}
         {!view ? <div className="run-grid"><Skeleton className="run-jobs-skel" /><Skeleton className="run-detail-skel" /></div> : (
           <div className="run-grid">
             <nav className="run-jobs" aria-label="Websites in this run">
+              <h3 className="run-jobs-title">Websites in this run</h3>
               {view.sites.map((s) => {
                 const st = look(s);
+                const p = progressOf(s);
                 return (
-                  <button key={s.siteId} type="button" className={cx("run-job", s.siteId === site?.siteId && "on")} aria-current={s.siteId === site?.siteId ? "true" : undefined}
+                  <button key={s.siteId} type="button" className={cx("run-job", st, s.siteId === site?.siteId && "on")} aria-current={s.siteId === site?.siteId ? "true" : undefined}
                     onClick={() => setPicked(s.siteId)}>
-                    <span className={cx("run-job-ico", st)}><SiteIcon s={s} /></span>
-                    <span className="run-job-name"><b>{s.siteName}</b><small>{STATE[st] ?? st}{s.approvals.length ? <> · <span className="num">{s.approvals.length}</span> to review</> : null}</small></span>
-                    <span className="run-job-time num">{s.startedAt ? took(s.startedAt, isLive(s) ? undefined : s.finishedAt) : ""}</span>
-                    <RunBar pct={progressOf(s).pct} state={st} label={`Progress on ${s.siteName}`} />
+                    <span className="run-job-top">
+                      <SiteGlyph name={s.siteName} />
+                      <b className="run-job-name">{s.siteName}</b>
+                    </span>
+                    <span className="run-job-facts">
+                      <span className={cx("run-chip", st)}><SiteIcon s={s} />{STATE[st] ?? st}</span>
+                      <span className="mono num">{s.startedAt ? took(s.startedAt, isLive(s) ? undefined : s.finishedAt) : ""}{s.approvals.length ? ` · ${s.approvals.length} to review` : p.total ? ` · ${p.done}/${p.total} steps` : ""}</span>
+                    </span>
+                    <RunBar pct={p.pct} state={st} label={`Progress on ${s.siteName}`} />
                   </button>
                 );
               })}
@@ -194,26 +202,26 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
 
   return (
     <section className="run-detail" aria-label={s.siteName}>
-      <header className="run-site">
-        <SiteGlyph name={s.siteName} />
+      <header className="run-site run-card">
         <div className="run-site-name">
-          <h2>{s.siteName}</h2>
-          <small className="mono">{host(s.siteUrl)}</small>
+          <div className="run-site-line"><h2>{s.siteName}</h2><small className="mono">{host(s.siteUrl)}</small><span className={cx("run-chip", look(s))}><SiteIcon s={s} />{STATE[look(s)] ?? st}</span></div>
+          {s.startedAt && <span className="run-site-time mono num">{clock(s.startedAt)}{s.finishedAt && !isLive(s) ? <> – {clock(s.finishedAt)}</> : null} · {took(s.startedAt, isLive(s) ? undefined : s.finishedAt)}</span>}
         </div>
-        <span className={cx("run-chip", look(s))}><SiteIcon s={s} />{STATE[look(s)] ?? st}</span>
         <span className="grow" />
-        {s.startedAt && <span className="run-site-time num">{clock(s.startedAt)}{s.finishedAt && !isLive(s) ? <> – {clock(s.finishedAt)}</> : null} · {took(s.startedAt, isLive(s) ? undefined : s.finishedAt)}</span>}
-        <SiteControls s={s} taskId={taskId} after={after} />
         {chat && <Tip content="Talk to the agent about this run"><a className="btn ghost sm" href={chat}><Lu.MessageCircle size={14} />Open as chat</a></Tip>}
+        <SiteControls s={s} taskId={taskId} after={after} />
       </header>
 
       {(() => {
         const p = progressOf(s);
         const now = s.steps.findIndex((x) => x.status === "in_progress");
         return (
-          <div className="run-site-prog">
+          early(s) ? (
+            <div className="run-notice warn" role="status"><span className="run-notice-dot" aria-hidden="true" />
+              <p>Stopped after <b className="num">{p.done} of {p.total}</b> steps — {firstError(s.log) ?? "the agent ended without finishing them. Its last words are in the report."}</p></div>
+          ) : <div className="run-site-prog">
             <span className="num">
-              {early(s) ? <>Stopped after <b className="num">{p.done}</b> of {p.total} steps: the agent ended without finishing. Its last words are in the report below.</>
+              {early(s) ? null
                 : st === "done" ? (p.total ? `All ${p.total} steps done` : "Done")
                 : p.total ? <>Step {now >= 0 ? now + 1 : Math.min(p.done + 1, p.total)} of {p.total}{now >= 0 ? `: ${s.steps[now].content}` : ""}</>
                 : st === "todo" || st === "queued" ? "Not started" : "Starting"}
@@ -244,17 +252,23 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
 
       {s.state === "failed" && s.error && <ErrorNote text={s.error} />}
 
+      <section className="run-card run-steps-card" aria-label="Execution steps">
+      <h3 className="run-card-title">Execution steps</h3>
       <ol className="run-steps">
         {steps.map((step, i) => <Step key={`${i}-${step.content}`} step={step} n={i + 1} log={logFor(s.log, steps, i)} ended={!isLive(s) && st !== "review" && st !== "stopped" ? s.finishedAt ?? "" : undefined}
           open={step.status === "in_progress" || (s.state === "failed" && i === lastStarted(steps))} />)}
       </ol>
+      </section>
 
-      {!isLive(s) && s.result && (
-        <section className="run-report">
-          <h3><Lu.FileText size={15} />Report</h3>
-          <Markdown text={s.result} />
-        </section>
-      )}
+      <div className="run-bottom">
+        <SpeedCard s={s} />
+        {!isLive(s) && s.result && (
+          <section className="run-card run-report">
+            <h3 className="run-card-title">Report</h3>
+            <Markdown text={s.result} />
+          </section>
+        )}
+      </div>
       {s.state === "todo" && <p className="cell-muted">This website has not started yet.</p>}
     </section>
   );
@@ -280,17 +294,18 @@ function Step({ step, n, log, open: openFirst, ended }: { step: RunStep; n: numb
   // a step still "in progress" or "pending" in a run that is over was never finished
   const notDone = ended !== undefined && (step.status === "in_progress" || step.status === "pending");
   const st = notDone ? "notdone" : step.status;
-  const failed = log.some((l) => l.kind === "error" || (l.kind === "tool" && l.ok === false));
+  const errors = log.filter((l) => l.kind === "error" || (l.kind === "tool" && l.ok === false)).length;
+  const failed = errors > 0;
   return (
     <li className={cx("run-step", st, open && "open")}>
       <button type="button" className="run-step-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="run-step-ico" aria-hidden="true">
-          {st === "completed" ? <Lu.CircleCheck size={16} /> : st === "in_progress" ? <span className="spin xs" /> : st === "cancelled" || st === "notdone" ? <Lu.Square size={13} /> : <Lu.CircleDashed size={16} />}
+          {failed && st !== "in_progress" ? <Lu.CircleAlert size={16} className="run-step-bad" /> : st === "completed" ? <Lu.CircleCheck size={16} /> : st === "in_progress" ? <span className="spin xs" /> : st === "cancelled" || st === "notdone" ? <Lu.Square size={13} /> : <Lu.CircleDashed size={16} />}
         </span>
         <span className="run-step-n num">{n}</span>
         <span className="run-step-text">{step.content}</span>
-        {failed && <span className="badge badge-danger">Had errors</span>}
-        <span className="run-step-time num">{notDone ? <span className="run-step-notdone">Not done</span> : step.startedAt ? <>{clock(step.startedAt)} · {took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</> : st === "pending" ? "Waiting" : ""}</span>
+        {failed && <span className="badge badge-danger num">{errors} error{errors === 1 ? "" : "s"}</span>}
+        <span className="run-step-time num">{notDone ? <span className="run-step-notdone">Not done</span> : step.startedAt ? <span title={`Started ${clock(step.startedAt)}`}>{took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</span> : st === "pending" ? "Waiting" : ""}</span>
         <Lu.ChevronDown size={15} className="run-step-caret" />
       </button>
       {open && (
@@ -370,4 +385,48 @@ function RunControls({ view, taskId, after }: { view: RunView; taskId: string; a
       catch (e) { toast.error((e as Error).message); }
     }}><Lu.CirclePlay size={15} />Run routine again</button>}
   </>;
+}
+
+/** The first thing that went wrong in a website's run, in words: the reason the run stopped early. */
+function firstError(log: RunLogLine[]): string | undefined {
+  const l = log.find((x) => (x.kind === "tool" && x.ok === false && x.text) || x.kind === "error");
+  if (!l) return undefined;
+  return l.kind === "tool" ? `${doneLabel(l.tool ?? "").replace(/^Updated/, "Updating")}${l.detail ? ` ${l.detail.split("/")[0]}` : ""} failed: ${l.text}` : l.text;
+}
+
+/**
+ * The website's speed during this run, from its own speed history: the first test at or after the run started and
+ * the last one before it ended (or the last test before the run, when it only tested once).
+ */
+function SpeedCard({ s }: { s: RunSite }) {
+  const [runs, setRuns] = useState<SpeedRunSummary[] | null>(null);
+  useEffect(() => { api.speedHistory(s.siteId).then((r) => setRuns(r.runs ?? []), () => setRuns([])); }, [s.siteId, s.finishedAt, s.steps.length]);
+  if (!runs || !s.startedAt) return null;
+  const from = Date.parse(s.startedAt), to = s.finishedAt && !isLive(s) ? Date.parse(s.finishedAt) + 60_000 : Date.now();
+  const done = runs.filter((r) => r.status === "done").sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const inRun = done.filter((r) => { const t = Date.parse(r.startedAt); return t >= from - 60_000 && t <= to; });
+  if (!inRun.length) return null;
+  const after = inRun.at(-1)!;
+  const before = inRun.length > 1 ? inRun[0] : [...done].reverse().find((r) => Date.parse(r.startedAt) < from - 60_000);
+  const score = (r: SpeedRunSummary | undefined, d: "mobile" | "desktop") => r?.scores.find((x) => x.device === d)?.performance ?? null;
+  const row = (label: string, d: "mobile" | "desktop") => {
+    const a = score(before, d), b = score(after, d);
+    if (b === null) return null;
+    const delta = a === null ? 0 : b - a;
+    return (
+      <div className="run-speed-row">
+        <div className="run-speed-head"><span>{label}</span><span className="mono num">{a !== null && <>{a} → </>}<b className={cx(delta > 0 && "up", delta < 0 && "down")}>{b}</b></span></div>
+        {a !== null && <span className="run-speed-bar before"><span style={{ width: `${a}%` }} /></span>}
+        <span className={cx("run-speed-bar", delta < -3 ? "down" : "after")}><span style={{ width: `${b}%` }} /></span>
+      </div>
+    );
+  };
+  return (
+    <section className="run-card run-speed">
+      <div className="run-card-title-row"><h3 className="run-card-title">Speed</h3><span className="mono">measured {clock(after.finishedAt ?? after.startedAt)}</span></div>
+      {row("Phone", "mobile")}
+      {row("Desktop", "desktop")}
+      {!before && <p className="cell-muted">One test in this run, so nothing to compare with yet.</p>}
+    </section>
+  );
 }

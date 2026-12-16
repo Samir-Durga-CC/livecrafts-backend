@@ -47,7 +47,12 @@ const model = mockModel(async ({ prompt }: any) => {
     const RS = ["Run the health check", "Update plugins one by one", "Verify and summarize"];
     const step = (n: number) => call("update_plan", { intro: "Weekly maintenance", items: RS.map((content, i) => ({ content, status: i < n ? "completed" : i === n ? "in_progress" : "pending" })) });
     await sleep(2500);
+    // a routine named "... early ..." stops after step 2 of 3 (to see "Finished early" on the run page)
+    const quits = /\bearly\b/i.test(user);
     if (plans === 0) return step(0);
+    if (quits && !ran.includes("get_page_map")) return call("get_page_map", {});
+    if (quits && plans === 1) return step(1);
+    if (quits) return say("I stopped here: the plugin update step could not continue safely. Nothing was changed.");
     if (!ran.includes("get_page_map")) return call("get_page_map", {});
     if (plans === 1) return step(1);
     if (!ran.includes("make_change")) return call("make_change", { kind: "acf.field", target: "field_hero_title", value: "Fresh from the weekly check", reason: "Refresh the hero title (routine test change)" });
