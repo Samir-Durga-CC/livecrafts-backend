@@ -524,6 +524,11 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
       // "done" only drives the status pill; the final text already arrived as an assistant message.
     }
   }
+  // Text written between two steps (OpenCode sends one finished text for the whole reply, at the end) stays marked
+  // as being written, so every such paragraph blinked. Only the newest item can still be being written, and nothing
+  // is once the job has stopped.
+  const ended = (() => { for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "status") { const st = events[i].data.status; return st === "paused" || st === "completed" || st === "failed" || st === "interrupted"; } return false; })();
+  items.forEach((it, i) => { if (it.kind === "assistant" && it.streaming && (ended || i < items.length - 1)) it.streaming = false; });
   return items;
 }
 
