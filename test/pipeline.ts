@@ -119,7 +119,7 @@ ok(bumpOf("2.1.0", "2.1.4") === "patch" && bumpOf("2.1.0", "2.2") === "minor" &&
       { plugin: "acf/acf.php", name: "ACF", from: "6.8.12", to: "6.8.13", compatible: true },
       { plugin: "seo/seo.php", name: "SEO", from: "2.1.0", to: "2.1.4", compatible: true },
     ] }),
-    updatePlugin: async (p) => (++n === 1 ? { ok: false, error: "the server stopped the update before it changed anything" } : { ok: true, from: "2.1.0", to: "2.1.4" }),
+    updatePlugin: async (p) => (++n === 1 ? { ok: false, error: "Could not download the update" } : { ok: true, from: "2.1.0", to: "2.1.4" }),
   });
   const r = await runPipeline(spec(["plugin-updates"]), f.deps);
   ok(r.status === "completed" && n === 2 && /updated SEO/.test(r.report) && /ACF was not updated/.test(r.report), "a harmless update failure: a warning, the next plugin still updates");
@@ -132,6 +132,41 @@ ok(bumpOf("2.1.0", "2.1.4") === "patch" && bumpOf("2.1.0", "2.2") === "minor" &&
   const f = fake({ runs: [withA11y, run("after", 61, 80)] });
   const r = await runPipeline(spec(["health-fix"]), f.deps);
   ok(f.calls.agent.length === 1 && !/a11y/.test(f.calls.agent[0]) && /accessibility fixes change content/.test(r.report) && /Never change forms/.test(f.calls.agent[0]), "accessibility goes to you, not the AI; the AI is told: speed changes only");
+}
+
+/* Livecrafts first: 1.5.1+ updates itself before anything else; older ones are asked for once */
+{
+  const order: string[] = [];
+  const f = fake({ updatePlugin: async (p) => { order.push(p); return { ok: true, from: "1.5.1", to: "1.6.0" }; } });
+  f.deps.livecrafts = async () => ({ plugin: "livecrafts/livecrafts.php", version: "1.5.1", latest: "1.6.0" });
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(order[0] === "livecrafts/livecrafts.php" && /Livecrafts:\*\* updated 1\.5\.1 → 1\.6\.0/.test(r.report), "Livecrafts 1.5.1 → 1.6.0 is updated as the first change");
+}
+{
+  const order: string[] = [];
+  const f = fake({ updatePlugin: async (p) => { order.push(p); return { ok: true }; } });
+  f.deps.livecrafts = async () => ({ plugin: "livecrafts/livecrafts.php", version: "1.2.3", latest: "1.5.1" });
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(!order.includes("livecrafts/livecrafts.php") && r.status === "completed" && /Update Livecrafts 1\.2\.3 → 1\.5\.1 once in wp-admin/.test(r.report), "Livecrafts 1.2.3 cannot update itself: asked for once, the run goes on");
+}
+{
+  const order: string[] = [];
+  const f = fake({
+    plugins: async () => ({ canModify: true, outdated: [{ plugin: "seo/seo.php", name: "SEO", from: "2.1.0", to: "2.1.4", compatible: true }] }),
+    updatePlugin: async (p) => { order.push(p); return p.startsWith("livecrafts") ? { ok: false, rolledBack: true, error: "broke" } : { ok: true }; },
+  });
+  f.deps.livecrafts = async () => ({ plugin: "livecrafts/livecrafts.php", version: "1.5.1", latest: "1.6.0" });
+  const r = await runPipeline(spec(["plugin-updates"]), f.deps);
+  ok(r.status === "failed" && !order.includes("seo/seo.php") && /rolled back to 1\.5\.1/.test(r.report), "Livecrafts update rolled back: red run, no other plugin updated");
+}
+{
+  let n = 0;
+  const f = fake({
+    plugins: async () => ({ canModify: true, outdated: [{ plugin: "acf/acf.php", name: "ACF", from: "6.8.12", to: "6.8.13", compatible: true }] }),
+    updatePlugin: async () => (++n === 1 ? { ok: false, error: "ACF was not updated: the server stopped the update before it changed anything." } : { ok: true, to: "6.8.13" }),
+  });
+  const r = await runPipeline(spec(["plugin-updates"]), f.deps);
+  ok(n === 2 && /updated ACF/.test(r.report), "a host time-out before anything changed is tried once more");
 }
 
 /* a chat is busy on the site */

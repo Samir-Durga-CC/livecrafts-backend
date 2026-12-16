@@ -8,6 +8,8 @@
  *
  *   1. Nobody is editing the site      a chat busy on the site -> the routine skips it (no clash)
  *   2. The site loads                  plain HTTP; a 5xx or a PHP fatal error stops the run before anything changes
+ *   2b. Update Livecrafts              our own plugin first, so every later step has its newest tools (1.5.1+ does it
+ *                                      itself, with the same backup and rollback; older ones are asked for once)
  *   3. Update plugins                  the plugin's own update (backup, check, automatic rollback); minor / patch only
  *   4. Health check                    PageSpeed (Google's servers: no browser of ours), phone + desktop
  *   5. Fix important findings (AI)     only high / medium impact, only when not healthy (both 90+, nothing high)
@@ -46,6 +48,8 @@ export interface PipelineDeps {
   fetch: typeof fetch;
   plugins(): Promise<{ canModify: boolean; blocked?: string; outdated: OutdatedPlugin[] }>;
   updatePlugin(plugin: string): Promise<{ ok: boolean; from?: string; to?: string; rolledBack?: boolean; error?: string }>;
+  /** The Livecrafts plugin on the site: its version, and the newer one its update feed offers (none when up to date). */
+  livecrafts?(): Promise<{ plugin: string; version: string; latest?: string }>;
   /** A finished PageSpeed run of the home page (phone + desktop); throws when it could not run. */
   speedCheck(): Promise<SpeedRunLike>;
   /** The same run read again (the AI marks findings in it). */
@@ -91,6 +95,8 @@ export function planPluginUpdates(list: OutdatedPlugin[]) {
 
 const perf = (run: SpeedRunLike | undefined, device: string) => run?.reports.find((r) => r.device === device)?.scores.performance ?? null;
 const FATAL = /There has been a critical error on this website|Fatal error:|Parse error:|Error establishing a database connection/i;
+/** Livecrafts 1.5.1 and newer can be updated from here (it updates itself with the usual backup and rollback). */
+export const selfUpdates = (v: string) => { const [a, b, c] = v.split(".").map((x) => parseInt(x, 10) || 0); return a > 1 || (a === 1 && (b > 5 || (b === 5 && c >= 1))); };
 const firstLine = (s: unknown) => String((s as Error)?.message ?? s ?? "").split("\n")[0].slice(0, 300);
 
 export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<PipelineResult> {
@@ -101,6 +107,7 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
   const steps: Step[] = [
     { id: "busy", label: "Check nobody is editing the site", status: "pending" },
     { id: "loads", label: "Check the site loads", status: "pending" },
+    ...(d.livecrafts ? [{ id: "livecrafts", label: "Update Livecrafts", status: "pending" as ItemStatus }] : []),
     ...(doPlugins ? [{ id: "plugins", label: "Update plugins", status: "pending" as ItemStatus }] : []),
     ...(doHealth ? [
       { id: "health", label: "Run the health check", status: "pending" as ItemStatus },
@@ -172,6 +179,36 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
   }
   set("loads", "completed");
 
+  // 2b. Livecrafts itself, before anything uses it
+  let brokeOnce = false; // an update broke the site and was rolled back: no more updates in this run
+  if (d.livecrafts) {
+    begin("livecrafts");
+    try {
+      const lc = await act("check_livecrafts", {}, () => d.livecrafts!(), (r) => r.latest ? `${r.version}, ${r.latest} is out` : `${r.version}, up to date`);
+      if (!lc.latest) lines.push(`- **Livecrafts:** ${lc.version}, up to date.`);
+      else if (!selfUpdates(lc.version)) {
+        // before 1.5.1 the plugin cannot replace itself from here: one update by hand, then the routine keeps it current
+        lines.push(`- **Livecrafts:** ${lc.version}; ${lc.latest} is out.`);
+        needsApproval.push(`Update Livecrafts ${lc.version} → ${lc.latest} once in wp-admin → Plugins ("Update now"). From 1.5.1 on, the routine updates it by itself.`);
+        warnings.push(`Livecrafts ${lc.version} is older than ${lc.latest} and cannot update itself from here; some fix tools need the newer version. Update it once in wp-admin → Plugins.`);
+      } else if (report) {
+        lines.push(`- **Livecrafts:** ${lc.version}; ${lc.latest} is out (report only, not updated).`);
+        needsApproval.push(`Update Livecrafts ${lc.version} → ${lc.latest}`);
+      } else {
+        const r = await act("update_plugin", { plugin: "Livecrafts" }, () => d.updatePlugin(lc.plugin),
+          (x) => x.ok && !x.rolledBack ? `${lc.version} → ${x.to ?? lc.latest}` : x.rolledBack ? `rolled back to ${lc.version}: ${x.error ?? "the site broke after the update"}` : (x.error ?? "failed"),
+          (x) => x.ok && !x.rolledBack);
+        if (r.ok && !r.rolledBack) lines.push(`- **Livecrafts:** updated ${lc.version} → ${r.to ?? lc.latest}.`);
+        else if (r.rolledBack) { brokeOnce = true; problems.push(`Livecrafts ${lc.latest} broke the site and was rolled back to ${lc.version}.`); lines.push(`- **Livecrafts:** ${lc.latest} was rolled back.`); }
+        else { warnings.push(`Livecrafts was not updated: ${r.error ?? "unknown error"}`); lines.push(`- **Livecrafts:** ${lc.version}, not updated.`); }
+      }
+    } catch (e) {
+      stopIfAsked();
+      warnings.push(`The Livecrafts version could not be read: ${firstLine(e)}`);
+    }
+    set("livecrafts", "completed");
+  }
+
   // 3. plugins
   if (doPlugins) {
     begin("plugins");
@@ -189,7 +226,13 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
         const done: string[] = [];
         for (const p of go) {
           stopIfAsked();
-          const r = await act("update_plugin", { plugin: p.name }, () => d.updatePlugin(p.plugin),
+          if (brokeOnce) { wait.push({ ...p, why: "an update broke the site earlier in this run" }); continue; }
+          const tryOnce = () => d.updatePlugin(p.plugin);
+          const r = await act("update_plugin", { plugin: p.name }, async () => {
+            const first = await tryOnce();
+            // the host cut the request off before anything changed: often fine on a second try
+            return !first.ok && !first.rolledBack && /before it changed anything/i.test(first.error ?? "") ? tryOnce() : first;
+          },
             (x) => x.ok && !x.rolledBack ? `${p.from} → ${x.to ?? p.to}` : x.rolledBack ? `rolled back to ${p.from}: ${x.error ?? "the site broke after the update"}` : (x.error ?? "failed"),
             (x) => x.ok && !x.rolledBack);
           if (r.ok && !r.rolledBack) { done.push(`${p.name} ${p.from} → ${r.to ?? p.to}`); pluginUpdates++; continue; }

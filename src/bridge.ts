@@ -94,8 +94,10 @@ export class Bridge {
           : /livecrafts\/v1\/assistant/.test(route) ? ["0.8", "the assistant settings"]
           : /livecrafts\/v1\/plugins/.test(route) ? ["0.19", "plugin updates and rollback"]
           : /livecrafts\/v1\/theme-file/.test(route) ? ["0.7", "theme file editing"]
-          : /^livecrafts\//.test(route) ? ["0.6", "Livecrafts"] : null;
-        msg = need ? `This needs the Livecrafts plugin ${need[0]} or newer for ${need[1]}. Install the latest livecrafts.zip on the site (Plugins → Add New → Upload, replace current).` : msg;
+          : /livecrafts\/v1\/(meta|option|wp-rest|wp-cli)/.test(route) ? ["1.3", "reading meta, settings and the WordPress API"]
+          : /livecrafts\/v1\/(admin-login|deploy-pass)/.test(route) ? ["1.4", "wp-admin sign-in and deploy passes"]
+          : /^livecrafts\//.test(route) ? ["", "this"] : null;
+        msg = need ? `This needs a newer Livecrafts plugin${need[0] ? ` (${need[0]} or newer)` : ""} for ${need[1]}. Update Livecrafts in wp-admin → Plugins ("Update now"); from 1.5.1 on, routines update it by themselves.` : msg;
         code = "plugin_outdated";
       }
       throw new BridgeError(res.status, code, msg);

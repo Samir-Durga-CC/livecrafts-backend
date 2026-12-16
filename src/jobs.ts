@@ -602,6 +602,12 @@ export class JobRunner {
           return { canModify: r.canModify, blocked: r.blocked || undefined,
             outdated: r.plugins.filter((p) => p.update && !p.self).map((p) => ({ plugin: p.plugin, name: p.name, from: p.version, to: p.update!.version, compatible: !!p.update!.compatible, active: p.active, dbHeavy: !!p.dbHeavy })) };
         },
+        livecrafts: async () => {
+          const r = await bridge.plugins(true);
+          const me = r.plugins.find((p) => p.self);
+          if (!me) throw new Error("Livecrafts is not in the site's plugin list.");
+          return { plugin: me.plugin, version: me.version, latest: me.update?.version };
+        },
         updatePlugin: async (plugin) => {
           const { pluginJobs } = await import("./pluginJobs.js");
           const jobs = pluginJobs();
