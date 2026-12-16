@@ -80,6 +80,8 @@ export interface BoardTask {
   archived?: boolean;
   /** Autopilot: the checks made before the sites started (agent, browser). */
   preflight?: PreflightResult;
+  /** An Automation run of fixed steps (src/pipeline.ts): each site's session runs these in code, the AI only for fixes. */
+  pipeline?: Job["pipeline"];
   createdAt: string; updatedAt: string;
 }
 
@@ -105,7 +107,7 @@ function stateFrom(job: Job, stopped?: boolean): RunState {
     case "queued": case "running": return "running";
     case "waiting_approval": return "review";
     case "paused": return stopped ? "stopped" : "review";
-    case "completed": return "done";
+    case "completed": return job.skipReason ? "skipped" : "done"; // a pipeline that left the site alone
     default: return "failed"; // failed, interrupted
   }
 }
@@ -255,6 +257,13 @@ export class Board {
   }
 
   /** Save the preflight's result on the task (shown while it checks, and after). */
+  setPipeline(id: string, p: NonNullable<Job["pipeline"]>): BoardTask | undefined {
+    const t = this.store.get(id);
+    if (!t) return undefined;
+    t.pipeline = p; t.updatedAt = iso();
+    return this.store.put(t);
+  }
+
   setPreflight(id: string, pf: PreflightResult): BoardTask | undefined {
     const t = this.store.get(id);
     if (!t) return undefined;
@@ -371,7 +380,8 @@ export class Board {
       r.state = stateFrom(job, r.stopped);
       if (r.state === "done" || r.state === "failed") r.stopped = undefined;
       if (r.state === "done") r.result = excerpt(job.result);
-      r.error = r.state === "failed" ? (job.error || (job.status === "interrupted" ? "The server restarted while it worked. Start it again to continue." : "The session failed.")) : undefined;
+      if (r.state === "skipped") r.result = undefined;
+      r.error = r.state === "skipped" ? job.skipReason : r.state === "failed" ? (job.error || (job.status === "interrupted" ? "The server restarted while it worked. Start it again to continue." : "The session failed.")) : undefined;
       if (FINAL.includes(r.state) && !FINAL.includes(prev)) r.finishedAt = iso();
       if (!FINAL.includes(r.state)) r.finishedAt = undefined;
     }
@@ -393,6 +403,7 @@ export class Board {
           approvalMode: t.approvalMode, model: t.model, layoutPicker: false,
           account: acc ? { id: acc.id, name: acc.name } : undefined,
           origin: originOf(t),
+          ...(t.pipeline ? { pipeline: t.pipeline } : {}),
         });
         r.jobId = job.id;
       }

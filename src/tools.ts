@@ -18,7 +18,7 @@ import { runSubagentTask, runSubagentsBatch } from "./subagents.js";
 import { notRun, type Verifier } from "./verify.js";
 import { downloadImage, webSearch } from "./net.js";
 import { kb, optimizeImage } from "./imageOptimize.js";
-import { healthFindings } from "./shared/healthFindings.js";
+import { healthFindings, HEALTHY_SCORE } from "./shared/healthFindings.js";
 import { board } from "./board.js";
 
 /** Can this server run a shell at all? Asked once (a hosted plan may have no usable bash). */
@@ -1660,7 +1660,7 @@ export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOO
 
 /** Tools that must never run without a human saying yes (in "every" mode; one plan approval in "request" mode). */
 /** A site at or above this on phone AND desktop needs no speed work (health_cycle says so, routines skip the fixes). */
-export const HEALTHY_SCORE = 90;
+export { HEALTHY_SCORE };
 
 export const APPROVAL_REQUIRED = [
   "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "save_house_style", ...BUILD_TOOLS, "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",

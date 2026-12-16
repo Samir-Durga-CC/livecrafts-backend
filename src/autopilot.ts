@@ -17,7 +17,7 @@ import { config } from "./config.js";
 import { runPreflight, type PreflightDeps, type PreflightResult } from "./preflight.js";
 import { secrets } from "./secrets.js";
 import { JsonStore, newId } from "./store.js";
-import type { ApprovalMode } from "./types.js";
+import type { ApprovalMode, Job } from "./types.js";
 
 export type Autonomy = "report" | "ask" | "auto-safe";
 export type Every = "daily" | "weekly" | "monthly";
@@ -94,6 +94,15 @@ export const autonomyBrief = (a: Autonomy, kindOrKinds: RoutineKind | RoutineKin
  * The board approval mode for a routine's runs. Auto-safe never waits: safe changes run, the rest is refused and
  * listed (src/autoSafe.ts). Report-only refuses every change the same way (nothing to wait for either).
  */
+/** The routine as fixed steps (auto-safe and report-only); undefined = one AI session ("ask"). */
+export function pipelineOf(r: Pick<Routine, "kind" | "kinds" | "autonomy">): Job["pipeline"] | undefined {
+  if (r.autonomy !== "auto-safe" && r.autonomy !== "report") return undefined;
+  const kinds = routineKindsOf(r);
+  const aiTasks = kinds.filter((k) => k === "vuln-scan" || k === "blog-draft")
+    .map((k) => ({ label: KINDS[k].label, brief: `${KINDS[k].brief}\n\n${autonomyBrief(r.autonomy, k)}` }));
+  return { kinds, autonomy: r.autonomy, ...(aiTasks.length ? { aiTasks } : {}) };
+}
+
 export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" ? "safe" : a === "report" ? "report" : "every");
 
 /* ------------------------------------------------------------------ schedule */
@@ -232,18 +241,22 @@ export class Autopilot {
       approvalMode: approvalModeOf(r.autonomy),
       siteIds: r.siteIds,
     }, who);
+    // Auto-safe and report-only routines run as fixed steps in code; the AI only fixes findings (src/pipeline.ts).
+    // "Ask" routines still run as one AI session: they need a person's yes in the middle, which steps cannot wait for.
+    const pipeline = pipelineOf(r);
+    if (pipeline) board.setPipeline(t.id, pipeline);
     const checking: PreflightResult = { status: "checking", checks: [], startedAt: iso() };
     const shown = board.setPreflight(t.id, checking) ?? t;
     this.store.put({ ...r, lastRunAt: iso(), lastTaskId: t.id, lastPreflight: checking, nextRunAt: nextRun(r).toISOString(), updatedAt: iso() });
-    const p = this.preflight(r.id, t.id, agentsToTry(t.model || secrets.defaultModel()), who).finally(() => this.checking.delete(t.id));
+    const p = this.preflight(r.id, t.id, agentsToTry(t.model || secrets.defaultModel()), who, !pipeline).finally(() => this.checking.delete(t.id));
     this.checking.set(t.id, p);
     return shown;
   }
 
   /** Check the agent and the browser, then start the task's sites or skip them with the reason. */
-  private async preflight(routineId: string, taskId: string, models: string[], who: { id: string; name: string }): Promise<PreflightResult | undefined> {
+  private async preflight(routineId: string, taskId: string, models: string[], who: { id: string; name: string }, browserRequired = true): Promise<PreflightResult | undefined> {
     let pf: PreflightResult;
-    try { pf = await runPreflight(this.checks, { models }); }
+    try { pf = await runPreflight(this.checks, { models, browserRequired }); }
     catch (e) {
       const at = iso();
       pf = { status: "failed", checks: [], startedAt: at, finishedAt: at, summary: `Skipped: the preflight itself failed (${(e as Error).message})` };

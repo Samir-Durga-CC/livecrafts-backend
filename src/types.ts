@@ -142,6 +142,10 @@ export interface Job {
   partial?: { steps: ModelMessage[]; tools: { toolCallId: string; toolName: string; output: unknown; error?: string }[] };
   /** The current request's task list (see JobPlan). */
   plan?: JobPlan;
+  /** An Automation run made of fixed steps run by code, the AI only for fixes (src/pipeline.ts); unset = the AI runs it all. */
+  pipeline?: { kinds: string[]; autonomy: "auto-safe" | "report"; aiTasks?: { label: string; brief: string }[] };
+  /** The pipeline left the site alone (a chat was changing it): the board shows the run as skipped, with this reason. */
+  skipReason?: string;
   /** When the current run started (for "working for 2m 10s" in the background list). */
   runStartedAt?: string;
   result?: string;

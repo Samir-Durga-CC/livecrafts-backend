@@ -1,0 +1,169 @@
+/**
+ * An Automation routine as fixed steps run by code (src/pipeline.ts), against a fake site: no model, no browser,
+ * no PageSpeed. Checks the order, the skip rules (busy site, healthy site, report only, no browser), plugin update
+ * rules, the AI fix step, the recheck that undoes a change that made the site slower, and the link check.
+ */
+import { bumpOf, checkLinks, planPluginUpdates, runPipeline, type PipelineDeps, type PipelineSpec, type SpeedRunLike } from "../src/pipeline.js";
+
+let failed = 0;
+const ok = (c: unknown, w: string) => { console.log(`  ${c ? "ok " : "FAIL"} ${w}`); if (!c) failed++; };
+
+const fix = (id: string, ms: number) => ({ id, category: "performance", title: `Fix ${id}`, detail: `${id} detail`, savingsMs: ms, savingsBytes: 0, savingsCls: 0 });
+const run = (id: string, phone: number, desktop: number, fixes = [fix("render-blocking", 1200), fix("unused-css", 400), fix("tiny", 10)]): SpeedRunLike => ({
+  id, status: "done", fixState: {},
+  reports: [
+    { device: "mobile", url: "https://a.example/", scores: { performance: phone, accessibility: 95 }, fixes },
+    { device: "desktop", url: "https://a.example/", scores: { performance: desktop, accessibility: 95 }, fixes },
+  ],
+});
+
+function fake(o: Partial<PipelineDeps> & { runs?: SpeedRunLike[]; status?: number; body?: string } = {}) {
+  const log: Array<{ type: string; data: any }> = [];
+  const calls = { updates: [] as string[], agent: [] as string[], reverted: 0, speed: 0 };
+  const runs = o.runs ?? [run("before", 60, 80), run("after", 62, 81)];
+  const byId = new Map(runs.map((r) => [r.id, r]));
+  const deps: PipelineDeps = {
+    siteUrl: "https://a.example/",
+    signal: new AbortController().signal,
+    emit: (type, data) => log.push({ type, data }),
+    busyChats: () => [],
+    fetch: (async () => new Response(o.body ?? "<html>ok</html>", { status: o.status ?? 200, headers: { "content-type": "text/html" } })) as any,
+    plugins: async () => ({ canModify: true, outdated: [
+      { plugin: "seo/seo.php", name: "SEO", from: "2.1.0", to: "2.1.4", compatible: true },
+      { plugin: "big/big.php", name: "Big", from: "3.9.0", to: "4.0.0", compatible: true },
+    ] }),
+    updatePlugin: async (p) => { calls.updates.push(p); return { ok: true, from: "2.1.0", to: "2.1.4" }; },
+    speedCheck: async () => runs[Math.min(calls.speed++, runs.length - 1)],
+    reload: (id) => byId.get(id),
+    agent: async (t) => {
+      calls.agent.push(t.prompt);
+      const b = byId.get("before");
+      if (b) b.fixState = { "mobile:render-blocking": { status: "fixed" }, "desktop:render-blocking": { status: "fixed" } };
+      return { ok: true, summary: "render-blocking: fixed", changes: [{ id: "lc_1", title: "Defer scripts", status: "live" }] };
+    },
+    revert: async (list) => { calls.reverted += list.length; return { reverted: list.length, failed: [] }; },
+    look: async () => "the home page opens in the browser",
+    ...o,
+  };
+  return { deps, log, calls };
+}
+const spec = (kinds: string[], autonomy: PipelineSpec["autonomy"] = "auto-safe"): PipelineSpec => ({ kinds, autonomy });
+const lastPlan = (log: Array<{ type: string; data: any }>) => [...log].reverse().find((e) => e.type === "plan")!.data.items as Array<{ content: string; status: string }>;
+const step = (log: any[], name: RegExp) => lastPlan(log).find((i) => name.test(i.content))?.status;
+
+ok(bumpOf("2.1.0", "2.1.4") === "patch" && bumpOf("2.1.0", "2.2") === "minor" && bumpOf("3.9", "4.0") === "major" && bumpOf("x", "1") === "major", "version bumps");
+{
+  const p = planPluginUpdates([
+    { plugin: "a", name: "A", from: "1.0.0", to: "1.1.0", compatible: true },
+    { plugin: "b", name: "B", from: "1.0.0", to: "1.0.1", compatible: true },
+    { plugin: "c", name: "C", from: "1.0", to: "2.0", compatible: true },
+    { plugin: "d", name: "D", from: "1.0", to: "1.0.1", compatible: false },
+    { plugin: "e", name: "Elementor", from: "3.1.0", to: "3.2.0", compatible: true, dbHeavy: true },
+    { plugin: "f", name: "Woo", from: "3.1.0", to: "3.1.2", compatible: true, dbHeavy: true },
+  ]);
+  ok(p.go.map((x) => x.plugin).join() === "b,f,a" && p.wait.map((x) => x.plugin).join() === "c,d,e", "auto-safe updates minor/patch, patches first; major, incompatible and database-changing minor wait");
+}
+
+/* the whole thing, not healthy: plugins, check, AI fix, recheck, links, look, report */
+{
+  const f = fake();
+  const r = await runPipeline(spec(["plugin-updates", "health-fix"]), f.deps);
+  ok(r.status === "completed", "a normal run completes");
+  ok(f.calls.updates.join() === "seo/seo.php", "only the patch update ran; the major one waits");
+  ok(/Update Big 3\.9\.0 → 4\.0\.0 \(major update/.test(r.report), "the major update is listed under Needs approval");
+  ok(f.calls.agent.length === 1 && /render-blocking/.test(f.calls.agent[0]) && /unused-css/.test(f.calls.agent[0]) && !/tiny/.test(f.calls.agent[0]), "the AI gets the high and medium findings only");
+  ok(/Do NOT run health_cycle/.test(f.calls.agent[0]), "and is told the routine rechecks by itself");
+  ok(f.calls.speed === 2 && /phone 60 → 62/.test(r.report), "rechecked and compared");
+  ok(lastPlan(f.log).every((i) => i.status === "completed"), "every step completed");
+  ok(f.log.filter((e) => e.type === "tool_start").length === f.log.filter((e) => e.type === "tool_end").length, "every log line that started ended");
+  const order = lastPlan(f.log).map((i) => i.content);
+  ok(order.indexOf("Update plugins") < order.indexOf("Run the health check") && order.indexOf("Run the health check") < order.indexOf("Fix important findings (AI)"), "plugins before the health check, the check before the fixes");
+  ok(/1 of 2 marked fixed/.test(r.report) && /Fix: Fix unused-css/.test(r.report), "the report counts the marks; an unfixed finding needs approval");
+}
+
+/* healthy: no AI, no recheck when nothing changed */
+{
+  const f = fake({ runs: [run("before", 95, 99, [fix("unused-css", 400)])] });
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(r.status === "completed" && f.calls.agent.length === 0 && f.calls.speed === 1, "healthy (90+): no AI, no recheck");
+  ok(step(f.log, /^Fix/) === "cancelled" && step(f.log, /^Recheck/) === "cancelled" && /healthy/.test(r.report), "the skipped steps say so");
+}
+
+/* slower after the fixes: undone, raised */
+{
+  const f = fake({ runs: [run("before", 70, 85), run("after", 60, 84)] });
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(r.status === "failed" && f.calls.reverted === 1 && /^P2: the site is slower/.test(r.error ?? ""), "slower after the fixes: the AI's change is undone and the run asks a person to look (P2)");
+}
+
+/* a chat is busy on the site */
+{
+  const f = fake({ busyChats: () => ["Change the hero title"] });
+  const r = await runPipeline(spec(["plugin-updates", "health-fix"]), f.deps);
+  ok(r.status === "skipped" && /a chat is changing this site/.test(r.reason ?? "") && !f.calls.updates.length && !f.calls.speed, "a chat busy on the site: skipped, nothing touched");
+}
+
+/* the site is down */
+{
+  const f = fake({ status: 500 });
+  const r = await runPipeline(spec(["plugin-updates", "health-fix"]), f.deps);
+  ok(r.status === "failed" && /^P1 CRITICAL: the site is down/.test(r.error ?? "") && !f.calls.updates.length, "site down (500): P1, nothing changed");
+  const g = fake({ body: "<p>There has been a critical error on this website.</p>" });
+  ok((await runPipeline(spec(["health-fix"]), g.deps)).status === "failed", "a PHP critical error page counts as down");
+}
+
+/* report only */
+{
+  const f = fake();
+  const r = await runPipeline(spec(["plugin-updates", "health-fix"], "report"), f.deps);
+  ok(r.status === "completed" && !f.calls.updates.length && !f.calls.agent.length && /Update SEO/.test(r.report) && /Fix: Fix render-blocking/.test(r.report), "report only: nothing changed, everything listed");
+}
+
+/* no browser */
+{
+  const f = fake({ look: async () => { throw new Error("browserType.connectOverCDP: 502"); } });
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(r.status === "completed" && step(f.log, /^Look/) === "cancelled" && /browser is not available/.test(r.report), "no browser: only the look is skipped, the run completes");
+}
+
+/* a plugin update that rolls back */
+{
+  const f = fake({ updatePlugin: async () => ({ ok: true, rolledBack: true, error: "home page broke" }) });
+  const r = await runPipeline(spec(["plugin-updates"]), f.deps);
+  ok(r.status === "failed" && /broke the site and was rolled back/.test(r.error ?? ""), "a rolled-back update is reported for a person");
+}
+
+/* an old Livecrafts plugin cannot list plugins: a warning, not a failed run */
+{
+  const f = fake({ plugins: async () => { throw new Error("This needs the Livecrafts plugin 0.19 or newer"); } });
+  const r = await runPipeline(spec(["plugin-updates"]), f.deps);
+  ok(r.status === "completed" && /Plugins could not be read.*0\.19/.test(r.report), "plugins unreadable (old plugin): the run completes and says why");
+}
+
+/* stop */
+{
+  const ac = new AbortController();
+  const f = fake({ signal: ac.signal, updatePlugin: async () => { ac.abort(new Error("Stopped by the person")); return { ok: true, to: "2.1.4" }; } });
+  const r = await runPipeline(spec(["plugin-updates", "health-fix"]), f.deps).then(() => "finished", (e) => (e as Error).message);
+  ok(r === "Stopped by the person" && f.calls.speed === 0, "Stop ends the run at the next step");
+}
+
+/* links */
+{
+  const pages: Record<string, { status: number; html?: string }> = {
+    "https://a.example/": { status: 200, html: '<a href="/about">About</a><img src="/img/gone.png"><a href="https://other.example/x">x</a><a href="https://blocked.example/">b</a>' },
+    "https://a.example/about": { status: 200, html: '<a href="/missing">m</a>' },
+    "https://a.example/img/gone.png": { status: 404 },
+    "https://a.example/missing": { status: 410 },
+    "https://other.example/x": { status: 200 },
+    "https://blocked.example/": { status: 403 },
+  };
+  const f = (async (u: string) => {
+    const p = pages[u] ?? { status: 404 };
+    return new Response(p.html ?? "", { status: p.status, headers: { "content-type": p.html ? "text/html" : "image/png" } });
+  }) as any;
+  const r = await checkLinks("https://a.example/", f, new AbortController().signal);
+  ok(r.pages === 2 && r.broken.map((b) => b.url).sort().join() === "https://a.example/img/gone.png,https://a.example/missing", "links: own 404/410 found, a site that refuses robots (403) is not reported");
+}
+
+console.log(failed ? `\n${failed} FAILED` : "\nall pipeline checks passed"); process.exit(failed ? 1 : 0);

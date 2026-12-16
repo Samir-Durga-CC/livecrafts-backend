@@ -49,6 +49,11 @@ export interface PreflightOptions {
   backoffMs?: number[];
   /** Give up on one try after this long. */
   timeoutMs?: number;
+  /**
+   * false: a missing browser does not skip the run (a pipeline routine uses it only for its last look); the check
+   * still shows, as a warning. Default true.
+   */
+  browserRequired?: boolean;
 }
 
 const firstLine = (s: unknown) => String(s ?? "").split("\n")[0].trim().slice(0, 300);
@@ -117,7 +122,9 @@ export async function runPreflight(deps: PreflightDeps, opts: PreflightOptions):
     }, o, sleep),
   ]);
 
-  const bad = checks.filter((c) => !c.ok);
+  const bad = checks.filter((c) => !c.ok && !(c.id === "browser" && opts.browserRequired === false));
+  const warn = checks.find((c) => !c.ok && c.id === "browser" && opts.browserRequired === false);
+  if (warn) warn.detail = `${warn.detail.replace(/\.?$/, ".")} The routine runs without it; only its last look at the home page is skipped.`;
   return {
     status: bad.length ? "failed" : "passed",
     checks,

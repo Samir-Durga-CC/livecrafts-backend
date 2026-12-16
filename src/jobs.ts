@@ -56,6 +56,8 @@ export interface RequestOptions {
   origin?: JobOrigin;
   /** The sender may use the assistant's own wp-admin browser (decided by the server from who is asking). */
   wpAdmin?: boolean;
+  /** Run fixed steps in code instead of the AI (an Automation routine, src/pipeline.ts). */
+  pipeline?: Job["pipeline"];
 }
 const cleanMode = (m: unknown): ApprovalMode | undefined => (APPROVAL_MODES.includes(m as ApprovalMode) ? (m as ApprovalMode) : undefined);
 
@@ -152,7 +154,7 @@ export class JobRunner {
       layoutPicker: opts.layoutPicker === false ? false : undefined,
       actorToken: opts.actor?.token, actor: opts.actor ? { name: opts.actor.name, login: opts.actor.login } : undefined,
       accountId: opts.account?.id, accountName: opts.account?.name, projectId: opts.projectId || undefined, wpAdmin: opts.wpAdmin || undefined,
-      origin: opts.origin, title: opts.origin?.title };
+      origin: opts.origin, title: opts.origin?.title, ...(opts.pipeline ? { pipeline: opts.pipeline } : {}) };
     this.jobs.put(job);
     this.emit(job, "user", { text: prompt, fileIds, requestId: 1, approvalMode: job.approvalMode });
     this.emit(job, "status", { status: "queued" });
@@ -575,6 +577,117 @@ export class JobRunner {
     void wpAdmin.close(jobId, true);
   }
 
+  /**
+   * An Automation run of fixed steps (src/pipeline.ts): code runs them, the AI only fixes findings, as a session of
+   * its own on the same site (same model, same safety mode), whose actions show in this run's log.
+   */
+  private async runPipelineJob(job: Job, site: Site, ctl: { abort: AbortController; stop: boolean }) {
+    job.runStartedAt = new Date().toISOString();
+    job.skipReason = undefined; job.error = undefined;
+    this.setStatus(job, "running");
+    const bridge = new Bridge(site, job.actorToken);
+    const sp = defaultSpeedRuns();
+    const signal = ctl.abort.signal;
+    const children = new Set<string>();
+    const { runPipeline } = await import("./pipeline.js");
+    try {
+      const r = await runPipeline(job.pipeline!, {
+        siteUrl: site.url,
+        signal,
+        emit: (type, data) => this.emit(job, type, data),
+        busyChats: () => this.othersOnSite(job).filter((o) => !children.has(o.id)).map((o) => o.title),
+        fetch: (u, init) => fetch(u, init),
+        plugins: async () => {
+          const r = await bridge.plugins(true);
+          return { canModify: r.canModify, blocked: r.blocked || undefined,
+            outdated: r.plugins.filter((p) => p.update && !p.self).map((p) => ({ plugin: p.plugin, name: p.name, from: p.version, to: p.update!.version, compatible: !!p.update!.compatible, active: p.active, dbHeavy: !!p.dbHeavy })) };
+        },
+        updatePlugin: async (plugin) => {
+          const { pluginJobs } = await import("./pluginJobs.js");
+          const jobs = pluginJobs();
+          const j = await jobs.wait(jobs.start(site.id, bridge, plugin).id);
+          const r: any = j?.result;
+          return { ok: !!r?.ok && !j?.error, from: r?.from, to: r?.to, rolledBack: !!r?.rolledBack, error: j?.error ?? (r?.ok ? undefined : r?.message) };
+        },
+        speedCheck: async () => {
+          const run = await sp.wait(sp.start(site.id, site.url, ["mobile", "desktop"]).id);
+          if (!run || run.status !== "done") throw new Error(run?.error ?? "The speed test did not finish.");
+          return run as any;
+        },
+        reload: (id) => sp.get(id) as any,
+        agent: (task) => this.pipelineAgent(job, task, children, signal),
+        revert: async (list) => {
+          const failed: string[] = [];
+          let reverted = 0;
+          // newest first: a newer change to the same thing must go before an older one
+          for (const c of [...list].reverse()) {
+            const owner = [...children].map((id) => this.get(id)).find((j) => j?.changes?.some((x) => x.id === c.id));
+            const rec = owner?.changes?.find((x) => x.id === c.id);
+            try {
+              if (!owner || !rec) throw new Error("not found");
+              await revertChange(rec, { bridge });
+              rec.revertedAt = new Date().toISOString(); reverted++;
+              this.jobs.put(owner);
+            } catch (e) { failed.push(`${c.title}: ${(e as Error).message}`); }
+          }
+          return { reverted, failed };
+        },
+        look: async () => {
+          const { readPage } = await import("./browser.js");
+          const p: any = await readPage(site.url, {});
+          const imgs = Array.isArray(p?.images) ? p.images.length : 0;
+          return `the home page opens in the browser${p?.title ? ` ("${String(p.title).slice(0, 80)}")` : ""}${imgs ? `, ${imgs} images` : ""}`;
+        },
+      });
+      job.result = r.report;
+      if (ctl.stop || signal.aborted) { this.setStatus(job, "paused", { note: "Stopped." }); return; }
+      if (r.status === "skipped") { job.skipReason = r.reason; this.emit(job, "done", { text: r.report }); this.setStatus(job, "completed"); return; }
+      if (r.status === "failed") {
+        job.error = r.error ?? "The routine found problems.";
+        this.emit(job, "text", { text: r.report });
+        this.emit(job, "error", { error: job.error });
+        this.setStatus(job, "failed", { error: job.error });
+        return;
+      }
+      this.emit(job, "done", { text: r.report });
+      this.setStatus(job, "completed");
+    } catch (e) {
+      for (const id of children) { try { this.stop(id); } catch { /* gone */ } }
+      if (ctl.stop || signal.aborted) { this.setStatus(job, "paused", { note: "Stopped." }); return; }
+      job.error = (e as Error).message.split("\n")[0];
+      log("error", "pipeline failed", { site: site.id, job: job.id, error: job.error });
+      this.emit(job, "error", { error: job.error });
+      this.setStatus(job, "failed", { error: job.error });
+    }
+  }
+
+  /** The AI step of a pipeline: a session of its own (hidden like every run), mirrored into the run's log. */
+  private pipelineAgent(parent: Job, task: { title: string; prompt: string }, children: Set<string>, signal: AbortSignal) {
+    return new Promise<{ ok: boolean; summary?: string; error?: string; changes: { id: string; title: string; status?: string }[] }>((resolve) => {
+      const child = this.create(parent.siteId, task.prompt,
+        "This is one step of an Automation routine; code runs the other steps. Nobody is watching live: do the work without questions and end with a short summary.",
+        [], { approvalMode: parent.approvalMode, model: parent.model, layoutPicker: false, origin: parent.origin && { ...parent.origin, title: `${parent.origin.title} · ${task.title}` } });
+      children.add(child.id);
+      const MIRROR = new Set(["tool_start", "tool_end"]);
+      let off = () => {};
+      const settle = () => {
+        const j = this.get(child.id)!;
+        if (!["completed", "failed", "paused", "interrupted", "waiting_approval"].includes(j.status)) return;
+        off(); signal.removeEventListener("abort", onAbort);
+        // waiting for a person is not allowed in a routine (background modes never wait); treat as not finished
+        if (j.status === "waiting_approval") try { this.stop(j.id); } catch { /* gone */ }
+        const changes = (j.changes ?? []).filter((c) => !c.revertedAt).map((c) => ({ id: c.id, title: c.title, status: c.status }));
+        resolve({ ok: j.status === "completed", summary: j.result, error: j.status === "completed" ? undefined : (j.error ?? `The AI session ended as ${j.status}.`), changes });
+      };
+      const onAbort = () => { try { this.stop(child.id); } catch { /* gone */ } };
+      signal.addEventListener("abort", onAbort, { once: true });
+      off = this.subscribe(child.id, (e) => {
+        if (MIRROR.has(e.type)) this.emit(parent, e.type, e.data);
+        if (e.type === "status") queueMicrotask(settle);
+      });
+    });
+  }
+
   /** Follow a job: replays stored events after `afterSeq`, then streams new ones. Returns an unsubscribe function. */
   subscribe(jobId: string, listener: Listener, afterSeq = 0): () => void {
     const job = this.mustGet(jobId);
@@ -771,6 +884,7 @@ export class JobRunner {
     const ctl = { abort: new AbortController(), stop: this.stopRequested.delete(jobId), toolsRunning: 0 };
     this.control.set(jobId, ctl);
     if (ctl.stop) { this.setStatus(job, "paused"); return; }
+    if (job.pipeline && storedSite) return this.runPipelineJob(job, storedSite, ctl);
     const stepMessages: ModelMessage[] = [];                                  // finished steps of this run
     const toolResults: { toolCallId: string; toolName: string; output: any; error?: string }[] = [];
     let block = "";

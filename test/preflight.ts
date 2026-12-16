@@ -79,13 +79,13 @@ const who = { id: "_root", name: "Test" };
 const routine = (ap: InstanceType<typeof Autopilot>) => ap.create({ kinds: ["health-fix", "broken-links"], siteIds: ["site_a", "site_b"], every: "weekly", day: 3, time: "12:00", autonomy: "auto-safe" });
 
 {
-  const ap = new Autopilot(path.join(data, "ap-bad"), { testModel: modelOk, openBrowser: browserBad, sleep: noWait });
+  const ap = new Autopilot(path.join(data, "ap-bad"), { testModel: modelBad, openBrowser: browserBad, sleep: noWait });
   const r = routine(ap);
   const t = ap.run(r.id, who);
   ok(t.preflight?.status === "checking" && t.runs.every((x) => x.state === "todo"), "run now: checking first, nothing queued yet");
   await ap.checking.get(t.id);
   const after = board.get(t.id)!;
-  ok(after.runs.every((x) => x.state === "skipped" && /Browser not available/.test(x.error ?? "") && !x.jobId), "browser down: every site skipped with the reason, no session");
+  ok(after.runs.every((x) => x.state === "skipped" && /AI agent not available/.test(x.error ?? "") && !x.jobId), "no AI agent: every site skipped with the reason, no session");
   ok(after.preflight?.status === "failed" && statusOf(after) === "review", "task shows the failed checks and sits in Needs you");
   ok(ap.get(r.id)?.lastPreflight?.status === "failed", "the routine remembers the last preflight");
   const n = needsYou([after]);
@@ -105,7 +105,22 @@ const routine = (ap: InstanceType<typeof Autopilot>) => ap.create({ kinds: ["hea
   ok(after.preflight?.status === "passed" && after.runs.every((x) => x.state === "queued"), "both there: the sites are queued");
   board.stop(after.id);
 }
-ok(made === 0, "no session was made while checking or after a skip");
+{
+  // an auto-safe routine runs as fixed steps: the browser is only its last look, so a missing browser is a warning
+  const ap = new Autopilot(path.join(data, "ap-nobrowser"), { testModel: modelOk, openBrowser: browserBad, sleep: noWait });
+  const r = routine(ap);
+  const t = ap.run(r.id, who);
+  await ap.checking.get(t.id);
+  const after = board.get(t.id)!;
+  const b = after.preflight?.checks.find((c) => c.id === "browser");
+  ok(after.preflight?.status === "passed" && b && !b.ok && /runs without it/.test(b.detail), "pipeline routine, browser down: passes with a warning on the browser check");
+  ok(!!after.pipeline && after.pipeline.kinds.join() === "health-fix,broken-links", "the task carries its pipeline");
+  board.stop(after.id);
+}
+{
+  const { pipelineOf } = await import("../src/autopilot.js");
+  ok(!pipelineOf({ kind: "health-fix", autonomy: "ask" }) && pipelineOf({ kind: "blog-draft", autonomy: "auto-safe" })?.aiTasks?.[0].label === "Blog draft", "'ask' routines stay one AI session; AI-by-nature tasks become AI steps");
+}
 {
   // staging runs two server processes on one data folder: a due routine starts once, not twice
   const dir = path.join(data, "ap-two");

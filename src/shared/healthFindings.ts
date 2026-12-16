@@ -10,6 +10,9 @@ export interface HfReport { device: string; url: string; scores: { accessibility
 export interface HfRun { id: string; reports: HfReport[]; fixState?: Record<string, { status: string }> }
 export interface HfPlugin { name: string; version: string; self?: boolean; update?: { version: string; compatible?: boolean } | null }
 
+/** A site is healthy at this phone AND desktop score with nothing of high impact: speed findings are then left alone. */
+export const HEALTHY_SCORE = 90;
+
 export type Impact = "high" | "medium" | "low";
 export interface Finding {
   /** Stable key: "speed:<fix id>", "plugins", "a11y". */
