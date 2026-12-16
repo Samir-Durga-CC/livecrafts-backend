@@ -68,8 +68,9 @@ export class RailwaySandboxes implements ShellSandboxProvider {
   private env() { return this.cfg.environmentId; }
 
   async create(o: CreateOptions): Promise<ShellSandbox> {
-    const input: Record<string, unknown> = { environmentId: this.env(), networkIsolation: o.publicPort ? "PRIVATE" : "ISOLATED" };
-    if (o.publicPort) input.publicDomains = [{ port: o.publicPort }];
+    const ports = [...new Set([...(o.publicPort ? [o.publicPort] : []), ...(o.extraPublicPorts ?? [])])];
+    const input: Record<string, unknown> = { environmentId: this.env(), networkIsolation: ports.length ? "PRIVATE" : "ISOLATED" };
+    if (ports.length) input.publicDomains = ports.map((port) => ({ port }));
     if (o.template) input.template = { name: templateKey(o.template) };
     if (o.variables && Object.keys(o.variables).length) input.variables = o.variables;
     if (o.idleTimeoutMinutes != null) input.idleTimeoutMinutes = o.idleTimeoutMinutes;
@@ -151,7 +152,20 @@ export class RailwaySandboxes implements ShellSandboxProvider {
   async ensureTemplate(recipe: TemplateRecipe, onLog: (line: string) => void = () => {}): Promise<string> {
     const key = templateKey(recipe);
     if ((await this.checkpoints()).includes(key)) return key;
-    onLog(`Preparing sandbox image ${key} (first time only, a few minutes)...`);
+    // A long step can lose its connection at Railway's edge (502/503/504) while the command is still running there. The step
+    // is not retried on that sandbox (it could collide with itself); the whole image is made again on a fresh one.
+    for (let attempt = 1; ; attempt++) {
+      onLog(`Preparing sandbox image ${key} (first time only, a few minutes)${attempt > 1 ? `, attempt ${attempt}` : ""}...`);
+      try { return await this.prepareTemplate(recipe, key, onLog); }
+      catch (e) {
+        const transient = e instanceof RailwayError && [502, 503, 504].includes(e.status ?? 0);
+        if (!transient || attempt >= 3) throw e;
+        onLog(`Railway's gateway dropped the connection (${e.status}); starting the image over on a fresh sandbox.`);
+      }
+    }
+  }
+
+  private async prepareTemplate(recipe: TemplateRecipe, key: string, onLog: (line: string) => void): Promise<string> {
     const sb = await this.create({ idleTimeoutMinutes: 5 });
     try {
       await this.waitRunning(sb.id);

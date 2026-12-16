@@ -32,6 +32,7 @@ import { parseOpenCodeModel } from "./opencode/config.js";
 import { sandboxOpenCodeConfig, sandboxOpenCodeHost } from "./opencode/sandboxHost.js";
 import { signSandboxPass } from "./opencode/sandboxAuth.js";
 import { SANDBOX_PATHS, shellSandboxProvider } from "./shellSandbox/index.js";
+import { sandboxWordPressFor, withSandboxSiteUrl, WP_SANDBOX_NOTE } from "./wpbox/sandboxSite.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
 import { wpAdmin } from "./wpadmin.js";
 import { cleanPlan, healthLines } from "./workspace.js";
@@ -902,11 +903,14 @@ export class JobRunner {
         const inSandbox = !!sandboxes && /^https:\/\//.test(publicUrl);
         const pass = inSandbox ? signSandboxPass({ jobId: job.id, siteId: site.id }) : "";
         const toolCalls = new Map<string, string>();
+        // A site whose WordPress lives in the sandbox (src/wpbox/): started next to OpenCode, registered with its public address.
+        const wpSandbox = inSandbox ? sandboxWordPressFor(site, this.sites, (level, message) => this.emit(job, "bg_log", { level, message }),
+          (url) => this.emit(job, "site_ready", { siteId: site.id, url })) : undefined;
         const oc = await runOpenCode({
           ...(inSandbox ? {
             config: sandboxOpenCodeConfig({ model: parseOpenCodeModel(requestedModel), publicUrl, siteId: site.id, jobId: job.id, pass }),
             directory: SANDBOX_PATHS.work,
-            startHost: sandboxOpenCodeHost({ provider: sandboxes!, onLog: (level, message) => this.emit(job, "bg_log", { level, message }) }),
+            startHost: sandboxOpenCodeHost({ provider: sandboxes!, onLog: (level, message) => this.emit(job, "bg_log", { level, message }), wordpress: wpSandbox }),
             onTool: (t) => {
               const name = t.agent ? `${t.tool} (${t.agent})` : t.tool;
               if (t.phase === "start") { toolCalls.set(t.callID, name); this.emit(job, "tool_start", { tool: name, input: t.input }); }
@@ -914,7 +918,13 @@ export class JobRunner {
             },
           } : {}),
           model: requestedModel, prompt: hist,
-          system: inSandbox ? sys + "\n\nYOUR MACHINE: you work on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet). Use your own tools there: bash, read/edit/write files, webfetch. " +
+          // Once its WordPress is up: the real address everywhere in the prompt, and the site's status read from it.
+          ...(wpSandbox ? { refreshSystem: async (system: string) => {
+            const fresh = this.sites.get(site.id) ?? site;
+            const freshCtx = await siteContext(new Bridge(fresh, job.actorToken), undefined, null, fresh.id).catch(() => "");
+            return withSandboxSiteUrl(ctx.siteContext && freshCtx ? system.split(ctx.siteContext).join(freshCtx) : system, site.url, fresh.url);
+          } } : {}),
+          system: inSandbox ? sys + (wpSandbox ? WP_SANDBOX_NOTE : "") + "\n\nYOUR MACHINE: you work on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet). Use your own tools there: bash, read/edit/write files, webfetch. " +
             "For independent pieces of work, start subagents with the task tool - they run in parallel. Your browser is the steel_browser_* tools (a real Chromium; the person watches it live): use it to look at sites and check your work. " +
             "Changes to the customer's WordPress site still go through the livecraft_* tools (they keep the history and ask the person when needed)." : sys, title: `${site.name}: ${lastRequestText(job).slice(0, 60)}`,
           mcpUrl: `${this.localServerUrl}/mcp/${site.id}?jobId=${encodeURIComponent(job.id)}`,

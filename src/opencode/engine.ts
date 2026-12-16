@@ -35,6 +35,8 @@ export interface OpenCodeRun {
   /** "opencode:<provider>/<model>" */
   model: string;
   system: string;
+  /** Rewrites the system prompt once the host is up (a sandbox's WordPress gets its address only then). */
+  refreshSystem?: (system: string) => string | Promise<string>;
   prompt: string;
   title?: string;
   mcpUrl: string;
@@ -96,7 +98,8 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
     const onAbort = () => { aborting ??= client.session.abort({ sessionID }).then(() => {}, () => {}); };
     if (r.abortSignal.aborted) onAbort();
     else r.abortSignal.addEventListener("abort", onAbort, { once: true });
-    await client.session.promptAsync({ sessionID, system: r.system, model, parts: [{ type: "text", text: r.prompt }] }, { throwOnError: true } as any);
+    const system = r.refreshSystem ? await r.refreshSystem(r.system) : r.system;
+    await client.session.promptAsync({ sessionID, system, model, parts: [{ type: "text", text: r.prompt }] }, { throwOnError: true } as any);
     r.onLog?.("info", `OpenCode session ${sessionID} started (${model.providerID}/${model.modelID}, tools: ${r.config ? "its own + " : ""}${MCP_NAME}${r.config ? " + browser" : " only"})`);
 
     const role = new Map<string, string>();                 // messageID → user | assistant

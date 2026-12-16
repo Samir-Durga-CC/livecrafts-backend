@@ -1,0 +1,40 @@
+#!/bin/bash
+# lc-wp up: seed /site from the template (first start), set this box's logins, serve on :8080.
+set -e
+export HOME=/tmp
+SITE=/site STATE=/state
+case "${1:-up}" in
+up)
+  # Read the site's files in parallel right away: a sandbox restored from a saved image loads its disk lazily, and one
+  # file at a time (what PHP does) is several times slower than many at once. Harmless where the disk is already local.
+  ( find "$SITE" /opt/site-template -name '*.php' -print0 2>/dev/null | xargs -0 -r -P 32 -n 64 cat > /dev/null 2>&1 & ) 2>/dev/null
+  mkdir -p "$SITE" "$STATE"
+  [ -f "$SITE/wp-config.php" ] || cp -a /opt/site-template/. "$SITE/"
+  if [ ! -s "$STATE/box.json" ]; then
+    # This box's own logins AND its Livecrafts setup (fresh widget secret, build mode, motion, a 7-day deploy pass made after
+    # the password, which it is tied to), in ONE wp-cli start without the heavy plugins: the backend then only checks and saves.
+    ( umask 077; wp --allow-root --path="$SITE" --skip-themes --skip-plugins=elementor,advanced-custom-fields eval '
+        $u = get_user_by("login", "lc"); $pass = wp_generate_password(24, false); wp_set_password($pass, $u->ID);
+        list($app) = WP_Application_Passwords::create_new_application_password($u->ID, array("name" => "Livecrafts box"));
+        $out = array("user" => "lc", "adminPassword" => $pass, "appPassword" => $app);
+        if (function_exists("livecrafts_secret")) {
+          $out["secret"] = livecrafts_secret(true);
+          livecrafts_build_set(720, $u->ID);
+          livecrafts_motion_save(array("enabled" => true, "level" => "standard", "smooth" => false));
+          $dp = livecrafts_pass_create($u->ID, "week", "Livecrafts box");
+          if (!is_wp_error($dp)) $out["deployPass"] = array("token" => $dp["token"], "id" => $dp["pass"]["id"], "expires" => $dp["pass"]["expires"]);
+        }
+        echo wp_json_encode($out);' > "$STATE/box.json.tmp" )
+    grep -q appPassword "$STATE/box.json.tmp" && mv "$STATE/box.json.tmp" "$STATE/box.json"
+  fi
+  [ -n "$LC_BOX_URL" ] && echo "$LC_BOX_URL" > "$STATE/url"   # so `lc-wp wp ...` (wp-cli) knows the site's public address too
+  echo "lc-wp: ready, serving on :8080"
+  # opcache: the built-in server is PHP's CLI, where the opcode cache is off by default (every request would recompile
+  # WordPress and its plugins, ~0.9 s a page with Elementor).
+  exec env PHP_CLI_SERVER_WORKERS=4 php -d opcache.enable_cli=1 -d opcache.memory_consumption=128 -d opcache.validate_timestamps=1 -d opcache.revalidate_freq=0 \
+    -d upload_max_filesize=64M -d post_max_size=64M -d memory_limit=512M \
+    -S 0.0.0.0:8080 -t "$SITE" /opt/lc/router.php
+  ;;
+wp) shift; [ -s "$STATE/url" ] && export LC_BOX_URL="$(cat "$STATE/url")"; exec wp --allow-root --path="$SITE" "$@" ;;
+*) echo "usage: lc-wp up | wp <args>"; exit 2 ;;
+esac

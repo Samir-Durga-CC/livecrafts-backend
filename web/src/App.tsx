@@ -198,7 +198,10 @@ export default function App({ route }: { route: Route }) {
       if (e.type === "status") refreshJobs();
       if (!fresh(e.ts)) return;
       if (e.type === "tool_end" && e.data.tool === "show_in_workspace" && e.data.ok) applyShow(e.data.ui);
-      else if (e.type === "tool_start" && String(e.data.tool).startsWith("wp_admin_") && !browserShown) { browserShown = true; showTab("browser"); }
+      // The assistant's browser: wp-admin tools, or OpenCode's own browser in a sandbox chat (steel_browser_*).
+      else if (e.type === "tool_start" && /^(wp_admin_|steel_browser_)/.test(String(e.data.tool)) && !browserShown) { browserShown = true; showTab("browser"); }
+      // A WordPress in the chat's sandbox came up at a new address: reload the site (the Preview follows it) and show the browser.
+      else if (e.type === "site_ready") { refreshSites(); if (!browserShown) { browserShown = true; showTab("browser"); } }
       else if (e.type === "tool_end" && e.data.ok && WRITE_TOOLS.includes(String(e.data.tool)) && e.data.tool !== "wp_admin_save") {
         setTab("preview");
         if ((e.data.tool === "create_page" || e.data.tool === "create_post" || e.data.tool === "create_blog_post") && e.data.ui?.link) setNavigate({ url: String(e.data.ui.link), n: Date.now() });
@@ -208,7 +211,7 @@ export default function App({ route }: { route: Route }) {
         setTab("preview");
       }
     }, setLive);
-  }, [jobId, refreshJobs, applyShow, setTab, showTab]);
+  }, [jobId, refreshJobs, refreshSites, applyShow, setTab, showTab]);
 
   const site = sites.find((s) => s.id === siteId);
   const project = projects.find((p) => p.id === projectId);

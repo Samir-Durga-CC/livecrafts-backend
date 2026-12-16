@@ -58,6 +58,8 @@ export interface CreateOptions {
    * acceptable only because the one service there (Steel) answers nothing without its key.
    */
   publicPort?: number;
+  /** More ports that get a public HTTPS address (e.g. the WordPress site the agent builds). Needs publicPort or its own PRIVATE network. */
+  extraPublicPorts?: number[];
 }
 
 export interface ShellSandboxProvider {

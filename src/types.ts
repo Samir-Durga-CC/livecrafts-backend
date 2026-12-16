@@ -62,6 +62,8 @@ export interface JobEvent {
     | "subagent_log"
     | "subagent_end"
     | "bg_log"
+    /** The site's address changed (a WordPress in the chat's sandbox came up): { siteId, url } */
+    | "site_ready"
     | "terminal_output"
     | "plan"
     | "side_question"

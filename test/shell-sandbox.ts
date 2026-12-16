@@ -137,6 +137,29 @@ console.log("\n4) templates (checkpoints)");
   ok("a failing step stops it: no checkpoint, sandbox still destroyed, the step and its error reported");
 }
 
+console.log("\n4b) the gateway drops a long step: the image starts over on a fresh sandbox");
+{
+  const key = templateKey(SHELL_TEMPLATE);
+  let execs = 0, creates = 0, destroys = 0;
+  const mk2 = (always: boolean) => fakeRailway({
+    sandboxCheckpoints: () => [],
+    sandboxCreate: () => { creates++; return node("prep" + creates, "CREATING"); },
+    sandbox: (v) => node(v.id, "RUNNING"),
+    sandboxHeartbeat: () => ({ id: "prep" }),
+    sandboxExec: () => { execs++; return (always || execs === 2) ? new Response("<html>504</html>", { status: 504 }) : { exitCode: 0, stdout: "", stderr: "", timedOut: false, truncated: false }; },
+    sandboxCheckpointCreate: () => ({ id: key }),
+    sandboxDestroy: () => { destroys++; return { id: "x" }; },
+  });
+  const logs: string[] = [];
+  const rw = mk2(false);
+  assert.equal(await new RailwaySandboxes({ token: TOKEN, tokenKind: "project", environmentId: ENV, fetch: rw.fetch }).ensureTemplate(SHELL_TEMPLATE, (l) => logs.push(l)), key);
+  assert.equal(creates, 2); assert.equal(destroys, 2); assert.equal(rw.calls.filter((c) => c.op === "sandboxCheckpointCreate").length, 1);
+  assert.ok(logs.some((l) => /attempt 2/.test(l)) && logs.some((l) => /gateway dropped/.test(l))); ok("one 504: a second sandbox does the whole image, the first is destroyed, one checkpoint");
+  execs = 0; creates = 0; destroys = 0;
+  const e = await new RailwaySandboxes({ token: TOKEN, tokenKind: "project", environmentId: ENV, fetch: mk2(true).fetch }).ensureTemplate(SHELL_TEMPLATE).catch((x) => x);
+  assert.equal(e.status, 504); assert.equal(creates, 3); assert.equal(destroys, 3); ok("a gateway that keeps failing: three tries, then the error, every sandbox destroyed");
+}
+
 console.log("\n5) errors never carry the token");
 {
   const unauth = new RailwaySandboxes({ token: TOKEN, tokenKind: "project", environmentId: ENV,

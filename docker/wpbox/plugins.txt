@@ -1,0 +1,4 @@
+# Plugins baked into every WordPress box (local Docker and Railway sandbox), installed and active before the box starts.
+# One per line: <wordpress.org slug> <pinned version>. A new version here is a new image.
+advanced-custom-fields 6.8.13.1
+elementor 4.4.3

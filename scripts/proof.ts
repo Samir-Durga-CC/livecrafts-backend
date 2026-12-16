@@ -4,7 +4,7 @@
  * sandboxes) and prints the evidence; a part that cannot run says why and is skipped.
  *
  *   npm run proof                 all three parts
- *   npm run proof -- subagents    one part: subagents | browser | sandbox
+ *   npm run proof -- subagents    one part: subagents | browser | sandbox | opencode | wpbox
  *
  * Needs: OPENAI_API_KEY in .env (part 1), the Steel URL + key (part 2: STEEL_API_URL / STEEL_API_KEY, or
  * ~/.config/livecrafts/steel-gate.key with the Railway Steel), the Railway CLI signed in and linked, or
@@ -286,7 +286,58 @@ async function opencode() {
   }
 }
 
-const parts: Record<string, () => Promise<void>> = { subagents, browser, sandbox, opencode };
+// ---------------------------------------------------------------- 5. WordPress in the sandbox
+async function wpbox() {
+  say("\n== 5. WordPress in a sandbox: ready in seconds, public address, the plugin answers, the agent's logins work ==");
+  const { RailwaySandboxes, RUN_AS_LC, shQuote } = await import("../src/shellSandbox/index.js");
+  const { wordpressTemplateNow, WP_SITE_PORT } = await import("../src/wpbox/railwayRecipe.js");
+  const { startSandboxSite } = await import("../src/wpbox/sandboxSite.js");
+  const { JsonStore } = await import("../src/store.js");
+  let p: InstanceType<typeof RailwaySandboxes>;
+  if (process.env.LC_RAILWAY_TOKEN && process.env.LC_RAILWAY_ENVIRONMENT_ID) {
+    p = new RailwaySandboxes({ token: process.env.LC_RAILWAY_TOKEN, tokenKind: (process.env.LC_RAILWAY_TOKEN_KIND as any) ?? "project", environmentId: process.env.LC_RAILWAY_ENVIRONMENT_ID });
+  } else {
+    try {
+      const { railwayCliFetch, railwayCliEnvironment } = await import("./railwayCliFetch.js");
+      p = new RailwaySandboxes({ token: "via-railway-cli", tokenKind: "account", environmentId: railwayCliEnvironment(), fetch: railwayCliFetch });
+    } catch (e) { say(`  SKIP  no Railway access: ${(e as Error).message.split("\n")[0]}`); return; }
+  }
+  const sites = new JsonStore<import("../src/types.js").Site>(path.join(process.env.LC_DATA_DIR!, "sites"));
+  let id = "";
+  try {
+    const tImg = Date.now();
+    const recipe = await wordpressTemplateNow();
+    await p.ensureTemplate(recipe, (l) => say(`    ${l}`));
+    say(`    image ready in ${t(Date.now() - tImg)} (minutes the first time, a lookup after)`);
+
+    const t0 = Date.now();
+    const created = await p.create({ template: recipe, idleTimeoutMinutes: 5, extraPublicPorts: [WP_SITE_PORT] });
+    id = created.id;
+    const sb = await p.waitRunning(id, 180_000);
+    const tBoot = Date.now() - t0;
+    const r = await startSandboxSite({ sandbox: sb, exec: (c, s) => p.exec(id, c, s), sites, siteId: "site_proof_wp", name: "Proof WordPress", onLog: (_l, m) => say(`    ${m}`) });
+    say(`    sandbox up in ${t(tBoot)}, WordPress ready ${t(r.ms.total)} later: ${r.url}`);
+    check(tBoot + r.ms.total < 60_000, `WordPress from nothing in ${t(tBoot + r.ms.total)} (under a minute)`);
+    const home = await fetch(r.url + "/", { signal: AbortSignal.timeout(15_000) });
+    const html = await home.text();
+    check(home.status === 200 && /<title>/i.test(html) && html.includes(new URL(r.url).host), "the public address serves the front page, links use the public https address");
+    const site = sites.get("site_proof_wp")!;
+    const ping = await fetch(r.url + "/wp-json/livecrafts/v1/ping", { headers: { Authorization: "Basic " + Buffer.from(`${site.username}:${site.appPassword}`).toString("base64") }, signal: AbortSignal.timeout(15_000) });
+    check(ping.status === 200 && (await ping.json() as any).plugin === "livecrafts", "the Livecrafts plugin answers over https with the box's app password");
+    const noauth = await fetch(r.url + "/wp-content/database/.ht.sqlite", { signal: AbortSignal.timeout(15_000) });
+    check(noauth.status === 403 && (await fetch(r.url + "/wp-config.php")).status === 403, "the database file and wp-config.php are not downloadable");
+    const asLc = (cmd: string) => `${RUN_AS_LC} sh -c ${shQuote(cmd)}`;
+    const wp = await p.exec(id, asLc("lc-wp wp option get siteurl; lc-wp wp plugin list --status=active --field=name | tr '\\n' ' '"), 60);
+    say(`    in the sandbox: ${wp.stdout.trim().replace(/\n/g, " | ")}`);
+    check(wp.stdout.includes(r.url) && /livecrafts/.test(wp.stdout), "wp-cli in the sandbox sees the same site (public address, plugin active)");
+    check(/advanced-custom-fields/.test(wp.stdout) && /elementor/.test(wp.stdout), "ACF and Elementor are already installed and active (baked into the image)");
+    check(r.ms.local < 5_000, `WordPress itself starts in ${t(r.ms.local)} inside the sandbox, including the round trip to Railway`);
+  } finally {
+    if (id) { await p.destroy(id).catch(() => {}); say(`    destroyed sandbox ${id.slice(0, 8)}`); }
+  }
+}
+
+const parts: Record<string, () => Promise<void>> = { subagents, browser, sandbox, opencode, wpbox };
 for (const [name, run] of Object.entries(parts)) {
   if (only && only !== name) continue;
   try { await run(); } catch (e) { fail(`${name}: ${(e as Error).message.split("\n")[0]}`); }

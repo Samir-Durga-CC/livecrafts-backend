@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { createOpencodeClient, type Config } from "@opencode-ai/sdk/v2/client";
-import { RUN_AS_LC, SANDBOX_PATHS, SHELL_TEMPLATE, shQuote, type ShellSandboxProvider } from "../shellSandbox/index.js";
+import { RUN_AS_LC, SANDBOX_PATHS, SHELL_TEMPLATE, shQuote, type ExecResult, type ShellSandbox, type ShellSandboxProvider, type TemplateRecipe } from "../shellSandbox/index.js";
 import type { OpenCodeHost, StartOpenCodeHost } from "./engine.js";
 import { MCP_NAME, type OpenCodeModel } from "./config.js";
 
@@ -43,19 +43,47 @@ export function sandboxOpenCodeConfig(o: { model: OpenCodeModel; publicUrl: stri
   } as Config;
 }
 
+/** A WordPress that lives in the chat's sandbox (src/wpbox/): its image, its public port, and how to start it. */
+export interface SandboxWordPress {
+  /** The image with WordPress baked in (wpbox/railwayRecipe.ts). */
+  template: () => Promise<TemplateRecipe>;
+  /** The port its site is served on: it gets a public https address next to OpenCode's. */
+  port: number;
+  /** Runs while OpenCode starts; the chat begins when both are ready. */
+  start: (c: { sandbox: ShellSandbox; exec: (command: string, timeoutSec?: number) => Promise<ExecResult> }) => Promise<unknown>;
+}
+
 export interface SandboxHostOptions {
   provider: ShellSandboxProvider;
   onLog?: (level: "info" | "warn" | "error", message: string) => void;
   /** Called once the sandbox exists (its id), so a Stop or a crash can still clean it up. */
   onSandbox?: (id: string) => void;
+  /** Also start the chat's own WordPress in this sandbox (built-from-scratch sites). */
+  wordpress?: SandboxWordPress;
 }
+
+/** Images already confirmed to exist at the host in this process: the check is one API call, the first build takes minutes. */
+const preparedImages = new Map<string, Promise<string>>();
 
 /** A StartOpenCodeHost that starts OpenCode inside a fresh sandbox. */
 export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
   return async (config) => {
     const p = o.provider;
     const t0 = Date.now();
-    const created = await p.create({ template: SHELL_TEMPLATE, idleTimeoutMinutes: 5, publicPort: SANDBOX_OC_PORT });
+    let template: TemplateRecipe = SHELL_TEMPLATE;
+    if (o.wordpress) {
+      template = await o.wordpress.template();
+      let ready = preparedImages.get(template.name + template.instructions.length);
+      if (!ready) {
+        o.onLog?.("info", "Preparing the WordPress sandbox image (only the first time, a few minutes)...");
+        ready = p.ensureTemplate(template, (line) => o.onLog?.("info", line));
+        const key = template.name + template.instructions.length;
+        preparedImages.set(key, ready);
+        ready.catch(() => preparedImages.delete(key));
+      }
+      await ready;
+    }
+    const created = await p.create({ template, idleTimeoutMinutes: 5, publicPort: SANDBOX_OC_PORT, extraPublicPorts: o.wordpress ? [o.wordpress.port] : undefined });
     o.onSandbox?.(created.id);
     let beat: NodeJS.Timeout | null = null;
     const close = () => { if (beat) clearInterval(beat); beat = null; void p.destroy(created.id).catch(() => {}); };
@@ -64,6 +92,9 @@ export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
       const base = sb.domains?.find((d) => d.port === SANDBOX_OC_PORT)?.url;
       if (!base) throw new Error("The sandbox came up without its public address.");
       beat = setInterval(() => { void p.heartbeat(created.id).catch(() => {}); }, 60_000);
+      // The chat's WordPress starts at the same time as OpenCode: neither waits for the other.
+      const wp = o.wordpress?.start({ sandbox: sb, exec: (command, timeoutSec) => p.exec(created.id, command, timeoutSec) });
+      wp?.catch(() => {}); // reported below; this only stops an early failure from being "unhandled" while OpenCode starts
       const password = crypto.randomBytes(24).toString("base64url");
       const cfg = Buffer.from(JSON.stringify(config)).toString("base64");
       const start = `echo ${cfg} | base64 -d > /home/lc/opencode.json && cd ${SANDBOX_PATHS.work} && `
@@ -83,6 +114,7 @@ export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
         }
         await new Promise((res) => setTimeout(res, wait));
       }
+      await wp;
       o.onLog?.("info", `Sandbox ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (OpenCode with its own tools, browser through Steel)`);
       const client = createOpencodeClient({ baseUrl: base, directory: SANDBOX_PATHS.work, headers: { authorization: auth } } as any);
       return { client, close, sandboxId: created.id } as OpenCodeHost;
