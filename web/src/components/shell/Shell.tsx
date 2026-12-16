@@ -23,7 +23,7 @@ export function Mark({ size = 16 }: { size?: number }) {
 }
 
 const LABEL: Record<RouteKey, string> = {
-  dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", run: "Automation run", team: "AI Team", support: "Support", tasks: "Tasks",
+  dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", run: "Automation run", support: "Support", tasks: "Tasks",
   admin: "Admin", usage: "Usage", library: "Library",
 };
 
@@ -175,24 +175,26 @@ function Sidebar({ route }: { route: Route }) {
   const shell = useShell();
   const approvals = shell.autopilot?.approvals.length ?? 0;
   const escalations = shell.autopilot?.escalations.length ?? 0;
+  const wide = useMediaQuery("(min-width: 900px)");
   const settingsOn = route.key === "chat" && new URLSearchParams(route.search).get("view") === "settings";
   const main: NavLink[] = [
     { key: "dashboard", href: "/", label: "Websites", icon: <Lu.Monitor size={18} /> },
     { key: "autopilot", href: "/autopilot", label: "Automation", icon: <Lu.Sparkles size={18} />, badge: approvals, staff: true },
-    { key: "team", href: "/team", label: "AI Team", icon: <Lu.Bot size={18} />, staff: true },
     { key: "tasks", href: "/tasks", label: "Tasks", icon: <Lu.CalendarCheck size={18} />, staff: true },
     { key: "support", href: "/support", label: "Support", icon: <Lu.Headset size={18} />, badge: escalations, staff: true },
-    { key: "library", href: "/library", label: "Library", icon: <Lu.Layers size={18} />, staff: true },
   ];
-  const insight: NavLink[] = [
-    { key: "usage", href: "/model-usage", label: "Usage", icon: <Lu.BarChart size={18} />, staff: true },
-    { key: "admin", href: "/admin", label: "Admin", icon: <Lu.ShieldCheck size={18} />, staff: true },
+  const moreItems: NavLink[] = [
+    { key: "library", href: "/library", label: "Library", icon: <Lu.Layers size={16} />, staff: true },
+    { key: "usage", href: "/model-usage", label: "Usage", icon: <Lu.BarChart size={16} />, staff: true },
+    { key: "admin", href: "/admin", label: "Admin", icon: <Lu.ShieldCheck size={16} />, staff: true },
   ];
   // A client sees their websites and their chats; the chat list is their main way around, so it gets a nav row too.
   if (shell.client) main.push({ key: "chats", href: "/chats", label: "All chats", icon: <Lu.Messages size={18} /> });
   const allowed = (n: NavLink) => !shell.client || !n.staff;
+  const isActive = (key: NavLink["key"]) =>
+    key === "settings" ? settingsOn : (route.key === key || (route.key === "run" && key === "autopilot")) && !settingsOn;
   const link = (n: NavLink) => {
-    const on = n.key === "settings" ? settingsOn : (route.key === n.key || (route.key === "run" && n.key === "autopilot")) && !settingsOn;
+    const on = isActive(n.key);
     const label = n.badge ? `${n.label}, ${n.badge} waiting` : n.label;
     return (
       <a key={n.key} href={n.href} className={cx("sb-link", on && "on")} aria-current={on ? "page" : undefined} aria-label={label}>
@@ -202,11 +204,27 @@ function Sidebar({ route }: { route: Route }) {
       </a>
     );
   };
-  const group = (title: string, items: NavLink[]) => {
-    const shown = items.filter(allowed);
-    if (!shown.length) return null;
-    return <div className="sb-group" role="group" aria-label={title}><div className="sb-label">{title}</div>{shown.map(link)}</div>;
-  };
+  const visibleMore = moreItems.filter(allowed);
+  const moreOn = visibleMore.some((n) => isActive(n.key));
+  const moreMenu = visibleMore.length > 0 && (
+    <Menu>
+      <MenuTrigger className={cx("sb-link sb-more-btn", moreOn && "on")} aria-label="More">
+        <span className="sb-ico"><Lu.Puzzle size={18} /></span>
+        <span className="sb-text">More</span>
+        <Lu.ChevronRight size={14} className="sb-more-chev" />
+      </MenuTrigger>
+      <MenuContent side={wide ? "right" : "bottom"} align={wide ? "end" : "start"} sideOffset={8} className="sb-more-menu">
+        {visibleMore.map((n) => {
+          const on = isActive(n.key);
+          return (
+            <MenuItem key={n.key} className={cx(on && "on")} onSelect={() => navigate(n.href)}>
+              {n.icon}<span>{n.label}</span>
+            </MenuItem>
+          );
+        })}
+      </MenuContent>
+    </Menu>
+  );
   const newSession = (
     <button type="button" className="sb-new sb-link" onClick={() => shell.openChat({})}>
       <span className="sb-ico"><Lu.Compose /></span><span className="sb-text">New session</span>
@@ -222,8 +240,10 @@ function Sidebar({ route }: { route: Route }) {
       <div className="sb-actions">{newSession}</div>
       <nav className="sb-nav" aria-label="Main">
         <div className="sb-links thin-scroll">
-          <div className="sb-group">{main.filter(allowed).map(link)}</div>
-          {group("Insights", insight)}
+          <div className="sb-group">
+            {main.filter(allowed).map(link)}
+            {moreMenu}
+          </div>
         </div>
         <div className="sb-history thin-scroll"><ChatTree route={route} /></div>
       </nav>

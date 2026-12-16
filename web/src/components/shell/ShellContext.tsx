@@ -114,34 +114,10 @@ export function ShellProvider({ children }: { children: ReactNode }) {
     api.me().then(setMe).catch(() => setMe(null));
     refreshJobs(); refreshSites();
   }, [refreshJobs, refreshSites]);
-  const seenTeamSeq = useRef<number | null>(null);
-  const pollTeam = useCallback(() => {
-    if (client) return;
-    api.teamMessages(seenTeamSeq.current ?? 0).then((r) => {
-      if (seenTeamSeq.current === null) {
-        seenTeamSeq.current = r.latestSeq;
-        return;
-      }
-      if (r.latestSeq > seenTeamSeq.current) seenTeamSeq.current = r.latestSeq;
-      const onTeamPage = location.pathname.startsWith("/team") && !document.hidden && document.hasFocus();
-      for (const m of r.messages) {
-        if (m.role !== "agent" || onTeamPage) continue;
-        notify({
-          key: `team:${m.id}`,
-          section: "team",
-          title: m.kind === "suggestion" ? `${m.name} shared a suggestion` : `${m.name} replied in AI Team`,
-          body: m.text.slice(0, 120),
-          url: "/team",
-          tone: m.kind === "suggestion" ? "warn" : "ok",
-        });
-      }
-    }).catch(() => {});
-  }, [client]);
+  useEffect(() => { if (me && !client) { refreshAutopilot(); } }, [me, client, refreshAutopilot]);
 
-  useEffect(() => { if (me && !client) { refreshAutopilot(); pollTeam(); } }, [me, client, refreshAutopilot, pollTeam]);
-
-  // Keep it fresh: chats every 5 s, Automation & Team every 15 s, sites and projects every minute when visible;
-  // when hidden/in another app, still poll every 15 s so background sessions, cron jobs, team replies and escalations fire desktop alerts.
+  // Keep it fresh: chats every 5 s, Automation every 15 s, sites and projects every minute when visible;
+  // when hidden/in another app, still poll every 15 s so background sessions, cron jobs and escalations fire desktop alerts.
   const tick = useRef(0);
   useEffect(() => {
     const t = window.setInterval(() => {
@@ -149,19 +125,19 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState !== "visible") {
         if (tick.current % 3 === 0) {
           refreshJobs();
-          if (!client) { refreshAutopilot(); pollTeam(); }
+          if (!client) { refreshAutopilot(); }
         }
         return;
       }
       refreshJobs();
-      if (tick.current % 3 === 0 && !client) { refreshAutopilot(); pollTeam(); }
+      if (tick.current % 3 === 0 && !client) { refreshAutopilot(); }
       if (tick.current % 12 === 0) refreshSites();
     }, 5000);
-    const back = () => { if (document.visibilityState === "visible") { refreshJobs(); if (!client) { refreshAutopilot(); pollTeam(); } } };
+    const back = () => { if (document.visibilityState === "visible") { refreshJobs(); if (!client) { refreshAutopilot(); } } };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", back);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
-  }, [refreshJobs, refreshSites, refreshAutopilot, pollTeam, client]);
+  }, [refreshJobs, refreshSites, refreshAutopilot, client]);
 
   // Global notifications: individual sessions, cron/routine runs (start & finish), and escalations.
   const seenJobs = useRef<Map<string, JobSummary["status"]> | null>(null);

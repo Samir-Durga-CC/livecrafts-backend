@@ -3,7 +3,7 @@ import { Icon } from "../icons";
 import { SECTION_LABEL, clearNotes, desktopOn, desktopPromptNeeded, desktopSupported, disableDesktop, enableDesktop, markRead, unreadBy, useNotes, type Note, type Section } from "../notify";
 import { Tip, cx } from "./ui";
 
-const SECTIONS: Section[] = ["escalation", "team", "autopilot", "chat", "health", "changes", "browser"];
+const SECTIONS: Section[] = ["escalation", "autopilot", "chat", "health", "changes", "browser"];
 const ago = (t: number) => {
   const s = Math.round((Date.now() - t) / 1000);
   return s < 60 ? "now" : s < 3600 ? `${Math.round(s / 60)} min` : s < 86400 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`;

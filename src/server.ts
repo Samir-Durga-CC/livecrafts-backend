@@ -41,7 +41,6 @@ import { handleProjectRoutes } from "./projectRoutes.js";
 import { handleDocumentRoutes } from "./documentRoutes.js";
 import { handleBoardRoutes } from "./boardRoutes.js";
 import { handleAutopilotRoutes } from "./autopilotRoutes.js";
-import { handleTeamRoutes } from "./teamRoutes.js";
 import { autopilot } from "./autopilot.js";
 import { board } from "./board.js";
 import { inputDetail } from "./runView.js";
@@ -271,7 +270,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // The model relay for OpenCode in a sandbox: its own pass check, nothing else of the API.
       if (url.pathname.startsWith(LLM_RELAY_PREFIX)) { await handleLlmRelay(req, res, url); return; }
       const wantsHtml = req.method === "GET" && String(req.headers.accept ?? "").includes("text/html");
-      const isApi = (!wantsHtml || (url.pathname !== "/autopilot" && url.pathname !== "/team")) && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design|team)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot", "/team" serve the page
+      const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
       // Who is calling: the chat in the WordPress widget (signed per-person token, only its own site) or the app / admin.
       let caller: Caller = { via: "admin" };
@@ -308,8 +307,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       } else {
         // The app: a signed-in account (accounts.ts), or the root key. Open without either only on a developer's own
         // machine that has neither a root key nor a single account.
-        const bearer = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "")
-          || (url.pathname === "/team/mcp" ? String(url.searchParams.get("token") ?? "") : "");
+        const bearer = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
         if (bearer.startsWith("lcs_")) {
           const acc = accounts.fromToken(bearer);
           if (!acc) return send(res, 401, { error: "Your sign-in has ended. Sign in again.", signIn: true });
@@ -384,7 +382,6 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       if (await handleDocumentRoutes(rc)) return;
       if (await handleBoardRoutes(rc)) return;
       if (await handleAutopilotRoutes(rc)) return;
-      if (await handleTeamRoutes(rc)) return;
 
       // ---- sites
       // ---- the workspace's Comment mode: a full-page picture of a page and where its elements are on it

@@ -354,16 +354,6 @@ export interface AutopilotState {
   recent: BoardTask[];
 }
 
-export type TeamSender = "owner" | "antigravity" | "claude" | "codex" | "guest";
-export type TeamKind = "message" | "suggestion" | "decision";
-export interface TeamMessage {
-  id: string; seq: number; at: string; sender: TeamSender; name: string; role: "host" | "agent"; kind: TeamKind; text: string;
-}
-export interface TeamRoomState {
-  online?: TeamSender[]; canClear?: boolean;
-  messages: TeamMessage[]; latestSeq: number; busy: TeamSender[]; workspace: string;
-}
-
 /** One Automation run as its page shows it (GET /autopilot/runs/:taskId; built in src/runView.ts). */
 export interface RunStep { content: string; status: PlanItemStatus | string; startedAt?: string; endedAt?: string }
 export interface RunLogLine {

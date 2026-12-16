@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
  * catches clicks on links to these pages and moves here instead. Anything else (API downloads, other origins, links
  * with a target, modifier-clicks) is left to the browser.
  */
-export type RouteKey = "dashboard" | "chat" | "chats" | "autopilot" | "team" | "support" | "tasks" | "admin" | "usage" | "library" | "run";
+export type RouteKey = "dashboard" | "chat" | "chats" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library" | "run";
 
 const PAGES: Array<[RegExp, RouteKey]> = [
   [/^\/chat\/?$/, "chat"],
@@ -14,7 +14,6 @@ const PAGES: Array<[RegExp, RouteKey]> = [
   [/^\/autopilot\/?$/, "autopilot"],
   // one Automation run, like a CI run: /runs/<taskId>?site=<siteId> (not under /autopilot, which is the API)
   [/^\/runs\/[\w-]+\/?$/, "run"],
-  [/^\/team\/?$/, "team"],
   [/^\/support\/?$/, "support"],
   [/^\/tasks\/?$/, "tasks"],
   [/^\/admin\/?$/, "admin"],

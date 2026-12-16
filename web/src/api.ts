@@ -1,6 +1,6 @@
 import type { FixStatus, SpeedRun, SpeedRunSummary } from "./speed";
 import type { PluginActionResult, PluginHistoryEntry, PluginJob, PluginList } from "./plugins";
-import type { AutopilotState, BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, Routine, RoutineReport, RunView, TeamMessage, TeamRoomState, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
+import type { AutopilotState, BoardTask, BoardView, JiraIssueRow, NewTaskInput, Priority, Routine, RoutineReport, RunView, BackgroundLogEntry, DocBrief, DocFull, ImageSettings, JiraStatus, McpPreset, McpServerConfig, Project, AccountInfo, AdminJobRow, AdminOverview, InstructionVersion, Limits, LogRow, Role, ConnectorInfo, SteelHealth, TemplatesReport, ApprovalMode, AssistantInfo, ChangeRecord, DiffData, HostingerHealth, ModelsReport, ProviderInfo, SiteStatus, JobEvent, JobSummary, Site, TimelineItem, UploadedFile, VoiceSettings } from "./types";
 
 const TOKEN_KEY = "lc_token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY) ?? "";
@@ -111,14 +111,6 @@ export const api = {
   runRoutine: (id: string) => request<BoardTask>("POST", `/autopilot/routines/${id}/run`),
   runFromJira: (b: { issueKey: string; siteIds: string[]; approvalMode?: ApprovalMode; start?: boolean }) =>
     request<BoardTask>("POST", "/autopilot/from-jira", b),
-
-  // ---- AI team room (Owner + Antigravity + Claude Code + Codex)
-  teamMessages: (since = 0) => request<TeamRoomState>("GET", `/team/messages${since ? `?since=${since}` : ""}`),
-  teamPost: (text: string, ask: ("claude" | "codex")[] = []) =>
-    request<{ message: TeamMessage; triggered: string[] }>("POST", "/team/messages", { text, ask }),
-  teamAsk: (agent: "claude" | "codex" | "both", topic?: string) =>
-    request<{ ok: boolean; triggered: string[] }>("POST", "/team/ask", { agent, topic }),
-  teamClear: () => request<{ ok: boolean }>("POST", "/team/clear"),
 
   // ---- accounts
   authStatus: () => request<{ setupNeeded: boolean; rootTokenRequired: boolean }>("GET", "/auth/status"),
