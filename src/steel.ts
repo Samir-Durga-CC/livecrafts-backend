@@ -240,6 +240,12 @@ export async function ensureSteelSession(
       try { host = new URL(cfg.apiUrl).host; } catch { /* keep as is */ }
       throw new Error(`Steel at ${host} is not answering (${res.status}): the address may be out of date (an ngrok address changes on every restart). Check the Steel URL in Settings › Browser, hosting, speed.`);
     }
+    // Railway answers this for an address with no running service behind it (removed, stopped, or the project paused).
+    if (res.status === 404 && /application not found/i.test(errText)) {
+      let host = cfg.apiUrl;
+      try { host = new URL(cfg.apiUrl).host; } catch { /* keep as is */ }
+      throw new Error(`Steel is not running at ${host}: Railway says "Application not found" (the Steel service was removed or stopped, or the Railway project is paused). Start Steel again in Railway, or paste its new address in Settings › Browser, hosting, speed.`);
+    }
     throw new Error(`Steel session create failed (${res.status}): ${errText.slice(0, 200)}`);
   }
   const data = (await res.json()) as any;

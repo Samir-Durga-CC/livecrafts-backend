@@ -628,7 +628,11 @@ export class JobRunner {
               await revertChange(rec, { bridge });
               rec.revertedAt = new Date().toISOString(); reverted++;
               this.jobs.put(owner);
-            } catch (e) { failed.push(`${c.title}: ${(e as Error).message}`); }
+            } catch (e) {
+              // the AI already undid it itself: that is the outcome we wanted
+              if (/already (dropped|reverted|discarded)/i.test((e as Error).message)) { reverted++; continue; }
+              failed.push(`${c.title}: ${(e as Error).message}`);
+            }
           }
           return { reverted, failed };
         },
@@ -673,7 +677,7 @@ export class JobRunner {
       const settle = () => {
         const j = this.get(child.id)!;
         if (!["completed", "failed", "paused", "interrupted", "waiting_approval"].includes(j.status)) return;
-        off(); signal.removeEventListener("abort", onAbort);
+        off(); signal.removeEventListener("abort", onAbort); clearTimeout(cap);
         // waiting for a person is not allowed in a routine (background modes never wait); treat as not finished
         if (j.status === "waiting_approval") try { this.stop(j.id); } catch { /* gone */ }
         const changes = (j.changes ?? []).filter((c) => !c.revertedAt).map((c) => ({ id: c.id, title: c.title, status: c.status }));
@@ -681,6 +685,9 @@ export class JobRunner {
       };
       const onAbort = () => { try { this.stop(child.id); } catch { /* gone */ } };
       signal.addEventListener("abort", onAbort, { once: true });
+      // the AI step has 20 minutes: after that it is stopped and the routine goes on (its changes so far are kept)
+      const cap = setTimeout(() => { this.emit(parent, "text", { text: `${task.title}: stopped after 20 minutes; the routine goes on.` }); onAbort(); }, PIPELINE_AI_MS);
+      cap.unref?.();
       off = this.subscribe(child.id, (e) => {
         if (MIRROR.has(e.type)) this.emit(parent, e.type, e.data);
         if (e.type === "status") queueMicrotask(settle);
@@ -1311,6 +1318,8 @@ function userMessage(text: string, fileIds: string[]): ModelMessage {
 }
 
 const BUSY = new Set(["queued", "running", "waiting_approval"]);
+/** How long the AI step of a routine pipeline may work before it is stopped and the routine goes on. */
+const PIPELINE_AI_MS = Number(process.env.LC_PIPELINE_AI_MS) || 20 * 60_000;
 const titleLine = (s: string) => { const t = s.split("\n")[0].trim(); return t.length > 80 ? t.slice(0, 79) + "…" : t; };
 
 /** Another chat on the same site, as the running chat is told about it. */

@@ -96,6 +96,44 @@ ok(bumpOf("2.1.0", "2.1.4") === "patch" && bumpOf("2.1.0", "2.2") === "minor" &&
   ok(r.status === "failed" && f.calls.reverted === 1 && /^P2: the site is slower/.test(r.error ?? ""), "slower after the fixes: the AI's change is undone and the run asks a person to look (P2)");
 }
 
+/* a drop that does not show twice is PageSpeed noise: nothing undone */
+{
+  const f = fake({ runs: [run("before", 70, 89), run("after", 64, 65), run("again", 71, 88)] });
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(r.status === "completed" && f.calls.reverted === 0 && f.calls.speed === 3 && /phone 70 → 71, desktop 89 → 88/.test(r.report), "slower once, fine on the second recheck: noise, nothing undone");
+}
+
+/* slower twice, but the AI only made drafts: the drafts cannot be the cause */
+{
+  const f = fake({ runs: [run("before", 70, 89), run("after", 60, 65)] });
+  f.deps.agent = async () => ({ ok: true, changes: [{ id: "lc_9", title: "Poster image", status: "draft" }] });
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(r.status === "completed" && f.calls.reverted === 0 && /nothing this run changed is live yet/.test(r.report), "slower, drafts only: no undo, a warning instead of a red run");
+}
+
+/* a plugin that could not be updated (nothing changed) does not stop the others */
+{
+  let n = 0;
+  const f = fake({
+    plugins: async () => ({ canModify: true, outdated: [
+      { plugin: "acf/acf.php", name: "ACF", from: "6.8.12", to: "6.8.13", compatible: true },
+      { plugin: "seo/seo.php", name: "SEO", from: "2.1.0", to: "2.1.4", compatible: true },
+    ] }),
+    updatePlugin: async (p) => (++n === 1 ? { ok: false, error: "the server stopped the update before it changed anything" } : { ok: true, from: "2.1.0", to: "2.1.4" }),
+  });
+  const r = await runPipeline(spec(["plugin-updates"]), f.deps);
+  ok(r.status === "completed" && n === 2 && /updated SEO/.test(r.report) && /ACF was not updated/.test(r.report), "a harmless update failure: a warning, the next plugin still updates");
+}
+
+/* accessibility is not an automatic speed fix */
+{
+  const withA11y = run("before", 60, 80);
+  for (const rep of withA11y.reports) rep.scores.accessibility = 70;
+  const f = fake({ runs: [withA11y, run("after", 61, 80)] });
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(f.calls.agent.length === 1 && !/a11y/.test(f.calls.agent[0]) && /accessibility fixes change content/.test(r.report) && /Never change forms/.test(f.calls.agent[0]), "accessibility goes to you, not the AI; the AI is told: speed changes only");
+}
+
 /* a chat is busy on the site */
 {
   const f = fake({ busyChats: () => ["Change the hero title"] });

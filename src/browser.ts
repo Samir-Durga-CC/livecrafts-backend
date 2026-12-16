@@ -34,9 +34,10 @@ const contexts = new Map<string, Promise<BrowserContext>>();
 export class NoLocalBrowserError extends Error {
   constructor(detail: string) {
     super(
-      "No browser available for page checks. Install Microsoft Edge or Google Chrome, set LC_BROWSER_PATH, or connect your computer (Integrations -> Your computer). (" +
-        detail +
-        ")",
+      // Steel set up but failing: that is the thing to fix, not installing a browser on the server
+      detail.startsWith("Steel: ")
+        ? `No browser available for page checks. ${detail.slice(7)}`
+        : "No browser available for page checks. Install Microsoft Edge or Google Chrome, set LC_BROWSER_PATH, or connect your computer (Integrations -> Your computer). (" + detail + ")",
     );
     this.name = "NoLocalBrowserError";
   }

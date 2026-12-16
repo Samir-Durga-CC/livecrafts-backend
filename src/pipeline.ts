@@ -193,8 +193,12 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
             (x) => x.ok && !x.rolledBack ? `${p.from} → ${x.to ?? p.to}` : x.rolledBack ? `rolled back to ${p.from}: ${x.error ?? "the site broke after the update"}` : (x.error ?? "failed"),
             (x) => x.ok && !x.rolledBack);
           if (r.ok && !r.rolledBack) { done.push(`${p.name} ${p.from} → ${r.to ?? p.to}`); pluginUpdates++; continue; }
-          problems.push(r.rolledBack ? `${p.name} ${p.to} broke the site and was rolled back to ${p.from}.` : `${p.name} could not be updated: ${r.error ?? "unknown error"}.`);
-          break; // stop at the first that rolls back or fails, like the Health tab
+          if (r.rolledBack) {
+            problems.push(`${p.name} ${p.to} broke the site and was rolled back to ${p.from}.`);
+            break; // the site broke once: no more updates in this run, a person looks first (like the Health tab)
+          }
+          // not updated, nothing broken (a host time limit, a download that failed): the next plugin can still go
+          warnings.push(`${p.name} was not updated: ${r.error ?? "unknown error"}`);
         }
         lines.push(`- **Plugins:** ${done.length ? `updated ${done.join(", ")}` : "none updated"}${wait.length ? `; ${wait.length} wait for you` : ""}.`);
         for (const p of wait) needsApproval.push(`Update ${p.name} ${p.from} → ${p.to} (${p.why})`);
@@ -224,11 +228,14 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
     const found: Finding[] = before ? healthFindings(before, null) : [];
     const phone = perf(before ?? undefined, "mobile"), desktop = perf(before ?? undefined, "desktop");
     const healthy = !!before && (phone ?? 0) >= HEALTHY_SCORE && (desktop ?? 0) >= HEALTHY_SCORE && !found.some((f) => f.impact === "high");
-    const targets = found.filter((f) => f.impact === "high" || f.impact === "medium");
+    // Accessibility fixes change content (labels, forms, colours): never in an automatic speed run, a person decides.
+    const targets = found.filter((f) => (f.impact === "high" || f.impact === "medium") && f.key !== "a11y");
+    for (const f of found.filter((x) => x.key === "a11y" && x.impact !== "low")) needsApproval.push(`${f.title} (accessibility fixes change content: yours to decide)`);
     if (before) lines.push(`- **Speed:** phone ${phone ?? "?"}, desktop ${desktop ?? "?"}${healthy ? " — healthy, so nothing to fix" : `; ${targets.length} important finding${targets.length === 1 ? "" : "s"}`}.`);
 
     // 5. fixes
     let changes: AgentChange[] = [];
+    let aiRan = false;
     const skip = (id: string, why: string) => { stopIfAsked(); note(`${steps.find((s) => s.id === id)?.label}: skipped. ${why}`); set(id, "cancelled"); };
     if (!before) skip("fix", "There is no health check to work from.");
     else if (healthy) skip("fix", `Healthy: phone ${phone}, desktop ${desktop} (${HEALTHY_SCORE}+) and nothing of high impact.`);
@@ -248,11 +255,14 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
           "Rules for this run:",
           "- The health check already ran (its report is the latest on the Health tab). Do NOT run health_cycle or a speed test: the routine rechecks by itself afterwards.",
           "- One finding at a time: mark_finding 'progress', make the fix with safe changes only, then mark_finding 'fixed'. A finding you cannot fix safely: mark_finding 'skipped' and say why.",
+          "- Speed changes only: images (optimize_image, sizes, lazy loading), how scripts and styles load, caching. Never change forms, text, menus, page content or unrelated settings.",
+          "- A change that is refused is not allowed in this run: do not try it another way. Mark that finding 'skipped' and say what would fix it.",
           "- Do not use the browser unless a fix cannot be checked any other way.",
           "- End with one line per finding: fixed / skipped / failed, and why.",
         ].join("\n"),
       }), (x) => x.ok ? `${x.changes.length} change${x.changes.length === 1 ? "" : "s"}` : (x.error ?? "the AI did not finish"), (x) => x.ok);
       changes = r.changes;
+      aiRan = true;
       const marked = before && d.reload(before.id);
       const after = marked ? targets.map((f) => ({ f, mark: (f.markKeys ?? []).map((k) => marked.fixState?.[k]?.status).find(Boolean) })) : [];
       const fixed = after.filter((x) => x.mark === "fixed" || x.mark === "done");
@@ -265,19 +275,30 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
 
     // 6. recheck
     if (!before) skip("recheck", "There is no health check to compare with.");
-    else if (!changes.length && !pluginUpdates) skip("recheck", "Nothing changed, so there is nothing to compare.");
+    else if (!changes.length && !pluginUpdates && !aiRan) skip("recheck", "Nothing changed, so there is nothing to compare.");
     else {
       begin("recheck");
       try {
-        const after = await act("health_recheck", { url: d.siteUrl }, () => d.speedCheck(), (r) => `phone ${phone} → ${perf(r, "mobile") ?? "?"}, desktop ${desktop} → ${perf(r, "desktop") ?? "?"}`);
-        const p2 = perf(after, "mobile"), d2 = perf(after, "desktop");
-        const slower = (phone !== null && p2 !== null && phone - p2 >= SLOWER_BY) || (desktop !== null && d2 !== null && desktop - d2 >= SLOWER_BY);
-        lines.push(`- **Recheck:** phone ${phone} → ${p2 ?? "?"}, desktop ${desktop} → ${d2 ?? "?"}${slower ? " — slower" : ""}.`);
+        const summary = (r: SpeedRunLike) => `phone ${phone} → ${perf(r, "mobile") ?? "?"}, desktop ${desktop} → ${perf(r, "desktop") ?? "?"}`;
+        const isSlower = (p2: number | null, d2: number | null) => (phone !== null && p2 !== null && phone - p2 >= SLOWER_BY) || (desktop !== null && d2 !== null && desktop - d2 >= SLOWER_BY);
+        const first = await act("health_recheck", { url: d.siteUrl }, () => d.speedCheck(), summary);
+        let p2 = perf(first, "mobile"), d2 = perf(first, "desktop");
+        // PageSpeed scores of the same page move 5-20 points between runs: a drop counts only when it shows twice
+        if (isSlower(p2, d2)) {
+          note("Slower on the first recheck. Measuring once more before deciding: scores move between runs.");
+          const again = await act("health_recheck", { url: d.siteUrl, again: true }, () => d.speedCheck(), summary);
+          p2 = Math.max(p2 ?? 0, perf(again, "mobile") ?? 0); d2 = Math.max(d2 ?? 0, perf(again, "desktop") ?? 0);
+        }
+        const slower = isSlower(p2, d2);
+        lines.push(`- **Recheck:** phone ${phone} → ${p2 ?? "?"}, desktop ${desktop} → ${d2 ?? "?"}${slower ? " — slower on both rechecks" : ""}.`);
         if (slower) {
-          if (changes.length) {
-            const undone = await act("undo_fixes", { changes: changes.length }, () => d.revert(changes), (x) => `${x.reverted} undone${x.failed.length ? `, ${x.failed.length} could not be` : ""}`, (x) => !x.failed.length);
-            problems.push(`P2: the site is slower after this run (phone ${phone} → ${p2}, desktop ${desktop} → ${d2}). The AI's ${undone.reverted} change${undone.reverted === 1 ? " was" : "s were"} undone${undone.failed.length ? `; ${undone.failed.length} could not be: ${undone.failed.join("; ")}` : ""}. Please have a look.`);
-          } else problems.push(`P2: the site is slower after the plugin updates (phone ${phone} → ${p2}, desktop ${desktop} → ${d2}). Please have a look; the Health tab can roll a plugin back.`);
+          // a draft is not on the live site, so it cannot have made the live site slower: only live changes are undone
+          const live = changes.filter((c) => c.status !== "draft");
+          if (live.length) {
+            const undone = await act("undo_fixes", { changes: live.length }, () => d.revert(live), (x) => `${x.reverted} undone${x.failed.length ? `, ${x.failed.length} could not be` : ""}`, (x) => !x.failed.length);
+            problems.push(`P2: the site is slower after this run (phone ${phone} → ${p2}, desktop ${desktop} → ${d2}). The AI's ${undone.reverted} live change${undone.reverted === 1 ? " was" : "s were"} undone${undone.failed.length ? `; ${undone.failed.length} could not be: ${undone.failed.join("; ")}` : ""}. Please have a look.`);
+          } else if (pluginUpdates) problems.push(`P2: the site is slower after the plugin updates (phone ${phone} → ${p2}, desktop ${desktop} → ${d2}). Please have a look; the Health tab can roll a plugin back.`);
+          else warnings.push(`Measured slower (phone ${phone} → ${p2}, desktop ${desktop} → ${d2}), but nothing this run changed is live yet (drafts only), so the run did not cause it. Worth a look if it stays low.`);
         }
       } catch (e) {
         stopIfAsked();

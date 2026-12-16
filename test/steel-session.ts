@@ -68,4 +68,12 @@ live = []; calls = [];
   ok(live.length === 1 && live[0].id === b!.id, "cloud: releasing one leaves the other");
 }
 
+/* Railway with no service behind the address */
+process.env.STEEL_API_URL = "https://steel-gone.up.railway.app";
+globalThis.fetch = (async () => new Response(JSON.stringify({ status: "error", code: 404, message: "Application not found" }), { status: 404 })) as any;
+{
+  const e = await steel.ensureSteelSession("x").then(() => null, (err) => (err as Error).message);
+  ok(!!e && /Steel is not running at steel-gone\.up\.railway\.app/.test(e) && /Settings › Browser/.test(e), "Railway 'Application not found': says Steel is not running there and where to fix it");
+}
+
 console.log(failed ? `\n${failed} FAILED` : "\nall steel-session checks passed"); process.exit(failed ? 1 : 0);
