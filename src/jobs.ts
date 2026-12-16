@@ -1066,7 +1066,11 @@ export class JobRunner {
           mcpUrl: `${this.localServerUrl}/mcp/${site.id}?jobId=${encodeURIComponent(job.id)}`,
           mcpHeaders: this.internalMcpToken ? { "X-Livecrafts-Internal": this.internalMcpToken } : {},
           providerKeys: { anthropic: secrets.providerKey("anthropic"), openai: secrets.providerKey("openai"), openrouter: secrets.providerKey("openrouter"), google: secrets.providerKey("google"), groq: secrets.providerKey("groq") },
-          abortSignal, ...(inSandbox ? {} : { startHost: this.openCodeHost }),
+          // In a sandbox the 5-minute chat limit would be spent starting the machine (a first start builds an image,
+          // ~4 min): the agent gets the browser-work limit counted from when its machine is up; setup has its own cap.
+          ...(inSandbox
+            ? { abortSignal: AbortSignal.any([ctl.abort.signal, AbortSignal.timeout(config.jobTimeoutBrowserMs + 15 * 60_000)]), workTimeoutMs: config.jobTimeoutBrowserMs }
+            : { abortSignal, startHost: this.openCodeHost }),
           onTextDelta: (d) => this.broadcast(job, "text_delta", { text: d }),
           onLog: (level, message) => this.emit(job, "bg_log", { level, message }),
           // OpenCode's own task list (its todowrite tool) is this chat's task list card.

@@ -48,6 +48,11 @@ export interface OpenCodeRun {
   /** OpenCode's working folder; default: a new empty temp folder on this machine. */
   directory?: string;
   abortSignal: AbortSignal;
+  /**
+   * The time the agent gets for its work, counted from when its host is up: starting a sandbox (the first one builds
+   * an image, minutes) does not eat into it. abortSignal still stops everything, setup included.
+   */
+  workTimeoutMs?: number;
   startHost?: StartOpenCodeHost;
   onTextDelta?: (text: string) => void;
   onLog?: (level: "info" | "warn" | "error", message: string) => void;
@@ -71,11 +76,13 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
   const ownDir = !r.directory;
   const directory = r.directory ?? fs.mkdtempSync(path.join(os.tmpdir(), "lc-opencode-"));
   const stop = new AbortController();
-  const signal = AbortSignal.any([r.abortSignal, stop.signal]);
   let host: OpenCodeHost | null = null;
   let aborting: Promise<void> | undefined;
   try {
     host = await (r.startHost ?? spawnOpenCodeHost)(config, directory);
+    // From here on the work clock runs (if there is one).
+    const abortSignal = r.workTimeoutMs ? AbortSignal.any([r.abortSignal, AbortSignal.timeout(r.workTimeoutMs)]) : r.abortSignal;
+    const signal = AbortSignal.any([abortSignal, stop.signal]);
     const client = host.client;
     const { stream } = await client.event.subscribe({}, { signal, sseMaxRetryAttempts: 2 } as any);
 
@@ -96,8 +103,8 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
     const sessionID: string = created.data?.id ?? created.id;
     // Stop: tell OpenCode to stop the session (awaited in finally, so the server is not shut down under that request).
     const onAbort = () => { aborting ??= client.session.abort({ sessionID }).then(() => {}, () => {}); };
-    if (r.abortSignal.aborted) onAbort();
-    else r.abortSignal.addEventListener("abort", onAbort, { once: true });
+    if (abortSignal.aborted) onAbort();
+    else abortSignal.addEventListener("abort", onAbort, { once: true });
     const system = r.refreshSystem ? await r.refreshSystem(r.system) : r.system;
     await client.session.promptAsync({ sessionID, system, model, parts: [{ type: "text", text: r.prompt }] }, { throwOnError: true } as any);
     r.onLog?.("info", `OpenCode session ${sessionID} started (${model.providerID}/${model.modelID}, tools: ${r.config ? "its own + " : ""}${MCP_NAME}${r.config ? " + browser" : " only"})`);
@@ -112,7 +119,7 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
     const toolState = new Map<string, string>();   // callID -> last status reported
 
     for (;;) {
-      if (r.abortSignal.aborted) throw r.abortSignal.reason ?? new Error("Stopped");
+      if (abortSignal.aborted) throw abortSignal.reason ?? new Error("Stopped");
       const e = queue.shift();
       if (!e) {
         if (state.done) throw state.ended ?? new Error("OpenCode closed the event stream before the answer was finished.");
@@ -171,7 +178,7 @@ export async function runOpenCode(r: OpenCodeRun): Promise<OpenCodeResult> {
         await client.permission.reply({ requestID: p.id, reply: "reject", message: "Not available in Livecraft. Use the livecraft_* tools." }).catch(() => {});
       } else if (e.type === "session.error") {
         const err = p.error ?? {};
-        if (err.name === "MessageAbortedError" && r.abortSignal.aborted) throw r.abortSignal.reason ?? new Error("Stopped");
+        if (err.name === "MessageAbortedError" && abortSignal.aborted) throw abortSignal.reason ?? new Error("Stopped");
         throw new Error(`OpenCode: ${err.data?.message ?? err.name ?? "the session failed"}`);
       } else if (e.type === "session.idle" || (e.type === "session.status" && p.status?.type === "idle")) {
         break;

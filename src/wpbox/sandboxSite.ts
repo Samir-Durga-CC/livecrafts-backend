@@ -106,6 +106,8 @@ export const WP_SANDBOX_NOTE = "\n\nTHE SITE IS ON YOUR MACHINE: this site's Wor
   + "(folder /site, port 8080, SQLite database, build mode on). Active plugins: Livecrafts, Advanced Custom Fields (ACF) and Elementor; "
   + "add more with `lc-wp wp plugin install <slug> --activate`. Do NOT install or download WordPress, MySQL or a web server. "
   + "Its address in this chat is {SITE_URL} (a new address every chat; the livecraft_* tools already use it). "
+  + "Any other up.railway.app address earlier in this conversation was an earlier start of this sandbox and no longer answers: "
+  + "never open it, and if the person names one, use {SITE_URL} instead without checking the old one. "
   + "FIRST open {SITE_URL} in your browser (steel_browser_navigate): the person watches your browser live in the Browser pane, so that is "
   + "how they see the site. After each visible change, reload the page there and look at it before you say it is done. "
   + "WP-CLI for this site: `lc-wp wp <command>`. Build pages, themes and settings with the livecraft_* tools (they keep the history); "
