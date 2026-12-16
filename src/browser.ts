@@ -83,7 +83,7 @@ async function launch(): Promise<Browser> {
 export async function getBrowser() {
   // The Steel settings changed (saved in this process or another one): leave the old Steel, start from the new.
   const cfg = steelConfig();
-  if (steelFrom && (cfg.apiUrl !== steelFrom.apiUrl || cfg.apiKey !== steelFrom.apiKey)) await closeBrowser();
+  if (steelFrom && (cfg.apiUrl !== steelFrom.apiUrl || cfg.apiKey !== steelFrom.apiKey)) await closeBrowser(true);
   if (!browserP) browserP = launch().catch((e) => { browserP = null; throw e; });
   const b = await browserP;
   if (!b.isConnected()) { browserP = null; await releaseSteelSession(STEEL_SHARED); return getBrowser(); }
@@ -95,14 +95,15 @@ export async function getBrowser() {
  * session left open is billed until it times out). The next use starts one from the new settings.
  */
 export async function switchSteel() {
-  if (steelFrom) await closeBrowser();
+  if (steelFrom) await closeBrowser(true);
 }
 
-export async function closeBrowser() {
+/** force: also end the session on a self-hosted Steel, which other chats and the other server process share (settings change only). */
+export async function closeBrowser(force = false) {
   contexts.clear(); // closing the browser closes its contexts; the map must not outlive it
   if (browserP) { const b = await browserP.catch(() => null); browserP = null; await b?.close().catch(() => {}); }
   // A Steel session is billed until it is released or times out: release it where it was made.
-  if (steelFrom) { const from = steelFrom; steelFrom = null; await releaseSteelSession(STEEL_SHARED, from); }
+  if (steelFrom) { const from = steelFrom; steelFrom = null; await releaseSteelSession(STEEL_SHARED, from, force); }
 }
 
 export const DEVICES = { desktop: { width: 1366, height: 850 }, tablet: { width: 820, height: 1180 }, mobile: { width: 390, height: 844 } } as const;

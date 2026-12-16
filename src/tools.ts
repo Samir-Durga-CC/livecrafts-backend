@@ -806,11 +806,17 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   };
 
   const b = extras.browser;
+  /**
+   * The shared browser went away under a page read ("Target page, context or browser has been closed": Steel
+   * restarted or its session ended): the next use reconnects, so try once more before telling the agent it failed.
+   */
+  const again = <T,>(f: () => Promise<T>): Promise<T> => f().catch((e) =>
+    /has been closed|Target closed|browser has disconnected|Browser closed|WebSocket error/i.test(String((e as Error)?.message ?? e)) ? f() : Promise.reject(e));
   const browser = b ? {
     read_page: tool({
       description: "Read a page in a real browser like a person: title, headings, visible text, images (with alt and size), links. view draft (default) = with unpublished changes; live = what visitors see now.",
       inputSchema: z.object({ url: z.string().optional().describe("Page URL on this site (default: the page the person is on)"), device: deviceSchema, view: viewSchema }),
-      execute: async (a) => safe(() => b.read!(a) as Promise<any>),
+      execute: async (a) => safe(() => again(() => b.read!(a)) as Promise<any>),
     }),
     inspect_element: tool({
       description:
@@ -820,13 +826,13 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         text: z.string().optional().describe("Visible text of the element"), selector: z.string().optional().describe("A CSS selector"),
         url: z.string().optional().describe("Page URL on this site (default: the page the person is on)"), device: deviceSchema, view: viewSchema,
       }),
-      execute: async (a) => safe(() => b.inspect(a) as Promise<any>),
+      execute: async (a) => safe(() => again(() => b.inspect(a)) as Promise<any>),
     }),
     screenshot_page: tool({
       description: "Screenshot a page (or one element) at desktop, tablet or mobile size; you see the picture right after. Use it to compare with a reference image or check a new section/layout - routine changes are already checked automatically.",
       inputSchema: z.object({ url: z.string().optional(), text: z.string().optional().describe("Only the element with this text"), selector: z.string().optional(), device: deviceSchema, fullPage: z.boolean().optional(), view: viewSchema }),
       execute: async (a) => safe(async () => {
-        const r: any = await b.screenshot(a);
+        const r: any = await again(() => b.screenshot(a));
         if (r?.screenshotId) {
           extras.onProgress?.("browser_frame", {
             screenshotId: r.screenshotId, url: r.url ?? bridge.homeUrl, target: r.target, device: r.device ?? a.device ?? "desktop", action: "screenshot",

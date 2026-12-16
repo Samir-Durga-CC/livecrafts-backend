@@ -22,6 +22,44 @@ export interface SteelSession {
 
 const activeSessions = new Map<string, SteelSession>();
 
+/**
+ * Steel's cloud (api.steel.dev) runs many sessions side by side. A self-hosted Steel (our Railway one) runs ONE
+ * browser: creating a session there ends the one that was running, and every page open on it fails with "Target page,
+ * context or browser has been closed". Staging has two server processes and every chat asked for its own session, so
+ * they kept closing each other's browser (an Automation run lost its pages mid-way, on every site at once).
+ * Self-hosted: everyone - every key, both processes - attaches to the live session, a new one is made only when none
+ * is live, with a long timeout (the 5-minute default ended the browser under everyone), and it is never released for
+ * one user.
+ */
+export const SINGLE_SESSION_TIMEOUT_MS = 6 * 60 * 60_000;
+export function isSingleSessionSteel(apiUrl: string): boolean {
+  if (process.env.LC_STEEL_MULTI_SESSION === "1") return false;
+  try { return !/(^|\.)steel\.dev$/i.test(new URL(apiUrl).hostname); } catch { return true; }
+}
+
+/** The session a self-hosted Steel is running now, if any (made by this process or the other one). */
+async function liveSession(cfg: { apiUrl: string; apiKey: string }): Promise<SteelSession | null> {
+  try {
+    const r = await fetch(`${cfg.apiUrl}/v1/sessions`, { headers: headers(cfg.apiKey), signal: AbortSignal.timeout(8_000) });
+    if (!r.ok) return null;
+    const j: any = await r.json().catch(() => null);
+    const list: any[] = Array.isArray(j) ? j : Array.isArray(j?.sessions) ? j.sessions : [];
+    const s = list.find((x) => x && (x.id ?? x.sessionId) && (!x.status || /^live$/i.test(String(x.status))));
+    return s ? toSession(cfg, s) : null;
+  } catch { return null; }
+}
+
+function toSession(cfg: { apiUrl: string; apiKey: string }, data: any): SteelSession {
+  const id = String(data.id ?? data.sessionId ?? "");
+  return {
+    id,
+    wsUrl: normalizeWsUrl(cfg.apiUrl, data.websocketUrl ?? data.wsUrl, id, cfg.apiKey),
+    debugUrl: normalizeDebugUrl(cfg.apiUrl, data.debugUrl ?? data.sessionViewerUrl, id),
+    viewerUrl: data.sessionViewerUrl ? normalizeDebugUrl(cfg.apiUrl, data.sessionViewerUrl, id) : undefined,
+    createdAt: new Date().toISOString(),
+  };
+}
+
 export function steelConfig() {
   const saved = secrets.steelSettings();
   const apiUrl = (process.env.STEEL_API_URL || saved.apiUrl || "").trim().replace(/\/+$/, "");
@@ -150,6 +188,17 @@ export async function ensureSteelSession(
   if (existing) return existing;
   const cfg = steelConfig();
   if (!cfg.configured) return null;
+  const single = isSingleSessionSteel(cfg.apiUrl);
+  if (single) {
+    // never start a second browser on a Steel that runs one: join the live session
+    const live = await liveSession(cfg);
+    if (live) {
+      activeSessions.set(sessionKey, live);
+      log("info", "steel: joined the live session (self-hosted Steel runs one browser)", { sessionKey, steelSessionId: live.id });
+      return live;
+    }
+    opts = { ...opts, timeoutMs: Math.max(opts.timeoutMs ?? 0, SINGLE_SESSION_TIMEOUT_MS) };
+  }
 
   const body: Record<string, unknown> = {
     dimensions: { width: opts.width ?? 1366, height: opts.height ?? 850 },
@@ -210,13 +259,16 @@ export async function ensureSteelSession(
 }
 
 /** Release a Steel Browser session cleanly so container resources are reclaimed immediately. */
-export async function releaseSteelSession(sessionKey: string, with_?: { apiUrl: string; apiKey: string; configured: boolean }): Promise<void> {
+export async function releaseSteelSession(sessionKey: string, with_?: { apiUrl: string; apiKey: string; configured: boolean }, force = false): Promise<void> {
   const s = activeSessions.get(sessionKey);
   if (!s) return;
   activeSessions.delete(sessionKey);
   // After the settings changed, the session belongs to the Steel it was made on: release it there.
   const cfg = with_ ?? steelConfig();
   if (!cfg.configured) return;
+  // A self-hosted Steel's one session is everyone's (other chats, the other server process): only a settings change
+  // (force) ends it; otherwise it runs until its timeout.
+  if (isSingleSessionSteel(cfg.apiUrl) && !force) return;
   try {
     const r = await fetch(`${cfg.apiUrl}/v1/sessions/${encodeURIComponent(s.id)}/release`, {
       method: "POST",
