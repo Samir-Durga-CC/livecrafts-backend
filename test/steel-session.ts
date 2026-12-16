@@ -76,4 +76,25 @@ globalThis.fetch = (async () => new Response(JSON.stringify({ status: "error", c
   ok(!!e && /Steel is not running at steel-gone\.up\.railway\.app/.test(e) && /Settings › Browser/.test(e), "Railway 'Application not found': says Steel is not running there and where to fix it");
 }
 
+/* page slots: a self-hosted Steel gets 2 pages at a time, the third waits for one to close */
+{
+  const browser = await import("../src/browser.js");
+  process.env.STEEL_API_URL = "https://steel-x.up.railway.app";
+  ok(browser.pageSlots() === 2, "self-hosted Steel: 2 pages at a time");
+  process.env.LC_BROWSER_MAX_PAGES = "2";
+  const a1 = await browser.takePageSlot(), a2 = await browser.takePageSlot();
+  let third = false;
+  const p3 = browser.takePageSlot().then((f) => { third = true; return f; });
+  await new Promise((r) => setTimeout(r, 30));
+  const waited = !third;
+  a1(); a1(); // freeing twice frees once
+  const f3 = await p3;
+  let fourth = false;
+  const p4 = browser.takePageSlot().then((f) => { fourth = true; return f; });
+  await new Promise((r) => setTimeout(r, 30));
+  ok(waited && third && !fourth, "the third page waits until one closes; a slot freed twice counts once");
+  a2(); (await p4)(); f3();
+  delete process.env.LC_BROWSER_MAX_PAGES;
+}
+
 console.log(failed ? `\n${failed} FAILED` : "\nall steel-session checks passed"); process.exit(failed ? 1 : 0);

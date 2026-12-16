@@ -7,7 +7,7 @@ import { assertPublic } from "./net.js";
 import { newId } from "./store.js";
 import { connector } from "./connector.js";
 import { measureComponent, type ComponentReport } from "./library/check.js";
-import { ensureSteelSession, getSteelSession, releaseSteelSession, steelConfig } from "./steel.js";
+import { ensureSteelSession, getSteelSession, isSingleSessionSteel, releaseSteelSession, steelConfig } from "./steel.js";
 
 /**
  * A real browser for the agent (headless Edge/Chrome already on the machine via playwright-core - no download).
@@ -181,11 +181,37 @@ const BLOCK_MEMORY_MS = 2 * 60_000;
 const isChallenge = (page: Page) => page.evaluate(() => ({ title: document.title, text: (document.body?.innerText ?? "").slice(0, 600), size: document.body?.innerText.length ?? 0 }))
   .then((c) => CHALLENGE.test(c.title + " " + c.text) && c.size < 3000, () => false);
 
+/**
+ * How many check pages may be open at once. A self-hosted Steel runs ONE Chrome in a small container (1 GB on
+ * Railway's trial): four routine sites each opening a heavy WordPress page at the same time filled it and the
+ * container was killed (2026-12-16, 14:31 IST). Pages wait their turn instead; each is closed after use anyway.
+ */
+export const pageSlots = (): number => {
+  const env = Number(process.env.LC_BROWSER_MAX_PAGES);
+  if (env > 0) return env;
+  const cfg = steelConfig();
+  return cfg && isSingleSessionSteel(cfg.apiUrl) ? 2 : 4;
+};
+let pagesOpen = 0;
+const pageWaiters: Array<() => void> = [];
+/** Wait for a free page slot; the returned function frees it (once). A slot is freed after 3 min at the latest. */
+export async function takePageSlot(): Promise<() => void> {
+  while (pagesOpen >= pageSlots()) await new Promise<void>((r) => pageWaiters.push(r));
+  pagesOpen++;
+  let freed = false;
+  const free = () => { if (freed) return; freed = true; clearTimeout(cap); pagesOpen--; pageWaiters.shift()?.(); };
+  const cap = setTimeout(free, 3 * 60_000);
+  cap.unref?.();
+  return free;
+}
+
 async function openPage(siteUrl: string, url: string | undefined, device: Device, view: View = {}, before?: (page: Page) => void, settle: "load" | "idle" = "load") {
   const origin = new URL(siteUrl).origin;
   if ((blockedUntil.get(origin) ?? 0) > Date.now()) throw new Error(BOT_CHECK);
   const ctx = await contextFor(siteUrl, device);
-  const page = await ctx.newPage();
+  const free = await takePageSlot();
+  const page = await ctx.newPage().catch((e) => { free(); throw e; });
+  page.once("close", free); // every caller closes its page when done; that frees the slot for the next one
   before?.(page);
   const target = sameOrigin(siteUrl, url, view.preview);
   const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
