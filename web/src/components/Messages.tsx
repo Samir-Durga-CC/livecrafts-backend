@@ -177,7 +177,14 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
   const helpers = helperSteps.length ? (subagents ?? []).filter((r) => (r.startSeq ?? 0) >= firstSeq && (r.startSeq ?? 0) <= lastSeq + 500) : [];
   const running = items.find((i) => i.state === "running");
   const failed = items.filter((i) => i.state === "failed").length;
-  const labels = [...new Set(items.filter((i) => i.state !== "running").map((i) => DONE[cleanToolName(i.tool)] ?? cleanToolName(i.tool)))];
+  const doneItems = items.filter((i) => i.state !== "running");
+  const doneCount = doneItems.length;
+  const labels = [...new Set(doneItems.map((i) => DONE[cleanToolName(i.tool)] ?? cleanToolName(i.tool)))];
+  const summary = running
+    ? `${doneCount > 0 ? `Finished ${doneCount} ${doneCount === 1 ? "task" : "tasks"} · ` : ""}${DOING[cleanToolName(running.tool)] ?? cleanToolName(running.tool)}…`
+    : doneCount > 1
+      ? `${labels[0]} · finished ${doneCount} tasks`
+      : labels[0] ?? "";
   // Any tool that looked at the page, not just screenshot_page: whatever the assistant saw, the person sees too.
   const shots = items.filter((i) => i.ui?.screenshotId);
   const files = items.filter((i) => (i.tool === "edit_file" || i.tool === "restore_file" || i.tool === "create_file") && i.state === "ok" && i.ui?.path);
@@ -190,13 +197,12 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
   return (
     <>{helpers.length > 0 && <HelpersCard runs={helpers} />}
     <div className={`activity ${running ? "live" : ""} ${failed ? "has-fail" : ""}`}>
-      <button className="act-line" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="act-ico">{running ? <span className="spin" /> : failed ? <Icon.Close size={13} /> : <Icon.Check size={13} />}</span>
+      <button type="button" className="act-line" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="act-text">
-          {running ? <span className="shimmer">{DOING[cleanToolName(running.tool)] ?? cleanToolName(running.tool)}…</span> : labels.join(" · ")}
+          {running ? <span className="shimmer">{summary}</span> : summary}
           {failed > 0 && <span className="act-fail"> · {failed} failed</span>}
         </span>
-        <Icon.ChevronDown size={14} className={`act-chev ${open ? "up" : ""}`} />
+        <Icon.ChevronRight size={13} className={`act-chev ${open ? "open" : ""}`} />
       </button>
       {open && (
         <div className="act-list">

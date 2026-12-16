@@ -150,16 +150,14 @@
 .caret { display: inline-block; width: 8px; height: 18px; margin-left: 2px; vertical-align: -3px; background: var(--accent); border-radius: 2px; animation: blink 1s steps(2, start) infinite; }
 .md.streaming > p:last-of-type { display: inline; }
 
-/* activity: one quiet line instead of heavy cards */
+/* activity: one quiet, thin line instead of heavy cards */
 .activity { animation: rise .2s ease-out; }
-.act-line { display: inline-flex; align-items: center; gap: 9px; max-width: 100%; background: none; border: 0; padding: 4px 8px 4px 4px; margin-left: -4px; border-radius: 8px; color: var(--muted); font-size: 13.5px; text-align: left; }
-.act-line:hover { background: var(--hover); color: var(--text-2); }
-.act-ico { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; }
-.activity.live .act-ico { background: var(--accent-soft); color: var(--accent); }
-.activity.has-fail .act-ico { background: var(--bad-soft); color: var(--bad); }
+.act-line { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; background: none; border: 0; padding: 3px 6px 3px 2px; margin-left: -2px; border-radius: 6px; color: var(--fg-3, var(--muted)); font-size: 13px; font-weight: 400; line-height: 1.4; text-align: left; cursor: pointer; }
+.act-line:hover { background: var(--hover); color: var(--fg-2, var(--text-2)); }
+.act-line:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .act-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .act-fail { color: var(--bad); }
-.act-chev { transition: transform .15s; opacity: .6; flex: none; } .act-chev.up { transform: rotate(180deg); }
-.act-list { margin: 6px 0 0 9px; padding-left: 18px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.act-chev { transition: transform .15s; opacity: .55; flex: none; } .act-chev.open { transform: rotate(90deg); }
+.act-list { margin: 4px 0 0 6px; padding-left: 14px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
 .act-step summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 9px; padding: 5px 8px; border-radius: 8px; font-size: 13.5px; color: var(--text-2); }
 .act-step summary::-webkit-details-marker { display: none; }
 .act-step summary:hover { background: var(--hover); }
