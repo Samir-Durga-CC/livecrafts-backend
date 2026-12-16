@@ -169,6 +169,25 @@ ok(bumpOf("2.1.0", "2.1.4") === "patch" && bumpOf("2.1.0", "2.2") === "minor" &&
   ok(n === 2 && /updated ACF/.test(r.report), "a host time-out before anything changed is tried once more");
 }
 
+/* no browser: found at the start, the look is skipped without trying, the AI is told, the run is not red for it */
+{
+  let looked = 0;
+  const f = fake({ runs: [run("before", 60, 80), run("after", 62, 81)] });
+  f.deps.browser = async () => { throw new Error("Steel is not running"); };
+  f.deps.look = async () => { looked++; return "seen"; };
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  const lookLines = f.log.filter((e) => e.type === "tool_start" && e.data.tool === "look_at_home_page").length;
+  ok(r.status === "completed" && looked === 0 && lookLines === 0 && step(f.log, /Check the browser/) === "completed" && step(f.log, /Look at/) === "cancelled" && !f.log.some((e) => e.type === "tool_end" && e.data.ok === false) && /NO browser in this run/.test(f.calls.agent[0]) && /no browser in this run/.test(r.report), "no browser: checked first, look skipped without an error, AI told, run not red");
+}
+{
+  let looked = 0;
+  const f = fake();
+  f.deps.browser = async () => ({});
+  f.deps.look = async () => { looked++; return "the home page opens"; };
+  const r = await runPipeline(spec(["health-fix"]), f.deps);
+  ok(looked === 1 && /the home page opens/.test(r.report), "browser there: checked first, then the look runs");
+}
+
 /* a chat is busy on the site */
 {
   const f = fake({ busyChats: () => ["Change the hero title"] });

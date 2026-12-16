@@ -57,6 +57,8 @@ export interface PipelineDeps {
   /** The AI, as a session of its own on the same site and safety rules; resolves when it ends. */
   agent(task: { title: string; prompt: string }): Promise<AgentResult>;
   revert(changes: AgentChange[]): Promise<{ reverted: number; failed: string[] }>;
+  /** Opens (or reuses) the browser; throws when there is none. Checked early, so later steps know before they need it. */
+  browser?(): Promise<unknown>;
   /** The browser looks at the home page; throws when there is no browser. */
   look(): Promise<string>;
 }
@@ -107,6 +109,7 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
   const steps: Step[] = [
     { id: "busy", label: "Check nobody is editing the site", status: "pending" },
     { id: "loads", label: "Check the site loads", status: "pending" },
+    ...(d.browser ? [{ id: "browser", label: "Check the browser", status: "pending" as ItemStatus }] : []),
     ...(d.livecrafts ? [{ id: "livecrafts", label: "Update Livecrafts", status: "pending" as ItemStatus }] : []),
     ...(doPlugins ? [{ id: "plugins", label: "Update plugins", status: "pending" as ItemStatus }] : []),
     ...(doHealth ? [
@@ -178,6 +181,26 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
     return finish("failed", error);
   }
   set("loads", "completed");
+
+  // 2a. the browser, now rather than at the end: without one the run goes on, and no step tries it
+  let browserOk = true;
+  let noBrowser = "";
+  if (d.browser) {
+    begin("browser");
+    d.emit("tool_start", { tool: "check_browser", input: {} });
+    try {
+      await Promise.race([d.browser(), new Promise((_, no) => setTimeout(() => no(new Error("the browser did not answer within 45 s")), 45_000).unref?.())]);
+      d.emit("tool_end", { tool: "check_browser", ok: true, ui: { summary: "available" } });
+    } catch (e) {
+      stopIfAsked();
+      browserOk = false;
+      noBrowser = firstLine(e);
+      // not a failure of this run: a note, not a red line
+      d.emit("tool_end", { tool: "check_browser", ok: true, ui: { summary: "not available: the home page look is skipped, everything else runs without it" } });
+      warnings.push(`No browser for this run, so the home page look was skipped (${noBrowser}).`);
+    }
+    set("browser", "completed");
+  }
 
   // 2b. Livecrafts itself, before anything uses it
   let brokeOnce = false; // an update broke the site and was rolled back: no more updates in this run
@@ -300,7 +323,8 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
           "- One finding at a time: mark_finding 'progress', make the fix with safe changes only, then mark_finding 'fixed'. A finding you cannot fix safely: mark_finding 'skipped' and say why.",
           "- Speed changes only: images (optimize_image, sizes, lazy loading), how scripts and styles load, caching. Never change forms, text, menus, page content or unrelated settings.",
           "- A change that is refused is not allowed in this run: do not try it another way. Mark that finding 'skipped' and say what would fix it.",
-          "- Do not use the browser unless a fix cannot be checked any other way.",
+          browserOk ? "- Do not use the browser unless a fix cannot be checked any other way."
+            : "- There is NO browser in this run: do not call read_page, screenshot_page or inspect_element. Check pages with fetch_url.",
           "- End with one line per finding: fixed / skipped / failed, and why.",
         ].join("\n"),
       }), (x) => x.ok ? `${x.changes.length} change${x.changes.length === 1 ? "" : "s"}` : (x.error ?? "the AI did not finish"), (x) => x.ok);
@@ -378,8 +402,13 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
   }
 
   // 9. the browser looks (never a failure)
-  begin("look");
-  try {
+  if (!browserOk) {
+    stopIfAsked();
+    note("Look at the home page: skipped. There is no browser (found when the run started).");
+    lines.push("- **Look:** skipped, no browser in this run.");
+    set("look", "cancelled");
+  } else try {
+    begin("look");
     const seen = await act("look_at_home_page", { url: d.siteUrl }, () => Promise.race([d.look(), new Promise<string>((_, no) => setTimeout(() => no(new Error("the browser did not answer within 60 s")), 60_000).unref?.())]), (x) => x);
     lines.push(`- **Look:** ${seen}.`);
     set("look", "completed");

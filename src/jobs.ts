@@ -642,6 +642,7 @@ export class JobRunner {
           }
           return { reverted, failed };
         },
+        browser: async () => (await import("./browser.js")).getBrowser(),
         look: async () => {
           const { readPage } = await import("./browser.js");
           const p: any = await readPage(site.url, {});
