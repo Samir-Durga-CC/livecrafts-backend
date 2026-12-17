@@ -4,7 +4,7 @@ import { parseModelSpec } from "../models.js";
 import type { Site } from "../types.js";
 import { RUN_AS_LC, shQuote, shellSandboxProvider, type ExecResult, type ShellSandbox } from "../shellSandbox/index.js";
 import { registerWpSite, type BoxBridge } from "./register.js";
-import { WP_SITE_PORT, wordpressTemplateNow } from "./railwayRecipe.js";
+import { WP_SITE_PORT, prefixedRouterCommand, wordpressTemplateNow } from "./railwayRecipe.js";
 import type { SandboxWordPress } from "../opencode/sandboxHost.js";
 
 /**
@@ -29,6 +29,13 @@ export interface SandboxSiteOptions {
   onLog?: (level: "info" | "warn" | "error", message: string) => void;
   /** Budgets in ms (tests shorten them). */
   limits?: { local?: number; public?: number };
+  /**
+   * The site's FIXED address (the site router's https://…/<siteId>, siteRouter.ts): WordPress is served under it and
+   * the site is registered with it, so it never changes between sandboxes. Without one, the sandbox's own address.
+   */
+  fixedUrl?: string;
+  /** The sandbox answers at its own address (the site router may send visits to it from now on). */
+  onLocalReady?: (sandboxUrl: string) => void;
 }
 
 export interface SandboxSiteResult { url: string; ms: { local: number; publicRoute: number; register: number; total: number }; notes: string[] }
@@ -42,13 +49,20 @@ export async function startSandboxSite(o: SandboxSiteOptions): Promise<SandboxSi
   // 1+2. Start it and wait for it in ONE call (each call to the sandbox is a round trip to Railway): the loop runs there,
   // and ends when the site answers and this box's logins exist.
   const wait = Math.ceil((o.limits?.local ?? 60_000) / 1000);
-  const start = `LC_BOX_URL=${shQuote(base)} nohup lc-wp up > /home/lc/wp.log 2>&1 &`;
+  const fixed = o.fixedUrl?.replace(/\/+$/, "");
+  const prefix = fixed ? new URL(fixed).pathname.replace(/\/+$/, "") : "";
+  const start = `LC_BOX_URL=${shQuote(fixed || base)} nohup lc-wp up > /home/lc/wp.log 2>&1 &`;
   const ready = await o.exec(
-    `${RUN_AS_LC} sh -c ${shQuote(start)}; for i in $(seq 1 ${wait * 10}); do [ -s /state/box.json ] && [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${WP_SITE_PORT}/wp-login.php)" = 200 ] && cat /state/box.json && exit 0; sleep 0.1; done; echo NOT_READY; tail -20 /home/lc/wp.log`,
+    `${fixed ? prefixedRouterCommand() + " && " : ""}${RUN_AS_LC} sh -c ${shQuote(start)}; for i in $(seq 1 ${wait * 10}); do [ -s /state/box.json ] && [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${WP_SITE_PORT}/wp-login.php)" = 200 ] && cat /state/box.json && exit 0; sleep 0.1; done; echo NOT_READY; tail -20 /home/lc/wp.log`,
     wait + 20);
   let creds: { user: string; adminPassword: string; appPassword: string; secret?: string; deployPass?: { token: string; id: number; expires: string } };
   try { creds = JSON.parse(ready.stdout.trim()); if (!creds.appPassword) throw new Error("no logins"); }
   catch { throw new Error(`WordPress in the sandbox did not come up: ${ready.stdout.replace(/NOT_READY/, "").trim().slice(-400) || ready.stderr.slice(0, 300) || "no output"}`); }
+  // Links saved in the content with an earlier sandbox's address (images, menus) now point at the fixed one.
+  if (fixed) {
+    const sr = `lc-wp wp search-replace ${shQuote("https://livecrafts-8080-[a-z0-9]+\\.up\\.railway\\.app")} ${shQuote(fixed)} --regex --regex-delimiter=@ --all-tables --skip-columns=guid --quiet`;
+    await o.exec(`${RUN_AS_LC} sh -c ${shQuote(sr + " || true")}`, 120).catch(() => {});
+  }
   const t1 = Date.now();
 
   // 3. the public address routes after a few seconds
@@ -56,7 +70,7 @@ export async function startSandboxSite(o: SandboxSiteOptions): Promise<SandboxSi
   let last = "";
   for (let wait2 = 300; ; wait2 = Math.min(wait2 * 1.5, 3_000)) {
     try {
-      const r = await f(`${base}/wp-login.php`, { redirect: "manual", signal: AbortSignal.timeout(8_000) });
+      const r = await f(`${base}${prefix}/wp-login.php`, { redirect: "manual", signal: AbortSignal.timeout(8_000) });
       if (r.status === 200) break;
       last = `HTTP ${r.status}`;
     } catch (e) { last = (e as Error).message; }
@@ -64,16 +78,23 @@ export async function startSandboxSite(o: SandboxSiteOptions): Promise<SandboxSi
     await new Promise((r) => setTimeout(r, wait2));
   }
   const t2 = Date.now();
+  o.onLocalReady?.(base);
 
   // 4. register
   const { site, notes } = await registerWpSite({
-    sites: o.sites, siteId: o.siteId, name: o.name, url: base, user: creds.user, appPassword: creds.appPassword,
+    sites: o.sites, siteId: o.siteId, name: o.name, url: fixed || base, user: creds.user, appPassword: creds.appPassword,
     adminPassword: creds.adminPassword, sandboxId: `wprw:${o.siteId}`, bridge: o.bridge, prepared: { secret: creds.secret, deployPass: creds.deployPass },
   });
   for (const n of notes) o.onLog?.("warn", `WordPress sandbox site: ${n}`);
   const t3 = Date.now();
   o.onLog?.("info", `WordPress ready at ${site.url} in ${((t3 - t0) / 1000).toFixed(1)}s (in the sandbox ${((t1 - t0) / 1000).toFixed(1)}s, public route ${((t2 - t1) / 1000).toFixed(1)}s, register ${((t3 - t2) / 1000).toFixed(1)}s)`);
   return { url: site.url, ms: { local: t1 - t0, publicRoute: t2 - t1, register: t3 - t2, total: t3 - t0 }, notes };
+}
+
+/** The site's fixed address through the site router, when one is set up (secrets.siteRouterUrl). */
+export function fixedSiteUrl(siteId: string): string | undefined {
+  const r = (secrets.shellSandboxSettings().siteRouterUrl ?? "").trim().replace(/\/+$/, "");
+  return /^https:\/\//.test(r) ? `${r}/${siteId}` : undefined;
 }
 
 /** Is this site a WordPress that lives in the chat's sandbox? (site.build.sandboxId = "wprw:<id>") */
@@ -85,12 +106,17 @@ export function sandboxWordPressFor(site: Site, sites: JsonStore<Site>, onLog?: 
   if (!isSandboxWordPressSite(site)) return undefined;
   return {
     template: () => wordpressTemplateNow(), port: WP_SITE_PORT,
-    start: async (c) => { const r = await startSandboxSite({ ...c, ...deps, sites, siteId: site.id, name: site.name, onLog }); onReady?.(r.url); return r; },
+    start: async (c) => {
+      const r = await startSandboxSite({ ...c, ...deps, sites, siteId: site.id, name: site.name, onLog, fixedUrl: fixedSiteUrl(site.id), onLocalReady: c.onLocalReady });
+      onReady?.(r.url); return r;
+    },
     // The site's WordPress (and the agent's files) carry over to the next chat: its sandbox disk is saved when a chat ends.
     keep: {
       key: site.id,
       disk: () => sites.get(site.id)?.build?.disk,
       saved: (name) => { const s = sites.get(site.id); if (s) sites.put({ ...s, build: { ...(s.build ?? { since: new Date().toISOString() }), disk: name } }); },
+      live: () => sites.get(site.id)?.build?.live,
+      setLive: (id) => { const s = sites.get(site.id); if (s) sites.put({ ...s, build: { ...(s.build ?? { since: new Date().toISOString() }), live: id } }); },
     },
   };
 }
@@ -105,7 +131,7 @@ export function withSandboxSiteUrl(system: string, oldUrl: string, url: string) 
 export const WP_SANDBOX_NOTE = "\n\nTHE SITE IS ON YOUR MACHINE: this site's WordPress is already installed and running inside your own sandbox "
   + "(folder /site, port 8080, SQLite database, build mode on). Active plugins: Livecrafts, Advanced Custom Fields (ACF) and Elementor; "
   + "add more with `lc-wp wp plugin install <slug> --activate`. Do NOT install or download WordPress, MySQL or a web server. "
-  + "Its address in this chat is {SITE_URL} (a new address every chat; the livecraft_* tools already use it). "
+  + "Its address is {SITE_URL} (the livecraft_* tools already use it). "
   + "Any other up.railway.app address earlier in this conversation was an earlier start of this sandbox and no longer answers: "
   + "never open it, and if the person names one, use {SITE_URL} instead without checking the old one. "
   + "FIRST open {SITE_URL} in your browser (steel_browser_navigate): the person watches your browser live in the Browser pane, so that is "
@@ -149,7 +175,8 @@ export function newSandboxWordPressSite(sites: JsonStore<Site>, name = "New webs
   const id = newId("site");
   const now = new Date().toISOString();
   const site: Site = {
-    id, name: name.trim().slice(0, 60) || "New website", url: "https://sandbox-pending.invalid", username: "lc", appPassword: "pending",
+    // With the site router the address is known now and never changes (it shows "starting" until the sandbox is up).
+    id, name: name.trim().slice(0, 60) || "New website", url: fixedSiteUrl(id) ?? "https://sandbox-pending.invalid", username: "lc", appPassword: "pending",
     createdAt: now, build: { sandboxId: `wprw:${id}`, since: now },
   };
   sites.put(site);

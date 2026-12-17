@@ -246,31 +246,37 @@ console.log("\n6e) the site is kept between messages and chats");
     deleteDisk: async (name: string) => { disks.delete(name); calls.push(`delete:${name.slice(0, 12)}`); },
   };
   let disk: string | undefined;
-  const wp = (up = true) => ({ template: async () => wordpressTemplate(PLUGIN), port: WP_SITE_PORT,
+  const wp = (up = true, key = "site_k1") => ({ template: async () => wordpressTemplate(PLUGIN), port: WP_SITE_PORT,
     start: async () => { if (!up) throw new Error("WordPress did not come up"); },
-    keep: { key: "site_k1", disk: () => disk, saved: (n: string) => { disk = n; } } });
+    keep: { key, disk: () => disk, saved: (n: string) => { disk = n; } } });
+  const keepIdle = process.env.LC_SITE_BOX_IDLE_MS;
+  process.env.LC_SITE_BOX_IDLE_MS = "150"; // the site's sandbox stops 150 ms after its last chat or visit
+  const stopped = async (id: string) => { for (let i = 0; i < 60 && !calls.includes(`destroy:${id}`); i++) await new Promise((r) => setTimeout(r, 25)); };
   try {
     const h1 = await sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work");
     assert.equal(calls[0], "create:image"); ok("first chat: the site starts from the image");
     h1.close();
-    // the next chat starts at once and must wait for the save
+    const h1b = await sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work");
+    assert.equal(calls.filter((c) => c.startsWith("create:")).length, 1); ok("the next message, right after: the same sandbox, nothing saved or stopped");
+    h1b.close();
+    await stopped("sb-1");
+    assert.ok(calls.indexOf("save:sb-1") >= 0 && calls.indexOf("destroy:sb-1") > calls.indexOf("save:sb-1")); ok("idle: the disk is saved first, then the sandbox is destroyed");
     const h2 = await sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work");
-    assert.ok(calls.indexOf("save:sb-1") < calls.findIndex((c) => c.startsWith("create:disk=")), calls.join(","));
-    assert.ok(disk && /^lc-site-site-k1-[a-z0-9]+$/.test(disk) && calls.includes(`create:disk=${calls.find((c) => c.startsWith("create:disk="))!.slice(12)}`)); ok("when a chat ends its disk is saved; the next chat waits for that save and boots from it");
-    assert.ok(calls.indexOf("destroy:sb-1") > calls.indexOf("save:sb-1")); ok("the sandbox is destroyed only after its disk is saved");
+    assert.ok(disk && /^lc-site-site-k1-[a-z0-9]+$/.test(disk) && calls.includes(`create:disk=${disk}`)); ok("the next chat boots from the saved disk");
     const first = disk!;
-    await new Promise((r) => setTimeout(r, 2));
-    h2.close(); await new Promise((r) => setTimeout(r, 80));
+    h2.close();
+    await stopped(calls.find((c) => c.startsWith("create:disk=")) ? `sb-${calls.findIndex((c) => c.startsWith("create:disk=")) + 1}` : "");
+    for (let i = 0; i < 20 && disk === first; i++) await new Promise((r) => setTimeout(r, 25));
     assert.notEqual(disk, first); assert.ok(!disks.has(first) && disks.has(disk!)); ok("each save replaces the site's last disk (the old one is deleted)");
     failDiskBoot = true; calls.length = 0;
     const h3 = await sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work");
     assert.equal(calls[0], "create:image"); ok("a saved disk that is gone: a fresh WordPress, with a warning, not a failed chat");
     failDiskBoot = false; calls.length = 0;
-    await assert.rejects(() => sandboxOpenCodeHost({ provider, wordpress: wp(false) })({} as any, "/work"));
+    await assert.rejects(() => sandboxOpenCodeHost({ provider, wordpress: wp(false, "site_k2") })({} as any, "/work"));
     await new Promise((r) => setTimeout(r, 60));
-    assert.ok(!calls.some((c) => c.startsWith("save:"))); ok("a chat whose WordPress never came up saves nothing (the last good disk stays)");
-    h3.close(); await new Promise((r) => setTimeout(r, 80));
-  } finally { globalThis.fetch = realFetch; }
+    assert.ok(!calls.some((c) => c.startsWith("save:"))); ok("a site whose WordPress never came up saves nothing (the last good disk stays)");
+    h3.close(); await new Promise((r) => setTimeout(r, 400));
+  } finally { globalThis.fetch = realFetch; if (keepIdle === undefined) delete process.env.LC_SITE_BOX_IDLE_MS; else process.env.LC_SITE_BOX_IDLE_MS = keepIdle; }
 }
 
 console.log("\n6f) which chats run in the sandbox, on which model");

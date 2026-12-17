@@ -243,11 +243,11 @@ await sleep(400);
 let tabMsg = lastTab();
 assert.deepEqual(tabMsg.tabs, ["admin", "preview", "t3"], JSON.stringify(tabMsg.tabs));
 assert.equal(tabMsg.active, "t3");
-assert.ok(Array.isArray(tabMsg.list) && tabMsg.list.length === 3 && tabMsg.list[2].url.startsWith(fake.url), JSON.stringify(tabMsg.list));
+assert.ok(Array.isArray(tabMsg.list) && tabMsg.list.length === 3 && /^about:blank|^$/.test(tabMsg.list[2].url), JSON.stringify(tabMsg.list)); // a new tab is blank, like any browser
 await wpAdmin.personTab(JOB, { type: "goto", url: "wp-admin/options-general.php" });
 await sleep(300);
 assert.match(lastTab().list.find((t: any) => t.id === "t3").url, /\/wp-admin\/options-general\.php$/);
-await wpAdmin.personTab(JOB, { type: "goto", url: "https://example.org/" }); // another site: refused
+await wpAdmin.personTab(JOB, { type: "goto", url: "http://10.0.0.1/" }); // the server's own network: refused (other public websites open)
 await sleep(200);
 assert.match(lastTab().list.find((t: any) => t.id === "t3").url, /options-general/);
 await wpAdmin.personTab(JOB, { type: "closetab", tab: "t3" });

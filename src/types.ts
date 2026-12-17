@@ -12,7 +12,7 @@ export interface Site {
   /** Where the site's files live on the hosting account (found automatically when Hostinger is connected). */
   hosting?: { provider: "hostinger"; username: string; domain: string; dir: string };
   /** Build mode: the assistant may create and switch whole themes here (a site built from scratch). sandboxId = made by Livecrafts. */
-  build?: { sandboxId?: string; since: string; reference?: string; /** wprw sites: the sandbox disk the last chat left (saved checkpoint). */ disk?: string };
+  build?: { sandboxId?: string; since: string; reference?: string; /** wprw sites: the sandbox disk the last chat left (saved checkpoint). */ disk?: string; /** wprw sites: the sandbox running the site now (siteBox), so a backend restart picks it up. */ live?: string };
 }
 
 /**

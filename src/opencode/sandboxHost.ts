@@ -49,10 +49,17 @@ export interface SandboxWordPress {
   template: () => Promise<TemplateRecipe>;
   /** The port its site is served on: it gets a public https address next to OpenCode's. */
   port: number;
-  /** Runs while OpenCode starts; the chat begins when both are ready. */
-  start: (c: { sandbox: ShellSandbox; exec: (command: string, timeoutSec?: number) => Promise<ExecResult> }) => Promise<unknown>;
-  /** The site the sandbox belongs to: its disk is kept between chats (saved when a chat ends, booted from the next time). */
-  keep?: { key: string; disk: () => string | undefined; saved: (name: string) => void };
+  /** Runs while OpenCode starts; the chat begins when both are ready. onLocalReady: the sandbox's own address answers. */
+  start: (c: { sandbox: ShellSandbox; exec: (command: string, timeoutSec?: number) => Promise<ExecResult>; onLocalReady?: (url: string) => void }) => Promise<unknown>;
+  /**
+   * The site the sandbox belongs to. Its sandbox stays up between chats (siteBox below) and its disk is kept: saved
+   * when the sandbox finally stops, booted from the next time. `live` remembers the running sandbox, so a backend
+   * restart picks it up again instead of starting another one.
+   */
+  keep?: {
+    key: string; disk: () => string | undefined; saved: (name: string) => void;
+    live?: () => string | undefined; setLive?: (sandboxId: string | undefined) => void;
+  };
 }
 
 /** Disks being saved, by site: the next chat on the site waits for its last chat's save. */
@@ -71,11 +78,217 @@ export interface SandboxHostOptions {
 /** Images already confirmed to exist at the host in this process: the check is one API call, the first build takes minutes. */
 const preparedImages = new Map<string, Promise<string>>();
 
-/** A StartOpenCodeHost that starts OpenCode inside a fresh sandbox. */
+/** Prepares the image once per process (the check is one API call; the first build takes minutes). */
+async function prepareImage(p: ShellSandboxProvider, wordpress: SandboxWordPress | undefined, onLog: SandboxHostOptions["onLog"]): Promise<TemplateRecipe> {
+  if (!wordpress) return SHELL_TEMPLATE;
+  const template = await wordpress.template();
+  const key = template.name + template.instructions.length;
+  let ready = preparedImages.get(key);
+  if (!ready) {
+    onLog?.("info", "Preparing the WordPress sandbox image (only the first time, a few minutes)...");
+    ready = p.ensureTemplate(template, (line) => onLog?.("info", line));
+    preparedImages.set(key, ready);
+    ready.catch(() => preparedImages.delete(key));
+  }
+  await ready;
+  return template;
+}
+
+/** Starts OpenCode's server in a running sandbox and waits until it answers at its public address. */
+async function startOpenCodeIn(p: ShellSandboxProvider, sandboxId: string, base: string, config: Config) {
+  const password = crypto.randomBytes(24).toString("base64url");
+  const cfg = Buffer.from(JSON.stringify(config)).toString("base64");
+  const start = `echo ${cfg} | base64 -d > /home/lc/opencode.json && cd ${SANDBOX_PATHS.work} && `
+    + `OPENCODE_CONFIG=/home/lc/opencode.json OPENCODE_SERVER_PASSWORD=${password} OPENCODE_DISABLE_AUTOUPDATE=1 `
+    + `nohup ${SANDBOX_PATHS.opencode} serve --hostname 0.0.0.0 --port ${SANDBOX_OC_PORT} > /home/lc/opencode.log 2>&1 & sleep 1; echo started`;
+  const r = await p.exec(sandboxId, `${RUN_AS_LC} sh -c ${shQuote(start)}`, 60);
+  if (!/started/.test(r.stdout)) throw new Error(`OpenCode did not start in the sandbox: ${(r.stderr || r.stdout).slice(0, 300)}`);
+  const auth = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
+  // The public address takes a few seconds to route; OpenCode a few to listen.
+  const until = Date.now() + 90_000;
+  for (let wait = 500; ; wait = Math.min(wait * 1.5, 4_000)) {
+    const ok = await fetch(`${base}/config`, { headers: { authorization: auth }, signal: AbortSignal.timeout(8_000) }).then((x) => x.ok, () => false);
+    if (ok) break;
+    if (Date.now() > until) {
+      const log = await p.exec(sandboxId, "tail -20 /home/lc/opencode.log", 20).then((x) => x.stdout, () => "");
+      throw new Error(`OpenCode in the sandbox did not answer at ${base}.${log ? ` Its log: ${log.slice(-400)}` : ""}`);
+    }
+    await new Promise((res) => setTimeout(res, wait));
+  }
+  return createOpencodeClient({ baseUrl: base, directory: SANDBOX_PATHS.work, headers: { authorization: auth } } as any);
+}
+
+// ---- a site's sandbox, kept up between chats ------------------------------------------------------------------------
+
+/**
+ * A website built in a sandbox lives in ONE sandbox while anyone uses it: every chat on the site works in it, and visits
+ * through the site router (siteRouter.ts, the site's fixed address) keep it awake. After SITE_BOX_IDLE_MS with no chat
+ * and no visit its disk is saved and the sandbox stops; the next visit or chat starts it again from that disk, at the
+ * same fixed address. (Before: a new sandbox, at a new address, for every message, and gone when the reply ended.)
+ */
+export interface SiteBox {
+  key: string;
+  sandboxId: string;
+  /** OpenCode's public address in this sandbox. */
+  ocBase: string;
+  /** The sandbox's own address for its WordPress, once it answers (what the site router forwards to). */
+  siteUrl?: string;
+  /** WordPress started (and registered). */
+  wp: Promise<unknown>;
+  chats: number;
+  lastUsed: number;
+  closing: boolean;
+  /** One chat at a time drives OpenCode in the box: the next waits for this. */
+  turn: Promise<void>;
+  provider: ShellSandboxProvider;
+  stop: (why: string) => Promise<void>;
+}
+
+export const siteBoxIdleMs = () => Number(process.env.LC_SITE_BOX_IDLE_MS) || 30 * 60_000;
+const boxes = new Map<string, Promise<SiteBox>>();
+/** Boxes that exist right now, also while they start (the site registers itself through its fixed address then). */
+const liveBoxes = new Map<string, SiteBox>();
+
+/** The site's box if it is up (or coming up), without starting one. */
+export async function siteBox(key: string): Promise<SiteBox | null> {
+  const b = await boxes.get(key)?.catch(() => null);
+  return b && !b.closing ? b : null;
+}
+
+/** For the site router: where the site answers now, and a visit counts as use. */
+export function siteBoxRoute(key: string): { state: "ready"; url: string } | { state: "starting" } | { state: "off" } {
+  const b = liveBoxes.get(key);
+  if (b && !b.closing && b.siteUrl) { b.lastUsed = Date.now(); return { state: "ready", url: b.siteUrl }; }
+  return boxes.has(key) ? { state: "starting" } : { state: "off" };
+}
+
+/** Starts the site's box, or returns the one that is up. Chats and the site router both come through here. */
+export function openSiteBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & { keep: NonNullable<SandboxWordPress["keep"]> } }): Promise<SiteBox> {
+  const key = o.wordpress.keep.key;
+  const existing = boxes.get(key);
+  if (existing) {
+    return existing.then((b) => (b.closing ? reopen() : b), () => reopen());
+  }
+  return reopen();
+
+  function reopen(): Promise<SiteBox> {
+    const cur = boxes.get(key);
+    const made = makeBox(o).catch((e) => { if (boxes.get(key) === made) boxes.delete(key); throw e; });
+    // a box that is still being saved: the new one boots from the saved disk once that is done
+    boxes.set(key, cur ? cur.then((b) => b.closing ? (saving.get(key) ?? Promise.resolve()) : undefined, () => undefined).then(() => made) : made);
+    return boxes.get(key)!;
+  }
+}
+
+async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & { keep: NonNullable<SandboxWordPress["keep"]> } }): Promise<SiteBox> {
+  const p = o.provider, keep = o.wordpress.keep;
+  const t0 = Date.now();
+  const template = await prepareImage(p, o.wordpress, o.onLog);
+  await saving.get(keep.key);
+  const ports = { idleTimeoutMinutes: 5, publicPort: SANDBOX_OC_PORT, extraPublicPorts: [o.wordpress.port] };
+
+  // The backend restarted while the site's sandbox ran: take it over (WordPress is still up in it).
+  let adopted: ShellSandbox | null = null;
+  const liveId = keep.live?.();
+  if (liveId) {
+    adopted = await p.get(liveId).catch(() => null);
+    if (adopted?.status !== "RUNNING") adopted = null;
+    if (!adopted) keep.setLive?.(undefined);
+  }
+  let created: ShellSandbox;
+  if (adopted) created = adopted;
+  else {
+    const disk = keep.disk();
+    created = disk
+      ? await p.create({ ...ports, disk }).catch((e) => { o.onLog?.("warn", `The site's saved sandbox could not be used (${(e as Error).message.slice(0, 160)}); starting from a fresh WordPress.`); return p.create({ template, ...ports }); })
+      : await p.create({ template, ...ports });
+    keep.setLive?.(created.id);
+  }
+  o.onSandbox?.(created.id);
+
+  const box: SiteBox = {
+    key: keep.key, sandboxId: created.id, ocBase: "", wp: Promise.resolve(), chats: 0, lastUsed: Date.now(), closing: false,
+    turn: Promise.resolve(), provider: p, stop: async () => {},
+  };
+  liveBoxes.set(keep.key, box);
+  const beat = setInterval(() => { void p.heartbeat(created.id).catch(() => {}); }, 60_000);
+  beat.unref?.();
+  const idle = setInterval(() => {
+    if (!box.closing && box.chats === 0 && Date.now() - box.lastUsed > siteBoxIdleMs()) void box.stop(`no chat or visit for ${Math.round(siteBoxIdleMs() / 60_000)} min`);
+  }, Math.max(50, Math.min(30_000, siteBoxIdleMs() / 4)));
+  idle.unref?.();
+  let siteUp = !!adopted;
+  box.stop = async (why: string) => {
+    if (box.closing) return;
+    box.closing = true;
+    clearInterval(beat); clearInterval(idle);
+    if (liveBoxes.get(keep.key) === box) liveBoxes.delete(keep.key);
+    if (boxes.has(keep.key)) void boxes.get(keep.key)!.then((b) => { if (b === box) boxes.delete(keep.key); }, () => {});
+    const destroy = () => p.destroy(created.id).catch(() => {});
+    keep.setLive?.(undefined);
+    if (!siteUp || !p.saveDisk) { await destroy(); return; }
+    // Keep the site for next time: save the disk, then destroy the sandbox; the old disk goes once the new one is saved.
+    const name = diskName(keep.key), prev = keep.disk();
+    const t = Date.now();
+    const job = p.saveDisk(created.id, name)
+      .then(async () => {
+        keep.saved(name);
+        o.onLog?.("info", `Saved the site's sandbox (${why}) in ${((Date.now() - t) / 1000).toFixed(1)}s`);
+        if (prev && prev !== name) await p.deleteDisk?.(prev).catch(() => {});
+      }, (e) => { o.onLog?.("warn", `Could not save the site's sandbox (${(e as Error).message.slice(0, 160)}); it starts from its last saved state next time.`); })
+      .finally(() => destroy().then(() => { if (saving.get(keep.key) === job) saving.delete(keep.key); }));
+    saving.set(keep.key, job);
+    await job;
+  };
+
+  try {
+    const sb = adopted ?? await p.waitRunning(created.id, 180_000);
+    const ocBase = sb.domains?.find((d) => d.port === SANDBOX_OC_PORT)?.url;
+    const wpBase = sb.domains?.find((d) => d.port === o.wordpress.port)?.url?.replace(/\/+$/, "");
+    if (!ocBase) throw new Error("The sandbox came up without its public address.");
+    box.ocBase = ocBase;
+    if (adopted) {
+      box.siteUrl = wpBase;
+      o.onLog?.("info", `Picked up the site's running sandbox ${created.id.slice(0, 8)}`);
+    } else {
+      box.wp = o.wordpress.start({ sandbox: sb, exec: (command, timeoutSec) => p.exec(created.id, command, timeoutSec), onLocalReady: (url) => { box.siteUrl = url; } })
+        .then((r) => { siteUp = true; box.siteUrl ??= wpBase; return r; });
+      box.wp.catch(() => {}); // awaited by whoever needs it
+      await box.wp;
+      o.onLog?.("info", `Site sandbox ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s; it stays up while the site is used`);
+    }
+    return box;
+  } catch (e) { await box.stop("it did not start"); throw e; }
+}
+
+/** A StartOpenCodeHost that starts OpenCode inside a fresh sandbox (or, for a site, inside the site's own box). */
 export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
   return async (config) => {
     const p = o.provider;
     const t0 = Date.now();
+    if (o.wordpress?.keep) {
+      const box = await openSiteBox(o as Parameters<typeof openSiteBox>[0]);
+      box.chats++;
+      box.lastUsed = Date.now();
+      // one chat at a time drives OpenCode in the box
+      let release!: () => void;
+      const mine = new Promise<void>((r) => { release = r; });
+      const before = box.turn;
+      box.turn = before.then(() => mine);
+      let released = false;
+      const close = () => {
+        if (released) return; released = true;
+        box.chats = Math.max(0, box.chats - 1); box.lastUsed = Date.now(); release();
+      };
+      try {
+        if (box.chats > 1) o.onLog?.("info", "Another chat is working on this site; this one starts when it finishes.");
+        await before;
+        await p.exec(box.sandboxId, "pkill -f '[o]pencode serve' >/dev/null 2>&1; exit 0" /* [o]: never matches this shell's own command line */, 20).catch(() => {});
+        const client = await startOpenCodeIn(p, box.sandboxId, box.ocBase, config);
+        o.onLog?.("info", `Sandbox ${box.sandboxId.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (OpenCode with its own tools, browser through Steel)`);
+        return { client, close, sandboxId: box.sandboxId } as OpenCodeHost;
+      } catch (e) { close(); throw e; }
+    }
     let template: TemplateRecipe = SHELL_TEMPLATE;
     if (o.wordpress) {
       template = await o.wordpress.template();

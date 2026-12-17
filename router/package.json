@@ -1,0 +1,9 @@
+{
+  "name": "livecrafts-site-router",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Fixed addresses for websites built in Livecrafts sandboxes: forwards each visit to the sandbox that runs the site now.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server.mjs" }
+}

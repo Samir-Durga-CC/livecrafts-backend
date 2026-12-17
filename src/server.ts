@@ -68,7 +68,8 @@ import { Dictation, DICTATE_RATE, dictateModel } from "./dictation.js";
 import { voiceSession } from "./sessions.js";
 import { passFrom } from "./opencode/sandboxAuth.js";
 import { handleLlmRelay, LLM_RELAY_PREFIX } from "./opencode/llmRelay.js";
-import { relayCdp, watchSandboxBrowser } from "./opencode/cdpRelay.js";
+import { handleSiteRouterLookup, SITE_ROUTER_PREFIX } from "./wpbox/siteRouter.js";
+import { relayCdp, sandboxBrowserActive, watchSandboxBrowser } from "./opencode/cdpRelay.js";
 import { ensureSteelSession } from "./steel.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
@@ -270,6 +271,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     try {
       // The model relay for OpenCode in a sandbox: its own pass check, nothing else of the API.
       if (url.pathname.startsWith(LLM_RELAY_PREFIX)) { await handleLlmRelay(req, res, url); return; }
+      // The site router asks where a sandbox website runs now (its own secret, nothing else of the API).
+      if (url.pathname.startsWith(SITE_ROUTER_PREFIX)) { await handleSiteRouterLookup(req, res, url, sites); return; }
       const wantsHtml = req.method === "GET" && String(req.headers.accept ?? "").includes("text/html");
       const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design|wpbox)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
@@ -970,12 +973,15 @@ window.addEventListener('message',function(e){
           ...(b.railwayTokenKind === "project" || b.railwayTokenKind === "account" ? { railwayTokenKind: b.railwayTokenKind } : {}),
           ...(b.railwayEnvironmentId !== undefined ? { railwayEnvironmentId: str(b.railwayEnvironmentId) } : {}),
           ...(b.publicUrl !== undefined ? { publicUrl: str(b.publicUrl)?.replace(/\/+$/, "") } : {}),
+          // the site router (router/server.mjs): fixed addresses for websites built in sandboxes
+          ...(b.siteRouterUrl !== undefined ? { siteRouterUrl: str(b.siteRouterUrl)?.replace(/\/+$/, "") } : {}),
+          ...(b.siteRouterSecret !== undefined ? { siteRouterSecret: str(b.siteRouterSecret) } : {}),
         });
         const p = shellSandboxProvider();
         let check: { ok: boolean; error?: string } = { ok: false, error: "not configured" };
         if (p) check = await p.listActive().then(() => ({ ok: true }), (e) => ({ ok: false, error: (e as Error).message.slice(0, 200) }));
         const s = secrets.shellSandboxSettings();
-        return send(res, 200, { ok: check.ok, error: check.error, configured: !!p, publicUrl: s.publicUrl ?? null, tokenKind: s.railwayTokenKind ?? null });
+        return send(res, 200, { ok: check.ok, error: check.error, configured: !!p, publicUrl: s.publicUrl ?? null, tokenKind: s.railwayTokenKind ?? null, siteRouterUrl: s.siteRouterUrl ?? null, siteRouterSecretSet: !!s.siteRouterSecret });
       }
       if (route === "POST /integrations/steel/test") {
         const steel = await steelHealth();
@@ -1467,10 +1473,12 @@ window.addEventListener('message',function(e){
         ws.send(m.data, { binary: true });
       } else ws.send(JSON.stringify(m));
     };
-    // OpenCode's browser in a sandbox chat (cdpRelay.ts) shows in the same pane.
-    const offSandbox = watchSandboxBrowser(jobId, toPane);
+    // OpenCode's browser in a sandbox chat (cdpRelay.ts) shows in the same pane - except while the person drives their
+    // own browser for the chat (wpAdmin.openForPerson): then the pane is theirs, like a browser window.
+    let personView = false;
+    const offSandbox = watchSandboxBrowser(jobId, (m) => { if (!personView) toPane(m); });
     ws.on("close", () => { closed = true; off?.(); offSandbox(); });
-    void wpAdmin.watch(jobId, toPane).then((stop) => { if (closed) stop(); else off = stop; });
+    void wpAdmin.watch(jobId, (m) => { if (personView || !sandboxBrowserActive(jobId)) toPane(m); }).then((stop) => { if (closed) stop(); else off = stop; });
     // One at a time, in the order they came: a key's down and up, or a click's press and release, must not overtake
     // each other. Pointer moves that pile up behind a slow step are dropped (only the newest one matters).
     let chain: Promise<unknown> = Promise.resolve();
@@ -1484,10 +1492,21 @@ window.addEventListener('message',function(e){
       if (!m || typeof m !== "object") return;
       if (m.type === "mouse" && m.action === "move" && queued > 2) return;
       queued++;
+      if (m.type === "start" || m.type === "newtab" || m.type === "goto" || (m.type === "control" && m.on === true)) personView = true;
+      if (m.type === "control" && m.on === false) personView = false;
       chain = chain.then(() => {
         if (m.type === "viewport") return wpAdmin.resize(jobId, Number(m.width) || 0, Number(m.height) || 0);
         if (m.type === "control") return wpAdmin.takeOver(jobId, m.on === true);
         if (m.type === "tab" && typeof m.tab === "string" && /^(admin|preview|t\d{1,4})$/.test(m.tab)) return wpAdmin.showTab(jobId, m.tab);
+        // The person's own browser for this chat: started when they ask for it (Open browser, +, an address), also
+        // in a chat where the assistant has not opened one - or where only its sandbox browser showed.
+        if (m.type === "start" || ((m.type === "newtab" || m.type === "goto") && !wpAdmin.has(jobId))) {
+          const job = runner.get(jobId);
+          const site = job ? sites.get(job.siteId) : undefined;
+          if (!site) return;
+          return wpAdmin.openForPerson(jobId, site, new Bridge(site))
+            .then(() => m.type === "start" ? undefined : wpAdmin.takeOver(jobId, true).then(() => wpAdmin.personTab(jobId, m)));
+        }
         if (m.type === "newtab" || m.type === "closetab" || m.type === "goto") return wpAdmin.personTab(jobId, m);
         return wpAdmin.input(jobId, m);
       }).catch(() => {}).finally(() => { queued--; });

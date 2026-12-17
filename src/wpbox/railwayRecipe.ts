@@ -32,6 +32,12 @@ const SCRIPTS: { file: string; dest: string; mode: string }[] = [
 const putFile = (src: string, dest: string, mode: string) =>
   `mkdir -p "$(dirname ${dest})" && echo ${Buffer.from(fs.readFileSync(path.join(DOCKER_DIR, src))).toString("base64")} | base64 -d > ${dest} && chmod ${mode} ${dest}`;
 
+/**
+ * Run as root when a box starts with a FIXED address (the site router's https://…/<siteId>): WordPress is then served
+ * under that path (router-prefixed.php). Written at start, not baked, so the image (and its cache) stays the same.
+ */
+export const prefixedRouterCommand = () => putFile("router-prefixed.php", "/opt/lc/router.php", "644");
+
 export interface PluginRelease { version: string; downloadUrl: string }
 
 export function wordpressTemplate(plugin: PluginRelease): TemplateRecipe {

@@ -8,6 +8,7 @@ import { BridgeError, type Bridge } from "./bridge.js";
 import { files } from "./files.js";
 import { newId } from "./store.js";
 import type { Site } from "./types.js";
+import { assertPublic } from "./net.js";
 import { aimPoint, humanMove, moveDuration, pressMs, type Pt } from "./humanCursor.js";
 
 /**
@@ -81,6 +82,8 @@ interface Session {
   dialogs: string[];
   /** A link tried to leave the site (it was sent back). */
   leftSite: string | null;
+  /** Tabs the person took to other websites: they may stay there (the assistant's own actions keep to the site). */
+  free: Set<string>;
   /** The last address on the site, per tab (where a link that left the site is sent back to). */
   lastGood: Record<WpTab, string>;
   /** Each tab's page title, for the tab strip. */
@@ -96,7 +99,8 @@ const pointerMs = () => Number(process.env.LC_WPADMIN_POINTER_MS ?? 260);
 const MAX_TABS = 6;
 /** Where each page's mouse is, so the next move starts from there (the assistant's moves and the person's). */
 const lastPointer = new WeakMap<Page, Pt>();
-const IDLE_MS = 15 * 60_000;
+/** A chat's browser stays open this long after its last use (the person's tabs and sign-ins with it). */
+const IDLE_MS = 60 * 60_000;
 const HELD_MS = 2 * 60 * 60_000;
 const MAX_LINES = 220;
 const ADMIN_SIZE = { width: 1280, height: 800 };
@@ -151,6 +155,15 @@ class WpAdminManager {
   private expired = new Set<string>();
 
   has(jobId: string) { return this.sessions.has(jobId); }
+
+  /**
+   * The person opens the chat's browser themselves (the Browser pane, before or after the assistant used it): the
+   * site's home page, signed in to wp-admin like the assistant's. Then they browse wherever they like.
+   */
+  async openForPerson(jobId: string, site: Site, bridge: Bridge) {
+    if (this.sessions.has(jobId)) return;
+    await this.open(jobId, site, { bridge, actor: "person", url: site.url.replace(/\/+$/, "") + "/", tab: "preview" });
+  }
 
   /** What the pane shows before it is connected. */
   async status(jobId: string) {
@@ -218,6 +231,10 @@ class WpAdminManager {
   /** Run up to 20 steps in order; stops at the first one that cannot be done. */
   async act(jobId: string, actions: WpAction[], look = false, abortSignal?: AbortSignal) {
     const s = await this.existing(jobId);
+    const here = this.activePage(s)?.url() ?? "";
+    if (!this.onSite(s, here)) {
+      return { ok: false, error: `The tab in front shows ${hostOf(here)}, which the person opened: you act only on ${new URL(s.origin).host}. Switch to one of its tabs or open a screen of the site first.`, tabs: this.tabList(s) };
+    }
     return this.queued(s, async () => {
       const done: string[] = [];
       for (let i = 0; i < actions.length; i++) {
@@ -404,25 +421,31 @@ class WpAdminManager {
   }
 
   /**
-   * The person's own tab actions, like in any browser: a new tab (the site's home), closing a tab, and an address typed
-   * in the bar. Only while they have control, and only pages of this site.
+   * The person's own tab actions, like in any browser: a new (blank) tab, closing a tab, and an address typed in the
+   * bar - any public website, not only this site. Only while they have control.
    */
   async personTab(jobId: string, m: { type: string; tab?: string; url?: string }) {
     const s = await this.existing(jobId);
     if (s.control !== "person") return;
     s.usedAt = Date.now();
     if (m.type === "newtab") {
+      if (this.tabs(s).length >= MAX_TABS) { this.emit(s, { type: "state", state: "ready", note: `${MAX_TABS} tabs are open: close one first.` } as WpMessage); return; }
       const id = `t${++s.seq}`;
-      const p = await this.pageFor(s, id);
+      await this.pageFor(s, id);
+      s.free.add(id);
       this.switchTo(s, id);
-      await p.goto(`${this.base(s)}/`, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
     } else if (m.type === "closetab" && typeof m.tab === "string") {
       if (this.tabs(s).length <= 1) return; // a browser keeps one tab
       await s.pages[m.tab]?.close().catch(() => {});
     } else if (m.type === "goto" && typeof m.url === "string") {
       let u: URL;
       try { u = new URL(/^https?:\/\//i.test(m.url) ? m.url : `${this.base(s)}/${m.url.replace(/^\/+/, "")}`); } catch { return; }
-      if (!this.onSite(s, u.href)) { s.leftSite = u.host; this.emit(s, { type: "state", state: "ready", note: `Only pages of ${new URL(s.origin).host} open here.` } as WpMessage); return; }
+      if (!/^https?:$/.test(u.protocol)) return;
+      if (!this.onSite(s, u.href)) {
+        // Another website: fine for the person, never the server's own network.
+        try { await assertPublic(u); } catch { this.emit(s, { type: "state", state: "ready", note: `${u.host} is not a public website.` } as WpMessage); return; }
+        s.free.add(s.active);
+      }
       await s.pages[s.active]?.goto(u.href, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
     }
   }
@@ -566,7 +589,7 @@ class WpAdminManager {
     const s: Session = {
       jobId, site, origin, ctx, pages: { admin: null, preview: null }, view: { ...ADMIN_SIZE }, order: [], seq: 2, titles: {}, active: "admin", device: "desktop", frames: new Map(), last: new Map(), lastKey: "", counter: 1,
       control: "assistant", released: null, release: null, watchers: new Set(), cast: null, usedAt: Date.now(), held: false, queue: Promise.resolve(),
-      saving: false, leaving: false, dialogs: [], leftSite: null, lastGood: { admin: "", preview: "" }, closed: false, opening: 0,
+      saving: false, leaving: false, dialogs: [], leftSite: null, free: new Set(), lastGood: { admin: "", preview: "" }, closed: false, opening: 0,
     };
     // A link that opens a new tab (View Page, Preview in new tab): it gets a tab of its own, like in any browser.
     ctx.on("page", (p) => {
@@ -575,8 +598,10 @@ class WpAdminManager {
       void (async () => {
         await p.waitForLoadState("domcontentloaded", { timeout: 20_000 }).catch(() => {});
         if (Object.values(s.pages).includes(p)) return;
-        if (!this.onSite(s, p.url())) { await p.close().catch(() => {}); s.leftSite = hostOf(p.url()); return; }
+        const away = !this.onSite(s, p.url());
+        if (away && s.control !== "person") { await p.close().catch(() => {}); s.leftSite = hostOf(p.url()); return; }
         const id = `t${++s.seq}`;
+        if (away) s.free.add(id);
         this.wire(s, p, id);
         s.pages[id] = p; s.order.push(id);
         await p.setViewportSize(s.device !== "desktop" ? DEVICES[s.device] : s.view).catch(() => {});
@@ -607,7 +632,9 @@ class WpAdminManager {
       if (f !== p.mainFrame()) return;
       const u = p.url();
       // The browser stays on the site: a link to anywhere else is sent back (pictures and scripts from CDNs still load).
-      if (!this.onSite(s, u)) {
+      // Not in a tab the person took elsewhere, and not while they drive: then it is their browser.
+      if (!this.onSite(s, u) && s.control === "person") s.free.add(tab);
+      if (!this.onSite(s, u) && !s.free.has(tab)) {
         s.leftSite = hostOf(u);
         void p.goto(s.lastGood[tab] || `${this.base(s)}/wp-admin/`, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
         return;

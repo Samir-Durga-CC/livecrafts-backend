@@ -67,6 +67,13 @@ export interface ShellSandboxSettings {
   railwayEnvironmentId?: string;
   /** The backend's own https address, which a sandbox calls back to (LC_PUBLIC_URL wins). */
   publicUrl?: string;
+  /**
+   * The site router (router/server.mjs on Railway): every website built in a sandbox gets the fixed address
+   * `<siteRouterUrl>/<siteId>`, whichever sandbox runs it now. Unset: the sandbox's own (changing) address.
+   */
+  siteRouterUrl?: string;
+  /** What the site router sends with each lookup (GET /wpbox/route/:siteId). Never shown back. */
+  siteRouterSecret?: string;
 }
 
 interface Secrets {
@@ -188,7 +195,7 @@ export const secrets = {
     return { allowed: true, used: used + 1, limit };
   },
 
-  /** Environment variables win over saved values (LC_RAILWAY_TOKEN, LC_RAILWAY_TOKEN_KIND, LC_RAILWAY_ENVIRONMENT_ID). */
+  /** Environment variables win over saved values (LC_RAILWAY_TOKEN, LC_RAILWAY_TOKEN_KIND, LC_RAILWAY_ENVIRONMENT_ID, LC_PUBLIC_URL, LC_SITE_ROUTER_URL, LC_SITE_ROUTER_SECRET). */
   shellSandboxSettings(): ShellSandboxSettings {
     const saved = read().shellSandbox ?? {};
     const kind = process.env.LC_RAILWAY_TOKEN_KIND;
@@ -197,6 +204,8 @@ export const secrets = {
       railwayTokenKind: kind === "project" || kind === "account" ? kind : saved.railwayTokenKind,
       railwayEnvironmentId: process.env.LC_RAILWAY_ENVIRONMENT_ID || saved.railwayEnvironmentId,
       publicUrl: process.env.LC_PUBLIC_URL || saved.publicUrl,
+      siteRouterUrl: process.env.LC_SITE_ROUTER_URL || saved.siteRouterUrl,
+      siteRouterSecret: process.env.LC_SITE_ROUTER_SECRET || saved.siteRouterSecret,
     };
   },
   setShellSandboxSettings(v: ShellSandboxSettings) {
