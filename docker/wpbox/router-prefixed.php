@@ -4,6 +4,12 @@
 // WordPress then lives under /site_abc/ - as in a sub-folder install - although its files are at the root:
 // a request for /site_abc/wp-admin/edit.php runs /site/wp-admin/edit.php with the path WordPress expects.
 // Written over /opt/lc/router.php when the sandbox starts (src/wpbox/sandboxSite.ts), so no image rebuild is needed.
+// Behind the site router the visitor asked for the router's host: links WordPress builds from the request (the
+// redirect_to after a login, canonical redirects) must use that one, not the sandbox's own address.
+if ( ! empty( $_SERVER['HTTP_X_FORWARDED_HOST'] ) && preg_match( '/^[a-z0-9.-]+(:\d+)?$/i', (string) $_SERVER['HTTP_X_FORWARDED_HOST'] ) ) {
+	$_SERVER['HTTP_HOST'] = (string) $_SERVER['HTTP_X_FORWARDED_HOST'];
+	$_SERVER['HTTPS']     = 'on';
+}
 $lc_uri  = (string) ( $_SERVER['REQUEST_URI'] ?? '/' );
 $lc_path = rawurldecode( (string) parse_url( $lc_uri, PHP_URL_PATH ) );
 $lc_url  = getenv( 'LC_BOX_URL' ) ?: ( is_readable( '/state/url' ) ? trim( (string) file_get_contents( '/state/url' ) ) : '' );
