@@ -51,6 +51,12 @@ export const api = {
   keepSiteAwake: (siteId: string) => request<{ sandbox: boolean; state?: string; sleepsInMinutes?: number }>("POST", `/sites/${siteId}/box`),
   /** A question while the chat is working: answered on the side; the running request is not interrupted. */
   askOnTheSide: (jobId: string, prompt: string) => request<{ id: string }>("POST", `/jobs/${jobId}/ask`, { prompt }),
+  /** Stop the running work and send this as the corrected request. */
+  steer: (jobId: string, prompt: string) => request<JobSummary>("POST", `/jobs/${jobId}/steer`, { prompt }),
+  queueMessage: (jobId: string, body: { prompt: string; fileIds?: string[]; pageUrl?: string; selectedTarget?: string; approvalMode?: ApprovalMode; model?: string; layoutPicker?: boolean }) =>
+    request<{ queued: boolean; items: Array<{ id: string; prompt: string }> }>("POST", `/jobs/${jobId}/queue`, body),
+  unqueueMessage: (jobId: string, qid: string) =>
+    request<{ items: Array<{ id: string; prompt: string }> }>("DELETE", `/jobs/${jobId}/queue/${qid}`),
 
   // ---- the newest Livecrafts plugin on the update feed this backend follows (owners and developers)
   pluginRelease: () => request<PluginRelease>("GET", "/integrations/plugin"),
@@ -489,12 +495,12 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
       }
       case "tool_start":
         if (PLAN_TOOLS.test(String(d.tool))) break; // the task list is its own card, not a step
-        items.push({ kind: "tool", seq: e.seq, tool: String(d.tool), input: d.input, state: "running" }); break;
+        items.push({ kind: "tool", seq: e.seq, tool: String(d.tool), input: d.input, state: "running", at: e.ts }); break;
       case "tool_end": {
         if (PLAN_TOOLS.test(String(d.tool))) break;
         for (let i = items.length - 1; i >= 0; i--) {
           const it = items[i];
-          if (it.kind === "tool" && it.tool === d.tool && it.state === "running") { it.state = d.ok ? "ok" : "failed"; it.error = d.error; it.ui = d.ui; it.changeId = d.changeId; break; }
+          if (it.kind === "tool" && it.tool === d.tool && it.state === "running") { it.state = d.ok ? "ok" : "failed"; it.error = d.error; it.ui = d.ui; it.changeId = d.changeId; it.endAt = e.ts; break; }
         }
         break;
       }
@@ -518,7 +524,15 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
       case "side_question": items.push({ kind: "side", seq: e.seq, id: String(d.id), question: String(d.text ?? "") }); break;
       case "side_answer": {
         const q = items.find((i) => i.kind === "side" && i.id === d.id);
-        if (q && q.kind === "side") { q.answer = d.text ? String(d.text) : undefined; q.error = d.error ? String(d.error) : undefined; }
+        if (q && q.kind === "side") { q.answer = d.text ? String(d.text) : undefined; q.error = d.error ? String(d.error) : undefined; q.steer = !!d.steer; }
+        break;
+      }
+      case "clone_progress": {
+        // Live progress of a clone: kept on its step (the newest clone step; a study that ends after it still lands there).
+        for (let i = items.length - 1; i >= 0; i--) {
+          const it = items[i];
+          if (it.kind === "tool" && /clone_reference_page$/.test(it.tool)) { it.progress = { ...it.progress, ...d, study: d.study ?? it.progress?.study }; break; }
+        }
         break;
       }
       case "status": {
@@ -527,7 +541,7 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
         if (ended) closeUntrackedSteps();
         ended = ["paused", "completed", "failed", "interrupted"].includes(String(d.status));
         if (ended) {
-          for (const it of items) if (it.kind === "tool" && it.state === "running") { it.state = "failed"; it.error = "Stopped before it finished."; }
+          for (const it of items) if (it.kind === "tool" && it.state === "running") { it.state = "failed"; it.error = "Stopped before it finished."; it.endAt = e.ts; }
         }
         break;
       }

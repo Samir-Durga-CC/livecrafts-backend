@@ -115,6 +115,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   const [addr, setAddr] = useState<Record<BrowserTab, { url: string; title: string }>>({});
   const [by, setBy] = useState<"assistant" | "person">("assistant");
   const [run, setRun] = useState<Run>("idle");
+  const [phase, setPhase] = useState("");
   const [signedOut, setSignedOut] = useState(false);
   const [act, setAct] = useState<Act | null>(null);
   const [framed, setFramed] = useState(false);
@@ -218,6 +219,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
         case "state":
           if (m.state === "ready" && m.note && !m.phase) toast(String(m.note));
           setRun(m.state);
+          setPhase(typeof m.phase === "string" ? m.phase : "");
           if (m.state === "signed-out") { setSignedOut(true); if (m.note === "waiting") notify({ section: "browser", title: "Sign-in needed", body: "Livecrafts is waiting for you to sign in to wp-admin in the Browser tab.", url: `${location.pathname}${location.search.replace(/([?&])tab=[^&]*/, "$1tab=browser")}`, tone: "warn" }); }
           if (m.state === "ready") setSignedOut(false);
           if (m.state === "closed") {
@@ -696,6 +698,16 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
             <svg width="20" height="24" viewBox="0 0 18 22"><path d="M2 1.6v17.1l4.5-4.3 3.1 6.5 3-1.4-3.1-6.4h6.3z" fill="#16181b" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg>
             {here?.label && <span className={cx("bp-label", label && "on")}>Livecrafts · {here.label}</span>}
           </div>
+
+          {open && link === "lost" && (
+            <div className="bp-reconnect-overlay" role="status" aria-live="polite">
+              <div className="bp-reconnect-card">
+                <span className="bp-reconnect-logo"><Mark /></span>
+                <div className="bp-dots" aria-hidden="true"><span /><span /><span /></div>
+                <div className="bp-reconnect-text">Waiting for connection…</div>
+              </div>
+            </div>
+          )}
           {annotations.map((a) => (
             <div key={a.id} className="bp-pin-box" style={{ left: a.el.box.x * fit, top: a.el.box.y * fit, width: Math.max(12, a.el.box.w * fit), height: Math.max(12, a.el.box.h * fit) }}>
               <span className="bp-pin-num">{a.n}</span>
@@ -788,7 +800,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
             </span>
             <span className="bp-sep" />
             <span className={cx("bp-who", mine ? "mine" : signedOut ? "warn" : busy ? "busy" : waiting ? "wait" : "")}>
-              {mine ? "You have control" : signedOut ? "Sign-in needed" : waiting ? "Waiting in chat" : busy ? (here && label ? here.label : "Working…") : "Idle"}
+              {mine ? "You have control" : signedOut ? (phase || "Sign-in needed") : waiting ? "Waiting in chat" : busy ? (phase || (here && label ? here.label : "Working…")) : (phase || "Idle")}
             </span>
             {control && (
               <>

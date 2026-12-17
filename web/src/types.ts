@@ -217,13 +217,13 @@ export interface UploadedFile { id: string; filename: string; mime: string; byte
 export type TimelineItem =
   | { kind: "user"; seq: number; text: string; edited?: boolean; fileIds: string[]; requestId?: number }
   | { kind: "assistant"; seq: number; text: string; streaming?: boolean }
-  | { kind: "tool"; seq: number; tool: string; input: any; state: "running" | "ok" | "failed"; error?: string; ui?: Record<string, any>; changeId?: string }
+  | { kind: "tool"; seq: number; tool: string; input: any; state: "running" | "ok" | "failed"; error?: string; ui?: Record<string, any>; changeId?: string; progress?: Record<string, any>; at?: string; endAt?: string }
   | { kind: "approval"; seq: number; approvalId: string; tool: string; input: any; current?: unknown; answer?: { approved: boolean; reason?: string } }
   | { kind: "error"; seq: number; text: string }
   /** The request's live task list (update_plan / OpenCode's todos): one card per request, updated in place. */
   | { kind: "plan"; seq: number; requestId: number; plan: JobPlanView; startedAt: string; updatedAt: string }
   /** A question asked while the chat was working, and its answer on the side. */
-  | { kind: "side"; seq: number; id: string; question: string; answer?: string; error?: string }
+  | { kind: "side"; seq: number; id: string; question: string; answer?: string; error?: string; steer?: boolean }
   /** Another chat on this site changed the same thing in its current request. */
   | { kind: "overlap"; seq: number; what: string; otherJobId: string; otherTitle: string; otherChange: string };
 

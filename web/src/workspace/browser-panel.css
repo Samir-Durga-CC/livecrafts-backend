@@ -1,10 +1,11 @@
-.ws-main:has(.browser-panel) { padding: 0; background: var(--surface); }
-.ws-main:has(.browser-panel) > :is(.ws-pane,.ws-chat), .browser-panel .bp, .browser-panel .bp-tab-pill.on {
+.ws.in-shell .ws-main { padding: 0; background: var(--surface); }
+.ws.in-shell.ws-chat, .ws.in-shell .ws-main > :is(.ws-pane,.ws-chat), .browser-panel .bp, .browser-panel .bp-tab-pill.on {
   border: 0;
   border-radius: 0;
 }
-.ws-main:has(.browser-panel) .ws-divider { width: 7px; margin: 0 -3px; }
-.ws-main:has(.browser-panel) .ws-divider::before { inset: 0 3px; }
+.ws.in-shell .ws-main .ws-divider { width: 7px; margin: 0 -3px; }
+.ws.in-shell .ws-main .ws-divider::before { inset: 0 3px; border-radius: 0; }
+body:not(.ws-dragging) .ws-divider:not(:hover, :focus-visible, :active)::before { background: var(--line); }
 .browser-panel .ab-stage { padding: 0; }
 .browser-panel .ws-tabs { position: relative; }
 .browser-panel .ws-tabbar[hidden] { display: none; }

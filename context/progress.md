@@ -293,6 +293,12 @@ when no Chrome/Edge is installed — say so if that happens.
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Samir is new to WordPress (background: React/Python): explain WordPress by translating it into those terms.
 
+## Session 2026-12-16 — chat UI on staging
+
+- Updated workspace and widget chat, history search, composer, status, errors and background activity. Edits and retries use the current job's messages endpoint with original file IDs. Earlier turns remain in history. No server changes.
+- Web typecheck, build (large chunk warning), git diff --check and node test/chat.mjs passed. Chromium component fixtures covered 320, 390 and 900 px, both themes, search, failed and successful edits, retry with attachments, draft preservation and pause/resume.
+- Root npm test stopped at test/team-bridge.mjs:43 (mock CLI assertion). Automatic review rejected an unrestricted full suite run. Live WordPress, server streaming, microphone and end-to-end background activity remain unverified.
+
 ## Session 2026-12-16 — WordPress boxes (local Docker) + plan for the Railway sandbox
 
 - Pulled `staging`: backend `87acfb6` and plugin `ae613b6` were already level with `origin/staging`. Did not touch the other agent's `web/` edits.
@@ -338,6 +344,38 @@ when no Chrome/Edge is installed — say so if that happens.
 - **Kept between messages and chats (was: every message got a blank WordPress, because the host destroys the sandbox after each run):** when a run ends the sandbox disk is saved as the site's checkpoint (`saveDisk`, ~3.1 s on Railway), `site.build.disk` records it, the old one is deleted, the next run waits for the save and boots from it (`CreateOptions.disk`); a missing disk falls back to a fresh WordPress. Real Railway check: a page and a file survived save + restore, same logins, new address picked up.
 - Tests: wpbox-railway 63, wpbox 34, shell-sandbox 37, opencode 21, wpadmin 34, smoke 61; backend + web typecheck. Not verified: a full chat on staging (needs the push + staging sandbox settings).
 
+### Chat layout follow-up, 2026-12-16
+
+- Wider desktop sidebar, full collapse, Projects and new project action above navigation in chat, responsive split width, inline message edit with check/cancel and auto-growing composer without scrollbar chrome.
+- Typecheck, build, component browser tests and diff check passed. Verified the local demo in Chromium at 1366 × 608, including the project dialog, composer growth, and full-width collapse. Existing saved divider widths still take precedence. Demo uses temporary data.
+
+### Sidebar and progress follow-up, 2026-12-16
+
+- Resizable desktop sidebar (240 px minimum, stored width), project folders, profile Settings, hover actions, relative times, sorting/filtering, activity dots and persistent run progress. Chat titles use cleaned prompt text with manual names preserved.
+- Web typecheck/build, git diff --check and node test/chat.mjs passed. Chromium local demo verified drag/reload at 369 px, keyboard minimum, collapse, hover scrolling, pin, delete cancellation, sort/filter and profile Settings. No real sites or live model tested.
+
+### Sidebar layout refinement, 2026-12-16
+
+- Projects below navigation on all routes, remembered fold state, open folders, hover/focus sliders and add controls, conversation search on demand, compose-style New session and 10-second title scroll. Fixed external attachment filename access in Composer.
+- Typecheck and production build passed. Confirmed in Chromium at 1366 × 608 and 390 × 740 with local demo data. Search focus, filtering, Escape, project folding and hover visibility checked.
+
+### Transcript and composer refinement, 2026-12-16
+
+- Neutral bubbles, aligned message spacing, hover/focus actions with copy feedback, activity animation with elapsed time, responsive composer with integrated approval, model and context controls. Frontend only.
+- Web build, git diff --check and node test/chat.mjs passed. Inspected the local demo at desktop, 390 px and 320 px. Web typecheck blocked by the separate PreviewPane.tsx:111 api.screenshot reference. Live voice and real model calls untested.
+
+### 2026-12-16 — Chat feedback and browser preview
+- Added compact animated copy confirmation, in-progress edit drafting and mobile activity spacing. Added edge-to-edge browser layout, collapsible tabs, navigation and sandboxed preview property edits staged as chat comments. Fixed preview snapshot API use. No backend changes.
+- Web typecheck, build, chat browser tests and diff checks passed. Verified simulated jobs, pause/resume, inspector and mobile layout locally on port 8796. Real remote browser and WordPress untested.
+
+### 2026-12-16 — Live browser selection and pause controls
+- Grouped browser navigation, updated icons, replaced the chat pause glyph with a square and simplified paused controls. Added a local visual overlay for edits on streamed browser frames using the existing read-only inspector. Remote DOM remains unchanged and layout is approximate.
+- Typecheck, build, diff check, chat and live-panel Chromium tests passed. The panel test simulates the socket and inspection response. No real remote session tested or backend code changed.
+
+### 2026-12-16 — Message revisions, dictation and connectivity
+- Frontend transcript groups edits and replacement answers by original slot, storing sequence pairs locally per job. Updated approval icon and added a level-driven waveform with discard/accept. Browser and preview show a blurred disconnected state with retry.
+- Build, typecheck, diff check, chat and live-panel tests passed. Local simulated chat retained one edited turn after reload. Offline recovery tested. Microphone input simulated. Server history remains append-only.
+
 ### 2026-12-16 — Automation preflight (agent + browser)
 
 - Before a routine's sites start, `src/preflight.ts` checks the AI agent (a tiny real model request on the task's model, `opencode:` models on their provider) and the browser (`getBrowser()`: local Chrome/Edge or Steel), in parallel, 2 tries, 45 s each. `Autopilot.run()` makes the task, saves `preflight: {status: "checking"}` and returns at once; passed → `board.start`, failed → `board.skip`: every site gets the new run state **`skipped`** with the reason and no session starts (it never reads "done").
@@ -353,11 +391,84 @@ when no Chrome/Edge is installed — say so if that happens.
 - **Failed runs:** `jobs.ts` aborts the run's in-flight work on failure. `runView.closeOut`: the step it died in is `failed` (error + failed action), the step it was on when it ended is `notdone`, later ones `skipped`, open tool lines closed; `unfinished` count. Run page: red "Failed here" step with "Why the run stopped"; Automation live panel no longer spins after a run ends.
 - **Live findings:** `web/src/components/RunFindings.tsx` on the run page: the run's health check findings by impact with Queued / Fixing / Fixed / Still showing / Left alone, the plugin being updated, polled every 4 s while live. Shown only once the run has a speed report.
 - Verified: preflight (26), run-view, autopilot, board, tool-pairs, browser-policy, opencode, smoke, features; backend + web typecheck; web build; preview (port 8812, `LC_CLAUDE_NATIVE_MCP=0`): auto-safe routine made its change with 0 approvals and finished; routine "Weekly crash test" (preview trigger `crash test`) shows the red failed step and "Not reached". **Not seen:** the live findings card (the preview has no PageSpeed) and a real routine on staging.
+
+### 2026-12-16 — Workspace design notes
+- Documented the sidebar, chat, composer, voice controls, preview and streamed browser in docs/workspace-ui.md. Separated the proposed background disclosure from shipped behavior. Documentation only.
+
+### 2026-12-16 — Local workspace spacing
+- Removed outer chat and pane gutters and adjusted sidebar contrast. Build passed. Chromium measured zero gaps for chat and split views at 1366 and mobile chat at 390.
 - **Scheduled runs start on time (follow-up):** the routine check runs every 5 s, not every minute (a routine could start up to 59 s late, while the page said "in 1m"). A claim file per routine and due time (`data/autopilot/.claims`) makes sure only one of staging's two server processes starts it. Once due, the routine card says "Starting" and the page refreshes every 4 s. Test: two `Autopilot`s on one folder, one run (`test/preflight.ts`).
+
+### 2026-12-16 — Automation run explorer
+- Added routine and site navigation, searchable site runs, status filters, schedule and site controls, run graph, step links and log search. Existing routine management, Jira, approvals and reports remain available. No backend edits.
+- Typecheck, build and local desktop/mobile Chromium checks passed. Mock site runs on port 8796. Multi-step responses and restart request were simulated.
 - **Browser closing mid-run (follow-up):** a self-hosted Steel (Railway) runs ONE browser; creating a session ends the running one. Both staging processes and every chat created their own (chats with the 5-minute default timeout), so runs lost their pages ("Target page, context or browser has been closed"), all sites at once. `steel.ts`: on a non-`steel.dev` Steel every caller joins the live session (`GET /v1/sessions`), a new one gets a 6 h timeout, and only a settings change releases it (`isSingleSessionSteel`, override `LC_STEEL_MULTI_SESSION=1`). read_page / inspect_element / screenshot_page retry once after a closed browser. Test `test/steel-session.ts` (fake Steel). Not verified against the real Railway Steel: the shape of its `GET /v1/sessions` (if it differs, it falls back to creating, now with the long timeout).
+
+### 2026-12-16 — Website-focused automation layout
+- Replaced the secondary navigation with routine selection, completion ring, grouped website histories and per-site step timelines. Verified the build, typecheck, filters, collapsing, simulated step search and 320/390/1366 layouts in Chromium. Local only.
 - **Routines run as a pipeline (follow-up):** auto-safe and report-only routines no longer hand the whole job to the AI. `src/pipeline.ts` runs fixed steps in code: nobody editing the site (else skipped) → site loads (5xx / PHP fatal = P1, nothing changed) → plugin updates (minor/patch, compatible; database-changing only patch; major waits; stops at the first rollback) → PageSpeed health check → AI fixes only high/medium findings, only when not healthy (a session of its own, mirrored into the run's log) → recheck (slower by 5+ = the AI's changes undone, P2) → link check over HTTP → AI-by-nature tasks (blog draft, security scan) → one browser look (no browser = skipped, not failed) → report. Each site's session is still a Job (`job.pipeline`, `runPipelineJob` in jobs.ts) so the run page, live panel and board read it unchanged; `job.skipReason` → board state `skipped`. Preflight: browser optional for pipeline routines (warning). "Ask" routines still run as one AI session. Tests: `test/pipeline.ts` (24). Seen in the preview: a full run (old plugin → warning, healthy → fix skipped) and an AI step (blog draft). Not seen: the AI fix step on a real slow site, the slower → undo path outside tests, staging.
 - **Pipeline after its first real run on staging (follow-up):** a score drop must show on two rechecks (PageSpeed noise: desktop 89 → 65 with only drafts changed); only live changes are undone for a slowdown, drafts never (drafts only → a warning); a plugin update that failed without changing anything is a warning and the next plugins still update (one ACF host time-out had stopped 16 updates); accessibility findings go to the person, not the AI (it had edited a Contact Form 7 form); the AI is told speed changes only and not to retry refused changes; the AI step stops after 20 min (`LC_PIPELINE_AI_MS`); undoing a change the AI already undid counts as undone. Railway "Application not found" now reads "Steel is not running at <host>" instead of "install Edge". Staging: the Railway Steel service is gone (404); several sites still run an old Livecrafts plugin (0.6 needed for meta reads).
 - **Routines update Livecrafts first (plugin 1.5.1):** a new "Update Livecrafts" step right after "the site loads". The plugin's own safe update (prepare → install, backup, health check, automatic restore, recover.php) now also accepts Livecrafts itself, only with a package from our own feed host. Sites on 1.5.1+ are updated by the routine; older ones (1.2.3 on RealBites, rathi foods, smartlaboratories, Bajrang; 1.3.0 on Staging CC) cannot replace themselves from here, so the report asks once for "Update now" in wp-admin → Plugins and the run goes on. A rollback of Livecrafts is a problem and stops the other plugin updates. A plugin update the host cut off "before it changed anything" is tried once more. The "needs the Livecrafts plugin 0.6 or newer" message was a catch-all for any missing route (those sites run 1.2.3): it now names 1.3 for meta/option/wp-rest/wp-cli, 1.4 for admin-login/deploy-pass, else just "a newer Livecrafts".
 - **Browser checked early in each routine run:** a "Check the browser" step right after "the site loads". No browser → a warning in the report, the home page look is skipped without trying (no red line at the end), and the AI fix step is told not to use read_page / screenshot_page / inspect_element. A browser that was there at the start but fails at the look still shows as a failed look.
 - **New-website chats failed at once on staging (2026-12-16):** "OpenCode needs the backend's own MCP endpoint, and the server is not listening yet." On Hostinger the server listens on a socket file, so `runner.localServerUrl` stays empty, and jobs.ts required it even for sandbox chats, which call back at the public https address instead. Now only local OpenCode needs it (test/opencode.ts section 9). Not committed yet. The local server on 127.0.0.1:8796 answered with a canned "local demo uses sample data" reply: not the real agent.
 - **Steel ran out of memory (2026-12-16 14:31 IST):** Railway Trial gives the Steel container 1 GB; four routine sites opening heavy pages at once filled it, the container was killed, and its restart policy (On Failure, max 1 retry) left it down until 16:42 (address answered Railway 404 "Application not found"). `openPage` in browser.ts now waits for a page slot: 2 pages at a time on a self-hosted Steel, 4 otherwise (`LC_BROWSER_MAX_PAGES`); a slot frees when the page closes, or after 3 min. Raising Railway max restart retries to 10 is a dashboard setting (not saved from automation; Samir to set). Trial: $4.17 / 27 days left on 2026-12-16.
+
+### 2026-12-16 — Routine schedule, action logs and chat handoff
+- Added next-execution countdown and schedule/run menus, website-by-action layout, vertical step navigation, log search/copy, in-memory composer attachment and per-site deployment review after successful completion. Checklist-only runs identify shared logs.
+- Typecheck, build and Chromium local checks passed. Tested isolated sample checklist, clipboard, mobile chat transfer and intercepted send. Deploy visibility tested with simulated changes only. No backend edits or deployment.
+
+### 2026-12-17 — Codex CLI for sandbox WordPress
+- Explicit codexcli selections keep the local/connector AI SDK adapter even with Claude Code configured. Jobs enter the site box and register WordPress before constructing Livecrafts tools. Codex has no native Railway shell or Playwright MCP in this route. Added connector setup/status and provider-specific recheck in the web UI.
+- Backend staging already current. Typecheck, offline wpbox-railway and simulated Codex read_page tool call passed. Local ChatGPT login confirmed. No deploy or live connector/Railway test. Browser CDP 502, reloads and tab navigation still need separate investigation.
+
+### 2026-12-17 — Agent makes its own websites (warm pool), many-tab browser pane
+- Commits a74e583, a7885ad, a9a97c1 on staging. Staging pool size 1 (`PUT /integrations/shell-sandbox {"sandboxPool":1}`); the image with Claude Code baked in built in ~3 min, a warm box in ~12 s.
+- Real chat on staging (claudecli:sonnet, "Bean There" coffee shop): box from the pool in 0.6 s, Claude Code ready 4 s later, create_website → WordPress up in 7.7 s, the page built, checked on mobile, preview reloaded; done in 103 s.
+- Fixed on staging: Claude Code models did not get a sandbox website (newWebsiteInSandbox); the site router refused a website while it was being made (HTTP 404 in create_website).
+- Open: the agent made the page as a draft, so its own browser got "not found" and it used the editor view; the "Preparing the WordPress sandbox image" line shows even when the image is ready. test/website-pool.ts not yet in `npm test`.
+
+### 2026-12-17 — Local preview and browser
+- Removed duplicate working indicators, background toolbar button and status footer. Preview stays mounted during ticket retries. Refreshes on completion, revert or explicit reload. Site links use the preview, public addresses use the live browser. Blank tabs focus the address bar. Personal tabs can start without a WordPress login.
+- Active tool screenshots use authenticated, bounded WebP previews. Original PNGs remain available. Live CDP still streams JPEG. Clicking the snapshot returns to interactive preview.
+- Typecheck, web build, wpadmin and claude-sandbox suites passed. Local Chromium component checks covered blank/focus, prefixed paths, tab switching, google.com HTTPS handoff, snapshot dismissal and simulated ticket 502. No external Google load, staging deployment or live Steel test. Upstream CDP 502 remains unverified.
+
+### 2026-12-17 — Local end-to-end browser checks and CDP recovery
+- Actual Codex CLI against an isolated local test site on 8793 called screenshot_page. Chromium showed the WebP snapshot and returned to the interactive preview. New tab opened empty and loaded https://www.google.com/ alongside Home. Existing 8790 server left alone. Fixed the completion event name and added Vite CDP proxying.
+- Steel session starts coalesce within a process. The sandbox relay connects upstream first, retries transient session or WebSocket failure once, and reports persistent errors in the job. Main-frame CDP navigation now updates the pane when target discovery is off.
+- Typecheck, web build, steel-session, claude-sandbox and test/cdp-recovery.ts passed. The latter simulates an initial Steel 502 and checks a real Chromium session via the signed relay. Staging health reported connected, but local Steel credentials were refused, the matching Railway environment was unavailable, and the historical outage could not be confirmed or reproduced live. No deployment.
+
+### 2026-12-17 — Screenshot dismissal and CLI selection
+- Added Hide screenshot, caption close and scoped Escape. Grouped model and context controls independently from approval menu. Resume now accepts the selected model, and an older connector without Codex support fails before dispatch. CLI choices use visible cached model names plus default and any custom entries.
+- In an isolated local site on 8793, Resume on a simulated failed Claude job sent codexcli:gpt-5.5. Actual Codex rejected that model on this account. Codex CLI default completed with screenshot_page. Checked /models, close and Escape, and stable control positions with the approval menu open at 390, 940, 1180 and 1366px. 36 feature checks, typecheck, build and connector syntax passed. Staging and remote connector not tested or deployed.
+
+- Staging recheck 2026-12-17 — remote staging still at a9a97c1, which routes Codex selections to the Claude sandbox default. Hosted bundle lacks the new CLI label. Hosted /models required sign-in. Added existing-site Claude to codexcli:default regression, all 66 wpbox-railway checks passed locally. No push.
+
+### 2026-12-17 — Website machine stays up while open; agent controls it; faster start (staged, not committed)
+- Cause of "vanishes after ~30 min": the site box sleeps (disk saved, sandbox destroyed) after 30 min with no chat or visit; the next message restored it (the 20-30 s wait).
+- Now: the open chat keeps it awake (`POST /sites/:id/box` on open and every 3 min while the tab is visible; also wakes a sleeping box at once). Agent tool `website` {status, start, restart (PHP server), stop (saved, after the reply ends)}; preview open/reload/close stays show_in_workspace. A woken site starts WordPress in the background: Claude Code's bridge comes up alongside (enterSiteBox wpInBackground). Prompt: browser down → say so, use screenshot_page, do not install a browser in the box.
+- Tests: website-pool 39 (section 10), all sandbox suites + smoke pass on the staged set alone. Not tried on staging.
+
+### 2026-12-17 — Staging browser, Codex and Background work
+- Deployed d8b6924 and 860d98e to staging. Restored Background work with a static icon and count on desktop and mobile. Page checks retry stale Steel CDP connections and use the gateway TLS port for rewritten private URLs.
+- Local Chromium passed injected 502 and stale endpoint recovery, screenshot and preview frames, and opening the background panel with a running job. Staging CI and smoke passed. Live bundle index-C7Lh57XZ.js matched the build and /health reported Steel connected. No logged-in staging chat available to retest.
+
+### 2026-12-17 — Side questions and managed sandbox sign-in (local)
+- Claude sandbox side questions use a tool-free /side process on the active bridge. The main CLI continues. Other chat models answer from the task context without launching another sandbox.
+- request_sign_in redeems the managed site's one-use plugin link server-side and sets cookies only in the relay's isolated agent context. Cold editor navigation has up to 60 seconds and recovers once from Elementor onboarding. External sites retain manual handoff.
+- Verified locally with an ephemeral WordPress Docker box and Chrome (editor, dashboard, no link in pane events, external WP HTTP disabled for test), simulated Claude CLI plus real bridge, CDP recovery, OpenCode, wpadmin, typecheck. Not deployed.
+
+### 2026-12-17 — Local chat polish and naming
+- Side questions use normal chat bubbles and inline answers. Removed the sticky plan overlay, added a small edited marker and unified green splitter states.
+- Session names honor manual names, saved topics and agent plan suggestions, with concise fallback names. New chat-created sandbox websites begin as Untitled and can receive agent names with default project synchronization.
+- Verified production UI build in local Chrome with simulated events in both themes, session-names test, 39 website-pool checks and typecheck. Local only.
+
+### 2026-12-17 — Clone: live progress, side answers that can act, timed step log
+- Why the staging clone took 6+ min: the clone tools take ~16 s (study 17 s, capture 13.6 s, build 0.2 s, uploads), but the Codex CLI agent never called clone_reference_page: ~10 s per `codex exec` step (whole transcript re-sent, 240 s step timeout = "took too long"), and stayflh.com not being in Our domains made it "verify ownership" and invent its own design.
+- `clone_reference_page` now emits `clone_progress` job events (`cloneProgress` in tools.ts; `CloneProgress` callbacks in clone.ts capture/measure/build): stage, px scrolled, images uploaded, %, elapsed, ETA, the page's own sections (top/height, found before scrolling) and a style study run alongside (retried once: in parallel its page sometimes has no body). Web: `components/CloneCard.tsx` (steps, sections looked at / left, fonts, colours, the reference picture). Real run on stayflh.com: done in 16 s, 11 sections, 28 images, ETA tracked.
+- Clone skill: clone_reference_page is the first tool, no ownership investigation; the style-only note says to call it on an explicit clone request.
+- Side answers (`answerOnTheSide`): tool activity with inputs, durations and "STILL RUNNING for Ns", clone progress; an order ("just start cloning") gets `steer: true` (model mark `[[STEER]]` or wording) and the chat shows "Stop and do this now" → `POST /jobs/:id/steer` (`JobRunner.steer`: stop, then continue as a correction). Test: test/opencode.ts §7b.
+- Step log (`StepTrail.tsx`): group header in the present while running ("Clicking, waiting, finding in 4 steps") with a live total time, open while running; each row shows the agent's reason, the target (URL/command/path) and its duration; details show tool, time, input, result. Timeline items carry `at`/`endAt`.
+- Preview scenario `clone <url>` (test/preview.ts). Verified: typecheck both, web build, test/clone.ts, smoke 61, features 36, opencode 25, web test/chat.mjs, live preview (card, steer button, timed trail). Not verified on staging with Codex CLI.
+
+### 2026-12-17 — Staging Steel health fixes
+- Published a5be5ce. Hostinger connection timed out on first attempt, retry and smoke passed. Verified index-DQVqmpSg.js and browser + Steel healthy. Railway CLI account lacks livecrafts project access.

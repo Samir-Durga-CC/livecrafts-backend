@@ -92,6 +92,7 @@ export class JobRunner {
   public internalMcpToken = "";
   /** How an OpenCode server is started for an "opencode:" chat (default: the `opencode` binary; tests pass a fake). */
   public openCodeHost?: StartOpenCodeHost;
+  private queuedPrompts = new Map<string, Array<{ id: string; prompt: string; context?: string; fileIds: string[]; opts: RequestOptions }>>();
   private current(id: string): Job { return this.live.get(id) ?? this.mustGet(id); }
 
   /** Emit a live event (e.g. from direct interactive browser clicks or HTTP MCP tools) onto a running/idle job stream. */
@@ -291,12 +292,55 @@ export class JobRunner {
     return answer.approved ? { ok: true } : { ok: false, error: `The person did not approve this${answer.reason ? `: ${answer.reason}` : "."} Do not try it again another way; ask what they want instead.` };
   }
 
+  /** Queue a follow-up message while the job is busy; runs automatically as soon as the active run completes. */
+  enqueue(jobId: string, prompt: string, context?: string, fileIds: string[] = [], opts: RequestOptions = {}) {
+    const job = this.mustGet(jobId);
+    const idle = job.status === "completed" || job.status === "failed" || job.status === "paused" || job.status === "interrupted";
+    if (idle && !this.active.has(jobId)) {
+      this.continue(jobId, prompt, context, fileIds, opts);
+      return { queued: false as const, items: [] as Array<{ id: string; prompt: string }> };
+    }
+    const list = this.queuedPrompts.get(jobId) ?? [];
+    list.push({ id: newId("q"), prompt, context, fileIds, opts });
+    this.queuedPrompts.set(jobId, list);
+    const items = list.map((x) => ({ id: x.id, prompt: x.prompt }));
+    this.emit(job, "queue_update", { items });
+    return { queued: true as const, items };
+  }
+
+  unqueue(jobId: string, qid: string) {
+    const job = this.mustGet(jobId);
+    const list = (this.queuedPrompts.get(jobId) ?? []).filter((x) => x.id !== qid);
+    this.queuedPrompts.set(jobId, list);
+    const items = list.map((x) => ({ id: x.id, prompt: x.prompt }));
+    this.emit(job, "queue_update", { items });
+    return { items };
+  }
+
   /**
    * A question while the chat is busy ("what are you doing now?", "how long is left?", "why that plugin?"): answered on
    * the side, from what the chat knows and did so far, without stopping or slowing the run. Read-only - no tools, so
    * nothing on the site changes and nothing races the running request. The answer is not added to the conversation
    * the run is using (that would change it mid-step); it shows in the chat as an aside.
    */
+  /**
+   * "Stop and do this now" from a side answer: stop the running work, then send the person's words as a correction of
+   * the request (the same as pausing and editing it). Resolves once the new run has started.
+   */
+  async steer(jobId: string, prompt: string, opts: RequestOptions = {}): Promise<Job> {
+    const text = prompt.trim().slice(0, 4000);
+    if (!text) throw new Error("Say what to do instead.");
+    const job = this.current(jobId);
+    const idle = (j: Job) => !this.active.has(jobId) && (j.status === "paused" || j.status === "completed" || j.status === "failed" || j.status === "interrupted");
+    if (!idle(job)) {
+      try { this.stop(jobId); } catch { /* it ended on its own meanwhile */ }
+      for (let i = 0; i < 40 && !idle(this.current(jobId)); i++) await new Promise((r) => setTimeout(r, 150));
+      if (!idle(this.current(jobId))) throw new Error("The current step is still stopping. Try again in a few seconds.");
+    }
+    const kind = this.current(jobId).status === "paused" ? "edit" : "new";
+    return this.continue(jobId, text, undefined, [], { ...opts, kind });
+  }
+
   ask(jobId: string, question: string): { id: string } {
     const job = this.current(jobId);
     const busy = this.active.has(jobId) || job.status === "running" || job.status === "queued" || job.status === "waiting_approval";
@@ -322,8 +366,9 @@ export class JobRunner {
       const said = (m: any) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : "";
       const talk = job.messages.filter((m: any) => m.role === "user" || m.role === "assistant").map((m: any) => ({ role: m.role, text: said(m).trim() })).filter((m) => m.text).slice(-10)
         .map((m) => `${m.role === "user" ? "PERSON" : "ASSISTANT"}: ${m.text.slice(0, 1200)}`).join("\n\n");
-      const steps = job.events.filter((e) => e.type === "tool_end" || e.type === "tool_start").slice(-24)
-        .map((e) => `${e.ts.slice(11, 19)} ${e.type === "tool_start" ? "started" : (e.data.ok === false ? "FAILED" : "finished")} ${e.data.tool}${e.data.error ? ` (${String(e.data.error).slice(0, 120)})` : ""}`).join("\n");
+      const steps = sideActivity(job.events);
+      const cloning = [...job.events].reverse().find((e) => e.type === "clone_progress");
+      const cloneLine = cloning ? cloneStatus(cloning.data) : "";
       const plan = job.plan?.requestId === (job.requestSeq ?? 1) ? job.plan.items.map((i) => `[${i.status}] ${i.content}`).join("\n") : "";
       const mins = job.runStartedAt ? Math.round((Date.now() - Date.parse(job.runStartedAt)) / 60_000) : 0;
       const prior = job.events.filter(e => (e.type === "side_question" && e.data.id !== id) || (e.type === "side_answer" && e.data.text))
@@ -333,12 +378,16 @@ export class JobRunner {
           ...(site?.build?.sandboxId?.match(/^(wprw|box):/) ? ["Managed WordPress sandbox. The agent can use request_sign_in for wp-admin. The person does not need a sandbox password."] : []),
           `You are Livecrafts, the assistant working on the WordPress site "${site?.name ?? job.siteId}" (${site?.url ?? ""}). You are in the middle of a request right now; this is a quick question the person asked meanwhile.`,
           "Answer in 1-4 short sentences, plainly, from the facts below only. You cannot change anything from here and the running work continues.",
-          "If they ask for a change or a new task, say you will not mix it into the current work: they can send it when this finishes, or press Stop to change course now. Never invent progress.",
+          "Be concrete: name the URL, command or page being worked on and how long the current step has run, from RECENT TOOL ACTIVITY. If a step has run for minutes, say so plainly.",
+          "If they ask what is left or how long, use CLONE PROGRESS or the task list; if there is no basis for an estimate, say what the next step is instead of guessing.",
+          "You cannot change the running work from here. If they ask for something to be done differently or right now (start, skip, stop, use what you have, a different page...), say in one sentence that they can press \"Stop and do this now\" below your answer, and end your answer with a last line that is exactly: " + STEER_MARK,
+          "Never invent progress.",
       ].join("\n");
       const prompt = [
           `STATUS: ${job.status}${mins ? `, working for about ${mins} min` : ""}.`,
           plan ? `TASK LIST:\n${plan}` : "TASK LIST: none.",
-          steps ? `RECENT TOOL ACTIVITY:\n${steps}` : "",
+          steps ? `RECENT TOOL ACTIVITY (time, duration, tool, what it was given):\n${steps}` : "RECENT TOOL ACTIVITY: no tool has run yet in this request; the model is still thinking.",
+          cloneLine ? `CLONE PROGRESS: ${cloneLine}` : "",
           talk ? `CONVERSATION SO FAR:\n${talk}` : "",
           prior ? `PREVIOUS SIDE QUESTIONS AND ANSWERS:\n${prior}` : "",
           `QUESTION: ${question}`,
@@ -351,7 +400,7 @@ export class JobRunner {
           input: u.input, output: u.output, cachedInput: u.cacheRead, total: u.input + u.output,
           ms: Date.now() - t0, finish: "side",
         }));
-        this.emit(this.current(jobId), "side_answer", { id, text });
+        this.emit(this.current(jobId), "side_answer", sideReply(id, text, question));
         return;
       }
       if (/^(opencode|claudecode):/.test(spec)) throw new Error("A side agent is not available yet.");
@@ -363,15 +412,16 @@ export class JobRunner {
       });
       const t = tokensOf(r.usage);
       recordUsage({ at: new Date().toISOString(), site: job.siteId, job: job.id, request: job.requestSeq ?? 1, user: job.actor?.login, account: job.accountId, model: spec, step: 0, ...t, ms: Date.now() - t0, finish: "side" });
-      this.emit(this.current(jobId), "side_answer", { id, text: r.text.trim() || "I could not answer that just now." });
+      this.emit(this.current(jobId), "side_answer", sideReply(id, r.text.trim() || "I could not answer that just now.", question));
     } catch (e) {
       const current = this.current(jobId);
       if (/timeout|timed out|side agent is not available/i.test(String(e))) {
         const step = current.plan?.items.find(item => item.status === "in_progress");
         const text = "I couldn't get a separate answer in time. The main task is " + current.status.replace(/_/g, " ") + "."
-          + (step && current.status === "running" ? " Current step: " + step.content : "");
-        this.emit(current, "side_answer", { id, text });
-      } else this.emit(current, "side_answer", { id, error: friendlyAiError((e as Error).message) });
+          + (step && current.status === "running" ? " Current step: " + step.content : "")
+          + (cloneNow(current) ? " " + cloneNow(current) : "");
+        this.emit(current, "side_answer", sideReply(id, text, question));
+      } else this.emit(current, "side_answer", { id, error: friendlyAiError((e as Error).message), steer: sideReply(id, "", question).steer });
     }
   }
 
@@ -889,7 +939,14 @@ export class JobRunner {
           this.active.delete(jobId);
           this.live.delete(jobId);
           this.control.delete(jobId);
-          if (this.again.delete(jobId)) this.kick(jobId);
+          if (this.again.delete(jobId)) { this.kick(jobId); return; }
+          const cur = this.jobs.get(jobId);
+          const q = this.queuedPrompts.get(jobId);
+          if (cur && cur.status === "completed" && q?.length) {
+            const next = q.shift()!;
+            this.emit(cur, "queue_update", { items: q.map((x) => ({ id: x.id, prompt: x.prompt })) });
+            try { this.continue(jobId, next.prompt, next.context, next.fileIds, next.opts); } catch { /* ignore */ }
+          }
         });
     });
   }
@@ -1486,4 +1543,58 @@ function mapText(map: any, limit = 6000): string {
   // Still too big (a page with very long field values): keep the shape, drop the tail, and say so rather than
   // letting the model believe it has seen everything.
   return text.slice(0, limit) + " …TRUNCATED - call get_page_map for the full map of this page.";
+}
+
+
+/** A side answer's last line when the person asked for the work to change course: the chat offers "Stop and do this now". */
+const STEER_MARK = "[[STEER]]";
+const STEER_WORDS = /\b(just|now|instead|start|stop|skip|don'?t|use what|go ahead|hurry|faster|only)\b/i;
+function sideReply(id: string, raw: string, question: string) {
+  const steer = raw.includes(STEER_MARK);
+  const text = raw.replace(STEER_MARK, "").trim() || "Press Stop and do this now to change course.";
+  // The model may forget the mark on a timeout or a short answer; an order-like question still gets the button.
+  return { id, text, steer: steer || STEER_WORDS.test(question) && !/\?\s*$/.test(question.trim()) };
+}
+
+/** What each tool was given, in a few words: the address, command, page or file. */
+function brief(input: unknown): string {
+  if (!input || typeof input !== "object") return "";
+  const o = input as Record<string, unknown>;
+  for (const k of ["url", "command", "cmd", "pageUrl", "path", "query", "selector", "title", "name", "target", "skill"]) if (typeof o[k] === "string" && o[k]) return `${k}=${String(o[k]).slice(0, 140)}`;
+  const s = JSON.stringify(o);
+  return s.length > 2 ? s.slice(0, 140) : "";
+}
+
+/** The request's tool calls, newest last: start time, how long (or "running for"), the tool, what it was given, result. */
+function sideActivity(events: JobEvent[]): string {
+  let start = 0;
+  for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "user") { start = i; break; }
+  const open: { tool: string; at: number; line: string }[] = [];
+  const lines: string[] = [];
+  for (const e of events.slice(Math.max(0, start))) {
+    if (e.type === "tool_start") {
+      const row = { tool: String(e.data.tool), at: Date.parse(e.ts), line: `${e.ts.slice(11, 19)} ${e.data.tool} ${brief(e.data.input)}`.trim() };
+      open.push(row); lines.push(row.line);
+    } else if (e.type === "tool_end") {
+      const i = open.findIndex((o) => o.tool === e.data.tool);
+      if (i < 0) continue;
+      const [row] = open.splice(i, 1);
+      const secs = Math.round((Date.parse(e.ts) - row.at) / 1000);
+      const at = lines.lastIndexOf(row.line);
+      if (at >= 0) lines[at] = `${row.line} -> ${e.data.ok === false ? `FAILED (${String(e.data.error ?? "").slice(0, 120)})` : "ok"} in ${secs}s`;
+    }
+  }
+  const now = Date.now();
+  for (const o of open) { const at = lines.lastIndexOf(o.line); if (at >= 0) lines[at] = `${o.line} -> STILL RUNNING for ${Math.round((now - o.at) / 1000)}s`; }
+  return lines.slice(-24).join("\n");
+}
+
+function cloneStatus(d: Record<string, any>): string {
+  const study = d.study as { sections?: { heading: string }[] } | null;
+  return `stage ${d.stage}${d.total ? ` (${d.done} of ${d.total}${d.stage === "scroll" ? " px" : ""})` : ""}, ${d.percent}% done, ${d.elapsedS}s so far, about ${d.etaS}s left`
+    + (study?.sections?.length ? `; the reference has ${study.sections.length} sections: ${study.sections.map((s) => s.heading).join(" | ").slice(0, 400)}` : "");
+}
+function cloneNow(job: Job): string {
+  const e = [...job.events].reverse().find((x) => x.type === "clone_progress");
+  return e && e.data.stage !== "done" ? `The clone is ${e.data.percent}% done, about ${e.data.etaS} s left.` : "";
 }

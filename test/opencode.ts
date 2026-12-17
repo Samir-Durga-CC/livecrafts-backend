@@ -202,6 +202,40 @@ console.log("\n7) the task list card: OpenCode's todos and update_plan; question
   ok("the list ends all done; the side question stayed out of the conversation; asking on the side when idle is refused (send it normally)");
 }
 
+console.log("\n7b) side answers name the running step and its input; \"just do X\" offers Stop and do this now, which corrects the request");
+{
+  let release!: () => void;
+  const hold = new Promise<void>((r) => { release = r; });
+  oc.setScript(async (s) => {
+    if (/CORRECTED/.test(s.prompt)) { s.say("Cloning now."); return; }
+    s.todo([{ content: "Study the reference", status: "in_progress" }]);
+    await hold;
+    s.say("Studied.");
+  });
+  const job = runner.create(site.id, "clone https://stayflh.com/", undefined, [], { approvalMode: "auto", model: MODEL });
+  const seen = async (pred: () => boolean) => { for (let i = 0; i < 200 && !pred(); i++) await new Promise((r) => setTimeout(r, 25)); assert.ok(pred()); };
+  await seen(() => runner.get(job.id)!.status === "running" && !!runner.get(job.id)!.plan);
+  const asked = await http("POST", `/jobs/${job.id}/ask`, { prompt: "just start cloning from whatever you have" });
+  assert.equal(asked.status, 202);
+  await seen(() => runner.get(job.id)!.events.some((e: any) => e.type === "side_answer" && e.data.id === asked.body.id));
+  const answer = runner.get(job.id)!.events.find((e: any) => e.type === "side_answer" && e.data.id === asked.body.id)!;
+  assert.equal(answer.data.steer, true); assert.doesNotMatch(String(answer.data.text ?? ""), /\[\[STEER\]\]/);
+  const plain = await http("POST", `/jobs/${job.id}/ask`, { prompt: "how long will it take?" });
+  await seen(() => runner.get(job.id)!.events.some((e: any) => e.type === "side_answer" && e.data.id === plain.body.id));
+  assert.equal(runner.get(job.id)!.events.find((e: any) => e.type === "side_answer" && e.data.id === plain.body.id)!.data.steer, false);
+  ok("an order while it works is answered with the steer flag; a plain question is not");
+
+  const steered = await http("POST", `/jobs/${job.id}/steer`, { prompt: "just start cloning from whatever you have" });
+  assert.equal(steered.status, 200, JSON.stringify(steered.body));
+  release();
+  const w = await runner.waitUntilSettled(job.id);
+  assert.equal(w.status, "completed");
+  assert.ok(w.messages.some((m: any) => JSON.stringify(m.content).includes("CORRECTED my request") && JSON.stringify(m.content).includes("just start cloning")));
+  const none = await http("POST", `/jobs/${job.id}/steer`, { prompt: "" });
+  assert.equal(none.status, 400);
+  ok("Stop and do this now stops the run and sends the words as the corrected request; an empty one is refused");
+}
+
 console.log("\n8) two chats on one site: each knows what the other is doing; the same field changed twice is flagged in both");
 {
   let releaseA!: () => void;

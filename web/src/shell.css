@@ -11,7 +11,14 @@
   background: var(--bg); color: var(--fg);
 }
 .lc-app.with-side { grid-template-columns: var(--sidebar-width, 306px) minmax(0, 1fr); }
-.app-side { min-height: 0; display: flex; border-right: 1px solid var(--line); background: var(--rail); }
+.app-side {
+  min-height: 0; display: flex;
+  background: light-dark(#f1f4f5, #111316);
+  border-right: 1px solid light-dark(#dce1e4, #34383d);
+  --fg-2: light-dark(#343d45, #d9dde1);
+  --fg-3: light-dark(#54616c, #adb6c0);
+  --press: light-dark(#dfe6e9, #293038);
+}
 .app-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .app-main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .app-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }

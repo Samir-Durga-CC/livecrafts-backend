@@ -9,6 +9,7 @@ import { Markdown } from "./Markdown";
 import { TaskCard, type PlanHalt } from "./TaskCard";
 import { ErrorNote } from "./ErrorNote";
 import { StepTrail, setStepWords } from "./StepTrail";
+import { CloneCard } from "./CloneCard";
 
 /** What a running tool is doing, in words ("Taking a screenshot"), for the task list's footer. */
 export function doingLabel(tool: string): string {
@@ -26,6 +27,7 @@ const DOING: Record<string, string> = {
   find_posts: "Looking up pages", read_post: "Reading the page content", create_page: "Creating the page", create_post: "Creating the post",
   edit_post_content: "Editing the page content", set_post_status: "Changing the page status", get_menus: "Reading the menus",
   create_menu: "Creating the menu", add_menu_item: "Adding the menu link", upload_media_from_url: "Importing the image", optimize_image: "Making the image smaller",
+  clone_reference_page: "Cloning the reference page", study_reference: "Studying the reference design",
   view_image: "Looking at the image", create_file: "Creating a theme file", load_skill: "Reading WordPress guidelines",
   list_changes: "Checking the changes", revert_change: "Reverting a change", propose_plan: "Preparing the plan",
   create_blog_post: "Creating the blog post", generate_image: "Generating the image", find_media: "Searching the Media Library", list_terms: "Reading categories and tags",
@@ -58,6 +60,7 @@ const DONE: Record<string, string> = {
   find_posts: "Looked up pages", read_post: "Read the page content", create_page: "Created the page", create_post: "Created the post",
   edit_post_content: "Edited the page content", set_post_status: "Changed the page status", get_menus: "Read the menus",
   create_menu: "Created the menu", add_menu_item: "Added the menu link", upload_media_from_url: "Imported the image", optimize_image: "Made the image smaller",
+  clone_reference_page: "Cloned the reference page", study_reference: "Studied the reference design",
   view_image: "Looked at the image", create_file: "Created a theme file", load_skill: "Read WordPress guidelines",
   list_changes: "Checked the changes", revert_change: "Reverted a change", propose_plan: "Plan approved",
   create_blog_post: "Created the blog post", generate_image: "Generated the image", find_media: "Searched the Media Library", list_terms: "Read categories and tags",
@@ -94,7 +97,7 @@ export function Thumb({ id, size = 56 }: { id: string; size?: number }) {
 }
 
 /** A screenshot the agent took to check its work: a small chip; the picture only loads when the person asks for it. */
-function Shot({ id, caption, startOpen = false }: { id: string; caption: string; startOpen?: boolean }) {
+export function Shot({ id, caption, startOpen = false }: { id: string; caption: string; startOpen?: boolean }) {
   const [open, setOpen] = useState(startOpen);
   const [src, setSrc] = useState("");
   useEffect(() => { if (open && !src) fileUrl(id).then(setSrc).catch(() => setSrc("")); }, [id, open, src]);
@@ -200,10 +203,12 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
   // Saves in the assistant's own browser, and whether it is in there right now (the person can watch it).
   const saves = items.filter((i) => i.tool === "wp_admin_save" && i.state === "ok");
   const inBrowser = items.some((i) => i.tool.startsWith("wp_admin_") && i.state === "running");
+  const clones = items.filter((i) => /clone_reference_page$/.test(i.tool) && (i.progress || i.state === "running"));
   return (
     <>{helpers.length > 0 && <HelpersCard runs={helpers} />}
     <div className={`activity ${running ? "live" : ""}`}>
       <StepTrail items={items} onBrowser={onBrowser} />
+      {clones.map((c) => <CloneCard key={c.seq} item={c} />)}
       {files.map((f) => (
         <div key={f.seq} className="file-done">
           <Icon.Code size={14} /> <code>{f.ui!.path}</code>
@@ -461,7 +466,9 @@ function ChatProgress({ label }: { label: string }) {
   );
 }
 
-export function Transcript({ chatId, items, model, busy, working, status, welcome, spoken, onAnswer, onCopy, onResend, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents }: {
+export function Transcript({ chatId, items, model, busy, working, status, welcome, spoken, onAnswer, onCopy, onResend, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents, onSteer }: {
+  /** "Stop and do this now" under a side answer that asked for a change of course. */
+  onSteer?: (text: string) => Promise<unknown>;
   /** The chat's status: says why an unfinished task list stopped (paused, failed, stopped) and when Retry is offered. */
   status?: JobStatus | "idle" | (string & {});
   /** Helpers this chat started (spawn_subagent / parallel_subagents): shown as a card under the step that started them. */
@@ -783,6 +790,7 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
                     <div className={b.item.error ? "side-a error" : "side-a"}>
                       {b.item.error ?? (b.item.answer !== undefined ? <Markdown text={b.item.answer} /> : <span className="shimmer">Answering…</span>)}
                     </div>
+                    {b.item.steer && working && onSteer && <SteerButton text={b.item.question} onSteer={onSteer} />}
                   </div>
                 </div>
               );
@@ -817,6 +825,19 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
           <Icon.ArrowDown size={16} />{fresh && <span className="jump-dot" />}
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Under a side answer: stop the running work and send the question as the corrected request. */
+function SteerButton({ text, onSteer }: { text: string; onSteer: (text: string) => Promise<unknown> }) {
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  return (
+    <div className="side-steer">
+      <button type="button" className="btn sm primary" disabled={state !== "idle"}
+        onClick={() => { setState("busy"); onSteer(text).then(() => setState("done"), () => setState("idle")); }}>
+        <Icon.Pause size={13} /> {state === "busy" ? "Stopping…" : state === "done" ? "Sent" : "Stop and do this now"}
+      </button>
     </div>
   );
 }

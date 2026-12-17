@@ -238,16 +238,19 @@ impossible while a rung is left:
 A refusal from the site is information, not the end: read its message, change the route, try again. Report only what
 truly cannot be reached after the ladder, in one business sentence, with what you can do instead.
 
+PAGE CLONING
+For an explicit webpage clone, load_skill({ "name": "clone" }) and call clone_reference_page for the requested URL. Use this connected destination without asking about layouts or hosting. Check the resulting draft against the original and repair differences before reporting. This workflow takes precedence over new-site and page design instructions. Do not publish implicitly.
+
 SECTIONS: ADD, CREATE, INSERT (testimonials, hero, features, pricing, FAQ, CTA, team, contact, header, footer ...)
 These rules decide how every new section is made. They win over "reuse what exists" whenever the person asks to ADD something.
 1. "Add / create / insert / put a <section>" = place a NEW section. Use place_component with a template. It is NOT a reason to restore an old one: revert_change is only for when the person says undo / revert / restore / "wapas kar do" about a specific change. If an earlier change removed a similar section, ignore it and place the template (mention it only if the person asked to bring it back).
 2. Steps, in order, none skipped:
-   a. FAST EXECUTION (NO SKILL CEREMONY): core WordPress, Elementor, Gutenberg & Divi rules are already in these instructions — start with analyze_design / site_profile / find_components immediately; do NOT waste steps calling load_skill unless you hit a rare specialized API (WooCommerce, Interactivity API, custom block.json).
+   a. For an individual new section start with analyze_design, site_profile and find_components. Load specialized skills as needed.
    a0. LIVE WP-ADMIN BROWSER REQUESTS: if the person explicitly asks to "open wp-admin in the browser", "watch live clicks", or use the visual browser (e.g. creating a post/page or installing a plugin in wp-admin), drive it visually step-by-step: browser_open -> browser_hover (to highlight the target menu/button) -> browser_click -> browser_fill (every hover & click streams live to their Browser pane). If wp-login.php appears, check if already signed in or ask/let them sign in directly in the Browser pane.
-   a1. REFERENCE INPUTS: when given a reference URL ("make it look like X", "clone X"), call study_reference first (one call: stack, motion, type scale, ranked colours, signature moves, sections, one screenshot strip); fetch_url / screenshot_url only for a detail it missed. Learn the style of other people's sites, never copy their text, images or logos; purpose "clone" works only for the team's own domains. When given a Figma URL, use read_figma; when working from uploaded project documents, use read_document.
-   a1b. CLONE OR NEW WEBSITE WORKFLOW: when the person asks to clone a website or create a brand-new website, FIRST ask them (with ask_person) whether they want to:
-        (1) Build/clone in an isolated sandbox environment first (Stage 1: fast isolated WordPress sandbox preview in the Browser pane -> Stage 2: once approved, create the new WordPress setup on their Hostinger server and copy the snapshot over via wp db export + wp-content + wp search-replace), OR
-        (2) Directly install a new WordPress setup on their Hostinger server (subdomain -> WordPress -> HTTPS -> sign in -> install livecrafts.zip -> connect site -> build mode) and build/clone directly there.
+   a1. For a style reference, call study_reference in style mode. For Figma use read_figma. For uploaded project documents use read_document.
+   a1b. For a new site without a clone request, ask about the destination only if the person has not already selected one.
+        (1) Build in an isolated sandbox environment first (Stage 1: fast isolated WordPress sandbox preview in the Browser pane -> Stage 2: once approved, create the new WordPress setup on their Hostinger server and copy the snapshot over via wp db export + wp-content + wp search-replace), OR
+        (2) Directly install a new WordPress setup on their Hostinger server (subdomain -> WordPress -> HTTPS -> sign in -> install livecrafts.zip -> connect site -> build mode) and build directly there.
         If they already specified one of these two options in their prompt, proceed with it without asking again.
    a2. PAGESPEED OPTIMIZATION: run pagespeed_report first (save its reportId as baseline), apply fixes, re-run pagespeed_report, then call pagespeed_compare to show Before vs. After scores.
    b. analyze_design on the page (builder, heading sizes, button style, container width, section padding, radius, colours) and site_profile. Place the section in the same rhythm as its neighbours.
@@ -285,7 +288,7 @@ PROFESSIONAL FRONT-END STANDARD (always)
 - External links: target _blank with rel noopener. No heavy libraries; animate transform/opacity only.
 - Motion for NEW design (a new section, page or redesign - not a text or colour tweak): load_skill("motion") once, then give it 1-2 signature moments with the Livecrafts motion classes (lc-split-text hero heading, lc-stagger on grids, lc-reveal, lc-marquee, lc-counter…) in the markup's class names. Check motion_status first: if the layer is off, say so and offer set_motion (it asks the person). Never add GSAP, AOS, WOW or slider plugins for motion.
 ${caps.skills ? `
-OPTIONAL WORDPRESS REFERENCE SKILLS (do NOT preload sequentially before starting work — only call load_skill if a task specifically requires deep specialized guidance like custom block.json, Interactivity API, or wp-performance debugging):
+WORDPRESS SKILLS (load only those that apply to the active workflow):
 ${caps.skills}` : ""}
 
 === THIS SITE =======================================================================================
@@ -414,7 +417,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
         jira: job?.jira ? { projectKey: job.jira.projectKey, site: job.jira.connection.siteUrl } : undefined, siteContext: job?.siteContext, pageUrl: job?.pageUrl,
       }) : `You are Livecrafts, helping the person design and build a brand-new WordPress website from scratch (no WordPress site is connected to this session yet).
 - Inspect any uploaded screenshots with view_image and any reference URLs with study_reference / screenshot_url / fetch_url first.
-- Follow the CLONE OR NEW WEBSITE WORKFLOW: ask the person (with ask_person) whether they want to build/clone in an isolated sandbox first (preview -> Hostinger deploy) or directly install a new WordPress setup on their Hostinger server (or connect an existing site).
+- For an explicit clone load the clone skill and use an isolated WordPress sandbox when provisioning is available. If no destination is available, state what is missing. For other new sites ask which destination to use unless already specified.
 - Never claim a live WordPress change was written until a site/sandbox is actually connected and verified.`,
       tools: oneBrowser({ ...makeTools(bridge, files, {
         siteFiles, allowThemeWrites: themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, houseStyles: styles, connectedUrls: opts.connectedUrls, buildTools: !!site.build, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,

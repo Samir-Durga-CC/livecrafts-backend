@@ -280,11 +280,165 @@ function statusLine(d: AutopilotState, routines: Routine[]) {
   return parts.join(" · ");
 }
 
+const routineIcons = {
+  "health-fix": Lu.Activity, "plugin-updates": Lu.Puzzle, speed: Icon.Gauge,
+  "vuln-scan": Icon.Shield, "broken-links": Icon.Link, "blog-draft": Icon.Edit,
+};
+
+function RunExplorer({ data, sites, manage, refresh, running }: {
+  data: AutopilotState; sites: Site[]; manage: (id: string) => void; refresh: () => void; running: boolean;
+}) {
+  const [routineId, selectRoutine] = useState("");
+  const [site, selectSite] = useState("");
+  const [status, setStatus] = useState("");
+  const [query, setQuery] = useState("");
+  const [pending, setPending] = useState(false);
+  const routine = data.routines.find(r => r.id === routineId);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const chooseSite = (id: string) => {
+    selectSite(id);
+    setCollapsed([]);
+    if (routine && id && !routine.siteIds.includes(id)) selectRoutine("");
+  };
+  useTick(running || data.routines.some(r=>r.active));
+  const name = (id: string) => sites.find(s => s.id === id)?.name ?? id;
+  const siteIds = [...new Set([...sites.map(s => s.id), ...data.recent.flatMap(t => t.runs.map(r => r.siteId))])];
+  const rows = data.recent.flatMap(task => {
+    const owner = data.routines.find(r => task.labels.includes("routine:" + r.id) || r.lastTaskId === task.id);
+    if (routine && owner?.id !== routine.id) return [];
+    return task.runs.filter(r => (!site || site === r.siteId) && (!status || r.state === status) &&
+      [name(r.siteId), task.title, task.key, owner?.name, task.jira?.key].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
+      .map(run => ({task, run, owner}));
+  });
+  const execute = async (action: () => Promise<unknown>) => {
+    if (pending) return;
+    setPending(true);
+    try { await action(); refresh(); }
+    catch (e) { toast.error((e as Error).message); }
+    finally { setPending(false); }
+  };
+  const reset = () => { selectRoutine(""); chooseSite(""); setStatus(""); setQuery(""); };
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const id = row.run.siteId;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push(row);
+  }
+  return <div className="flow-grid">
+    <section className="routine-index" aria-label="All routines">
+      <header><button aria-pressed={!routine} onClick={reset}>All routines</button><span>Next execution · local time</span></header>
+      {data.routines.map(r => {
+        const Glyph = routineIcons[r.kind] ?? Lu.Activity;
+        const tasks = data.recent.filter(t => t.id === r.lastTaskId || t.labels.includes("routine:"+r.id));
+        const active = tasks.find(t => t.runs.some(x => live(x) || x.state === "review"));
+        const checking = tasks.some(t => t.preflight?.status === "checking");
+        const next = Date.parse(r.nextRunAt);
+        const left = Math.max(0,Math.ceil((next-Date.now())/1000));
+        const timer = left ? [
+          left >= 86400 && Math.floor(left/86400)+"d",
+          left >= 3600 && Math.floor(left/3600)%24+"h",
+          Math.floor(left/60)%60+"m",
+          String(left%60).padStart(2,"0")+"s",
+        ].filter(Boolean).join(" ") : "Due now";
+        const kinds = r.kinds?.length ? r.kinds : [r.kind];
+        return <div key={r.id} className={cx("routine-line",routine === r && "selected")}>
+          <button className="routine-choose" onClick={() => {
+            if (r.lastTaskId) navigate(runHref(r.lastTaskId));
+            else manage(r.id);
+          }}>
+            <Glyph size={18}/>
+            <span><b>{r.name}</b><small>{r.siteIds.length} {r.siteIds.length === 1 ? "website" : "websites"} · {kinds.map(k=>data.kinds[k]?.label ?? k).join(" · ")}</small></span>
+            <span className="routine-next">
+              {r.active ? <><b><Icon.Clock size={14}/>{left ? "In " : ""}{timer}</b><small>{exactly(r.nextRunAt)}</small></> :
+                <><b><Lu.Pause size={13}/>Paused</b><small>{formatSchedule(r)}</small></>}
+            </span>
+          </button>
+          {r.lastTaskId && <a className="routine-logs" href={runHref(r.lastTaskId)}><Lu.ScrollText size={15}/>Run logs</a>}
+          <Menu>
+            <MenuTrigger className="icon-btn" aria-label={"Routine options for "+r.name}><Icon.More size={17}/></MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem disabled={pending || !!active || checking} onSelect={()=>void execute(async()=>{
+                const task = await api.runRoutine(r.id);
+                navigate(runHref(task.id));
+              })}><Icon.Play size={14}/>Start now</MenuItem>
+              <MenuItem disabled={pending} onSelect={()=>void execute(()=>api.updateRoutine(r.id,{active:!r.active}))}>
+                {r.active ? <Lu.Pause size={14}/> : <Icon.Calendar size={14}/>}{r.active ? "Pause schedule" : "Resume schedule"}
+              </MenuItem>
+              <MenuItem disabled={pending || !active} onSelect={async()=>{
+                if (active && await confirmAction({title:"Stop "+active.key+"?", description:"Stop active websites after their current step. Their progress is saved. The schedule stays unchanged.",confirmLabel:"Stop run"}))
+                  void execute(()=>api.stopTask(active.id,{siteIds:active.runs.filter(x=>live(x)||x.state==="review").map(x=>x.siteId)}));
+              }}><Icon.Stop size={16}/>Stop current run</MenuItem>
+              <MenuItem onSelect={()=>{reset(); selectRoutine(r.id);}}><Lu.ScrollText size={15}/>Filter run history</MenuItem>
+              <MenuItem onSelect={()=>manage(r.id)}><Icon.Settings size={15}/>Manage routine</MenuItem>
+            </MenuContent>
+          </Menu>
+        </div>;
+      })}
+      {!data.routines.length && <p className="flow-empty">Create a routine to schedule work across your websites.</p>}
+    </section>
+    <section className="flow-main">
+      <div className="flow-head"><div><h2>{routine?.name ?? "Run history"}</h2>
+        <small>{rows.length} site runs · Refreshes every {running ? 4 : 15}s</small></div>
+        {routine && <><button className="btn sm" onClick={()=>manage(routine.id)}>Manage</button><button className="btn sm ghost" onClick={reset}>Show all</button></>}
+      </div>
+      <div className="flow-tools">
+        <label className="flow-search"><Icon.Search size={16}/><input type="search" placeholder="Find a routine, site or task…" aria-label="Search runs" value={query} onChange={e=>{setQuery(e.target.value);setCollapsed([]);}}/></label>
+        <select aria-label="Filter by website" value={site} onChange={e=>chooseSite(e.target.value)}><option value="">All sites</option>{siteIds.map(id=><option key={id} value={id}>{name(id)}</option>)}</select>
+        <select aria-label="Filter by status" value={status} onChange={e=>{setStatus(e.target.value);setCollapsed([]);}}><option value="">All statuses</option>{Object.entries(RUN_LABEL).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
+        <button aria-label="Refresh runs" onClick={refresh} title="Refresh now"><Lu.RefreshCw size={15}/></button>
+      </div>
+      {Array.from(groups, ([id, group]) => {
+        const closed = collapsed.includes(id);
+        const completed = group.filter(x => x.run.state === "done").length;
+        return <section key={id} className="flow-list">
+          <header>
+            <button className="flow-fold" aria-expanded={!closed} onClick={() => setCollapsed(closed ? collapsed.filter(x => x !== id) : [...collapsed,id])}>
+              <SiteGlyph name={name(id)}/><b>{name(id)}</b>
+              <small>{completed}/{group.length} done</small>
+              <Icon.ChevronDown size={15}/>
+            </button>
+            <div className="flow-history" aria-label="Recent runs, latest first">
+              {group.slice(0,16).map(({task,run}) => <a key={task.id} className={run.state}
+                title={task.title+" · "+RUN_LABEL[run.state]} aria-label={task.key+" "+RUN_LABEL[run.state]+" on "+name(id)} href={runHref(task.id,id)}/>)}
+            </div>
+          </header>
+          {!closed && group.map(({task,run:r,owner})=>{
+          const Glyph = owner ? routineIcons[owner.kind] ?? Lu.Activity : Lu.Activity;
+          const active = live(r) || r.state === "review";
+          const action = active ? "Stop" : r.state === "stopped" ? "Resume" : r.state === "done" ? "Restart" : r.state === "failed" ? "Retry" : "Start";
+          const target = {siteIds:[r.siteId]};
+          return <div className="flow-row" key={task.id+r.siteId}>
+            <Glyph size={16}/>
+            <div className="flow-title"><a href={runHref(task.id)}>{task.title}</a>
+              <small>{task.key} · {since(r.startedAt ?? task.createdAt)} {task.jira && <a href={task.jira.url}>{task.jira.key}</a>}</small>
+            </div>
+            <span className={"flow-state "+r.state}><RunIcon state={r.state}/>{RUN_LABEL[r.state]}</span>
+            <small className="flow-when" title={exactly(r.startedAt ?? task.createdAt)}>{r.startedAt && (r.finishedAt || live(r)) ? elapsed(r.startedAt,r.finishedAt ? Date.parse(r.finishedAt) : Date.now()) : "—"}</small>
+            <a className="flow-site" href={runHref(task.id,r.siteId)} aria-label={"Steps for "+task.key+" on "+name(id)}>Logs <Lu.ArrowRight size={14}/></a>
+            <Menu><MenuTrigger className="icon-btn" aria-label={"Actions for "+task.key+" on "+name(r.siteId)}><Icon.More size={16}/></MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem onSelect={()=>navigate(runHref(task.id,r.siteId))}><Lu.ScrollText size={15}/>View steps and logs</MenuItem>
+                <MenuItem disabled={pending || task.preflight?.status === "checking"} onSelect={async ()=>{
+                  if (active && !await confirmAction({title:"Stop work on "+name(r.siteId)+"?",description:"This site will pause after its current step. You can resume it later. Other sites and schedules continue.",confirmLabel:"Stop"})) return;
+                  void execute(()=>active ? api.stopTask(task.id,target) : api.startTask(task.id,{...target,again:r.state==="done"}));
+                }}>{active ? <Icon.Stop size={16}/> : <Icon.Play size={14}/>}{action} on this site</MenuItem>
+                {owner && <MenuItem onSelect={()=>manage(owner.id)}><Icon.Settings size={15}/>Manage routine</MenuItem>}
+              </MenuContent>
+            </Menu>
+          </div>;
+        })}
+        </section>;
+      })}
+        {!rows.length && <div className="flow-empty">{data.recent.length ? <>No matching site runs. <button className="btn sm" onClick={reset}>Clear filters</button></> : "No runs yet. Create a routine or select one to run it now."}</div>}
+    </section>
+  </div>;
+}
+
 export default function AutopilotPage() {
   const shell = useShell();
   const [data, setData] = useState<AutopilotState | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("routines");
+  const [tab, setTab] = useState("activity");
   const [sel, setSel] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
@@ -341,20 +495,20 @@ export default function AutopilotPage() {
           </div>
         ) : data && (
           <>
-            <div className="stats-row dash-stats">
+            {tab !== "activity" && (<div className="stats-row dash-stats">
               <StatTile label={<><Lu.CircleCheck size={15} />Done today</>} value={data.digest.counts.done} tone={data.digest.counts.done ? "success" : undefined} hint="Site runs finished in 24 h" />
               <StatTile label={<><Lu.ListChecks size={15} />Needs approval</>} value={data.approvals.length} tone={data.approvals.length ? "warning" : undefined} hint="Fixes ready for your OK"
                 onOpen={data.approvals.length ? () => setTab("needs") : undefined} openLabel="Show approvals" />
               <StatTile label={<><Lu.TriangleAlert size={15} />Escalated</>} value={data.escalations.length} tone={data.escalations.length ? "danger" : undefined} hint="Runs that got stuck"
                 onOpen={data.escalations.length ? () => setTab("needs") : undefined} openLabel="Show escalations" />
               <StatTile label={<><Lu.Activity size={15} />Running now</>} value={data.digest.counts.running} tone={data.digest.counts.running ? "info" : undefined} hint={`${routines.filter((r) => r.active).length} of ${routines.length} routines scheduled`} />
-            </div>
-
+            </div>)}
             <Tabs value={tab} onValueChange={(v) => { if (v) setTab(v); }} className="ap-tabs">
               <TabsList>
-                <TabsTab value="routines"><Lu.CalendarCheck size={15} />Routines<span className="count num">{routines.length}</span></TabsTab>
+                <TabsTab value="activity"><Lu.ScrollText size={15} />Routines<span className="count num">{routines.length}</span></TabsTab>
+                <TabsTab value="routines"><Lu.CalendarCheck size={15} />Manage schedules<span className="count num">{routines.length}</span></TabsTab>
                 <TabsTab value="needs"><Lu.CircleAlert size={15} />Needs you{needCount > 0 && <span className="count num">{needCount}</span>}</TabsTab>
-                <TabsTab value="activity"><Lu.ScrollText size={15} />Runs<span className="count num">{data.recent.length}</span></TabsTab>
+
                 <TabsIndicator />
               </TabsList>
 
@@ -431,6 +585,7 @@ export default function AutopilotPage() {
               </TabsPanel>
 
               <TabsPanel value="activity" className="ap-panel">
+                <RunExplorer data={data} sites={sites} refresh={() => void load()} running={running} manage={id => { setSel(id); setTab("routines"); }} />
               <ReportBar icon={<Lu.Clipboard size={17} />} title={data.digest.subject || "Daily report"}
                 tone={data.escalations.length ? "danger" : data.digest.counts.failed ? "warning" : undefined}
                 actions={<div style={{ display: "flex", gap: 8 }}>
@@ -441,28 +596,6 @@ export default function AutopilotPage() {
                 {" "}<b className="num">{data.digest.counts.review}</b> waiting for review, <b className="num">{data.digest.counts.failed}</b> failed{data.digest.counts.running ? <>, <b className="num">{data.digest.counts.running}</b> running</> : ""}.
                 {data.escalations.length > 0 && <> <span className="num">{data.escalations.length}</span> escalated to Support.</>}
               </ReportBar>
-                {data.recent.length === 0 ? (
-                  <EmptyState icon={<Lu.ScrollText size={22} />} title="No runs yet" description="Runs started by a schedule or by Run now show here." />
-                ) : (
-                  <div className="table-wrap">
-                    <table className="table-v ap-activity">
-                      <thead><tr><th>Run</th><th>Websites</th><th>When</th></tr></thead>
-                      <tbody>
-                        {data.recent.map((t) => (
-                          <tr key={t.id}>
-                            <td><a className="ap-run-link" href={runHref(t.id)}><b>{t.title}</b></a><div className="tpl-sub mono">{t.key}{t.jira && <> · <a href={t.jira.url} target="_blank" rel="noreferrer">{t.jira.key}</a></>}</div></td>
-                            <td><div className="ap-chips">{t.runs.map((r) => (
-                              <a key={r.siteId} href={runHref(t.id, r.siteId)} className={cx("run-chip", r.state)}>
-                                <RunIcon state={r.state} />{siteName(r.siteId)}<span className="sr-only">: {RUN_LABEL[r.state]}</span>
-                              </a>
-                            ))}</div></td>
-                            <td className="tpl-sub num">{new Date(t.updatedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
               </TabsPanel>
             </Tabs>
 

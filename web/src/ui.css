@@ -496,3 +496,31 @@
 .stopped-row > span { flex: 1; min-width: 0; }
 .ap-err { margin-top: 6px; }
 .support-what { font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 64ch; }
+
+/* Clone progress card (components/CloneCard.tsx): the clone's stage, sections looked at, the reference's design. */
+.clone-card { margin: 10px 0 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: var(--fg-2); max-width: 560px; }
+.clone-card .cc-head { display: flex; align-items: center; gap: 8px; color: var(--fg); }
+.clone-card .cc-head b { font-weight: 600; }
+.clone-card .cc-time { margin-left: auto; font-size: 12.5px; color: var(--fg-3); }
+.clone-card .cc-bar { height: 6px; border-radius: 99px; background: var(--inset); overflow: hidden; }
+.clone-card .cc-bar > div { height: 100%; background: var(--info); transform-origin: left; transition: transform var(--dur) var(--ease-out); }
+.clone-card.done .cc-bar > div { background: var(--success); }
+.clone-card.failed .cc-bar > div { background: var(--danger); }
+.clone-card .cc-now { color: var(--fg); }
+.clone-card .cc-now .num { font-weight: 600; margin-right: 4px; }
+.clone-card ol, .clone-card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.clone-card li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.clone-card .cc-dot { flex: none; width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: grid; place-items: center; }
+.clone-card li.ok .cc-dot, .clone-card li.seen .cc-dot { background: var(--success); border-color: var(--success); color: #fff; }
+.clone-card li.now .cc-dot { border-color: var(--info); background: var(--info-bg); }
+.clone-card li.fail .cc-dot { border-color: var(--danger); background: var(--danger-bg); }
+.clone-card li.todo, .clone-card li.left { color: var(--fg-3); }
+.clone-card li.now { color: var(--fg); font-weight: 500; }
+.clone-card .cc-label { font-size: 12.5px; color: var(--fg-3); margin-bottom: 4px; display: flex; gap: 6px; }
+.clone-card .cc-sec { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.clone-card .cc-h { margin-left: auto; font-size: 12px; color: var(--fg-4); flex: none; }
+.clone-card .cc-design { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--fg-3); }
+.clone-card .cc-swatches { display: inline-flex; align-items: center; gap: 4px; }
+.clone-card .cc-swatches i { width: 14px; height: 14px; border-radius: var(--r-xs); border: 1px solid var(--line); display: inline-block; }
+.clone-card .cc-swatches .mono { margin-left: 4px; font-size: 11.5px; }
+.side-steer { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }

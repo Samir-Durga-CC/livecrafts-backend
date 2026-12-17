@@ -179,7 +179,7 @@ export class Bridge {
   }
   revert(id: number, ref?: string) { return this.request<any>("POST", `livecrafts/v1/changes/${id}/revert`, { json: { ref, source: "assistant" } }); }
   /** Blog posts can also carry featured_media, categories / tags (names or ids) and meta_description (plugin 0.15+). */
-  createPage(p: { title: string; content?: string; type?: string; slug?: string; parent?: number; template?: string; excerpt?: string; ref?: string;
+  createPage(p: { clone_reference?: boolean; title: string; content?: string; type?: string; slug?: string; parent?: number; template?: string; excerpt?: string; ref?: string;
     featured_media?: number; categories?: (string | number)[]; tags?: (string | number)[]; terms?: Record<string, string[]>; meta_description?: string; create_terms?: string[] }) {
     return this.request<any>("POST", "livecrafts/v1/pages", { json: { source: "assistant", ...p } });
   }

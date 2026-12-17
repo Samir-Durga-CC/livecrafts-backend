@@ -5,6 +5,7 @@
  *
  * Say (in a chat on "Aero (preview)"):
  *   "fail ..."   a task list, then the provider error that killed a real health check (Retry, stopped card)
+ *   "clone <url>" the real clone tool on that page, with its live progress card
  *   "slow ..."   a task list, then a 60 s wait (press Pause or Stop: the card must stop spinning)
  *   "steps ..."  a task list ticked off one step at a time, then an answer
  *   anything else: the demo's rules ("change the hero title to Welcome", "what changed?", "revert it")
@@ -76,7 +77,16 @@ const model = mockModel(async ({ prompt }: any) => {
     return say("All four steps are done. The preview is ready.");
   }
 
+  // "clone https://..." runs the real clone tool against that page (network), so its live progress card can be seen.
+  const cloneUrl = user.match(/^\s*clone\s+(https?:\/\/\S+)/i)?.[1];
+  if (cloneUrl && !ran.length) return call("clone_reference_page", { url: cloneUrl, reason: "Preview: clone the reference page" });
+  if (cloneUrl && ran.at(-1) === "clone_reference_page") return say(out?.ok === false ? `The clone stopped: ${out.error}` : `Cloned as a draft: ${out?.report?.imported ?? 0} images imported.`);
   if (!ran.length) {
+    if (/browser|wp-admin|broser|login|sign\s*in/i.test(user)) {
+      if (/login|sign\s*in/i.test(user)) fake.s.wpAdminOff = true;
+      else fake.s.wpAdminOff = false;
+      return call("wp_admin_open", { path: "options-general.php" });
+    }
     if (/what changed|history|status/i.test(user)) return call("site_status", {});
     if (/revert|undo/i.test(user)) return call("site_history", { limit: 5 });
     if (wanted && /heading/i.test(user)) return call("make_change", { kind: "el.setting", target: "abc123:title", value: wanted, reason: `Change the Elementor heading to “${wanted}”` });
@@ -84,6 +94,12 @@ const model = mockModel(async ({ prompt }: any) => {
     return call("get_page_map", {});
   }
   const last = ran.at(-1);
+  if (last === "wp_admin_open") {
+    if (out?.ok === false) return say(`Could not open wp-admin: ${out.error}`);
+    if (/wp-login\.php/i.test(String(out?.url ?? ""))) return say("WordPress is showing the **Sign In** screen in the Browser pane. Click directly in the username field, type, press `Tab`, and sign in.");
+    return call("wp_admin_act", { actions: [{ kind: "scroll", dir: "down", amount: 300 }] });
+  }
+  if (last === "wp_admin_act") return say("Opened `wp-admin` in the live browser and scrolled the page. You can click directly in the Browser pane to interact with it.");
   if (last === "make_change") return say(out?.ok === false ? `The site refused: ${out.error}` : `Done - **${out?.change?.summary}**.\n\nIt is a **draft**: you see it on the site, visitors do not until you press **Deploy**.`);
   if (last === "site_status") return say(`**${out?.draftCount ?? 0} draft change(s)** waiting to be deployed.`);
   if (last === "site_history") { const first = out?.changes?.find((c: any) => c.status !== "discarded"); return first ? call("revert_change", { changeId: first.id, reason: `Revert “${first.summary}”` }) : say("There is nothing to revert."); }

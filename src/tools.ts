@@ -29,6 +29,8 @@ function localShellWorks(): Promise<boolean> {
   return shellOk;
 }
 import type { Skills } from "./skills.js";
+import { captureReference, buildClone, type CloneStage } from "./clone.js";
+import { studyReference } from "./reference.js";
 import { referenceTools, type HouseStyles } from "./houseStyle.js";
 import { builderTools, BUILD_TOOLS, motionTools } from "./builder.js";
 import { makeComponentTools } from "./componentTools.js";
@@ -191,6 +193,57 @@ function parseValue(v: string): unknown {
   const t = v.trim();
   if (/^[[{]/.test(t)) { try { return JSON.parse(t); } catch { /* plain text that starts with a bracket */ } }
   return v;
+}
+
+/** Share of the whole clone each stage covers, measured on stayflh.com (study 17 s in parallel, capture 14 s, uploads). */
+const CLONE_SPAN: Record<CloneStage | "done", [number, number]> = {
+  open: [2, 10], scroll: [10, 40], measure: [40, 46], motion: [46, 52], hover: [52, 58], sizes: [58, 64], upload: [64, 94], save: [94, 99], done: [100, 100],
+};
+
+/**
+ * Live progress of clone_reference_page as "clone_progress" job events: the stage, how far (px scrolled, images
+ * uploaded), elapsed time, an estimate of what is left, and - from a reference study that runs alongside - the
+ * page's sections, fonts, colours and a picture, so the chat can show which part was looked at and which is left.
+ */
+export function cloneProgress(url: string, emit?: (event: string, data: Record<string, unknown>) => void) {
+  const t0 = Date.now();
+  let last = 0, lastStage = "", study: Record<string, unknown> | null = null;
+  let state: { stage: CloneStage | "done"; done?: number; total?: number } = { stage: "open" };
+  let sections: { heading: string; top: number; height: number }[] | undefined;
+  const send = (force = false, extra: Record<string, unknown> = {}) => {
+    if (!emit) return;
+    const now = Date.now();
+    if (!force && state.stage === lastStage && now - last < 700) return;
+    last = now; lastStage = state.stage;
+    const [a, b] = CLONE_SPAN[state.stage];
+    const part = state.total ? Math.min(1, (state.done ?? 0) / state.total) : 0;
+    const percent = Math.round(a + (b - a) * part);
+    const elapsed = (now - t0) / 1000;
+    const etaS = state.stage === "done" ? 0 : percent >= 12 ? Math.max(1, Math.round((elapsed / percent) * (100 - percent))) : Math.max(5, Math.round(45 - elapsed));
+    emit("clone_progress", { url, ...state, percent, elapsedS: Math.round(elapsed), etaS, study, sections, ...extra });
+  };
+  if (emit) {
+    send(true);
+    // Alongside the capture the study's page sometimes has no body yet (two heavy pages at once): try again once.
+    void studyReference(url, "style").catch(() => new Promise((r) => setTimeout(r, 1500)).then(() => studyReference(url, "style"))).then((p) => {
+      study = {
+        screenshotId: p.screenshotId, title: p.title,
+        sections: p.sections.map((s) => ({ heading: s.heading.slice(0, 80), height: s.height, dark: s.dark })),
+        fonts: [p.type.headingFont, p.type.bodyFont, ...p.type.accentFonts].filter((f, i, all) => f && all.indexOf(f) === i),
+        colors: [p.colors.background, p.colors.text, ...p.colors.accents].filter(Boolean).slice(0, 6),
+        button: p.shape.button ? { background: p.shape.button.background, radius: p.shape.button.radius } : null,
+        stack: [p.stack.cms, p.stack.builder, ...p.motion.sliders].filter((x) => x && x !== "none" && x !== "unknown"),
+      };
+      send(true);
+    }).catch(() => {});
+  }
+  return {
+    step: ({ sections: found, ...p }: { stage: CloneStage; done?: number; total?: number; sections?: { heading: string; top: number; height: number }[] }) => {
+      if (found?.length) sections = found;
+      state = p; send(p.stage !== lastStage || !!found?.length);
+    },
+    finish: (summary: Record<string, unknown>) => { state = { stage: "done" }; send(true, { summary }); },
+  };
 }
 
 export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras = {}) {
@@ -440,6 +493,50 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
           .then((r: any) => r?.change ? { ...r, change: changeView(r.change), changeId: r.change.id } : r);
       }),
     }),
+    ...(extras.houseStyles === null
+      ? {}
+      : {
+          clone_reference_page: tool({
+            description:
+              "Load the clone skill for explicit replication requests. Rebuild one public reference URL as a responsive WordPress draft with local media and measured motion. Uses editable Elementor widgets when supported. Returns the preview, editor mode and coverage. Never publishes.",
+            inputSchema: z.object({ url: z.string().url(), title: z.string().min(1).max(200).optional(), reason: reasonSchema }),
+            execute: async ({ url, title }) =>
+              safe(async () => {
+                const origin = new URL(url).origin;
+                const allowed = (address: string) => new URL(address).origin === origin;
+                const progress = cloneProgress(url, extras.onProgress);
+                const capture = await captureReference(url, allowed, extras.abortSignal, progress.step);
+                const { content, report } = await buildClone(
+                  capture,
+                  async (src, alt) => {
+                    const img = await downloadImage(src, fetchOpts);
+                    if (img.mime === "image/svg+xml") {
+                      const sharp = (await import("sharp")).default;
+                      img.buf = await sharp(img.buf, { density: 144 }).png().toBuffer();
+                      img.filename = img.filename.replace(/\.svg$/i, ".png");
+                      img.mime = "image/png";
+                    }
+                    return (await bridge.uploadMedia(img.buf, img.filename, img.mime, undefined, alt)).url;
+                  },
+                  extras.abortSignal,
+                  progress.step,
+                );
+                progress.step({ stage: "save" });
+                const draft = { title: title || String(capture.title || new URL(url).hostname).slice(0, 200), content };
+                const r = await checkedNew(await bridge.createPage({ ...draft, clone_reference: true, type: "page", ref: ref() }), draft);
+                progress.finish({ images: report.imported, missing: report.missing.length, height: capture.height, sections: capture.nodes.length });
+                return {
+                  ...r,
+                  change: changeView(r.change),
+                  changeId: r.change?.id,
+                  report,
+                  note:
+                    "Draft only. Check desktop and mobile previews, repair omissions and describe remaining differences. Elementor content fields use a measured layout. Verify the editor mode, linked videos, omitted embeds and interactions. Source scripts and submission endpoints are excluded." +
+                    failedNote(r),
+                };
+              }),
+          }),
+        }),
     create_page: tool({
       description:
         "Create NEW content as a WordPress draft (visitors cannot see it; published when a person deploys). content = block markup (core blocks, responsive). Returns its id and preview link. " +
@@ -1663,10 +1760,10 @@ export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOO
 export { HEALTHY_SCORE };
 
 export const APPROVAL_REQUIRED = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "save_house_style", ...BUILD_TOOLS, "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
+  "make_change", "clone_reference_page", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "save_house_style", ...BUILD_TOOLS, "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
 ] as const;
 
 /** Tools that change the site (they create history entries). */
-export const WRITE_TOOLS = new Set<string>(["make_change", "create_page", "create_blog_post", "add_menu_item", "create_menu", "revert_change", "place_component", "edit_file", "create_file", "restore_file"]);
+export const WRITE_TOOLS = new Set<string>(["make_change", "clone_reference_page", "create_page", "create_blog_post", "add_menu_item", "create_menu", "revert_change", "place_component", "edit_file", "create_file", "restore_file"]);
 
 export type PostTypeName = PostType;

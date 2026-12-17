@@ -36,7 +36,7 @@ export type WpEvent =
   | { type: "url"; url: string; title: string; tab: WpTab }
   | { type: "tab"; active: WpTab; tabs: WpTab[]; list: TabInfo[]; device: Device; width: number; height: number }
   | { type: "control"; by: "assistant" | "person" }
-  | { type: "state"; state: "starting" | "ready" | "working" | "idle" | "closed" | "signed-out"; note?: string };
+  | { type: "state"; state: "starting" | "ready" | "working" | "idle" | "closed" | "signed-out"; note?: string; phase?: string };
 export type WpMessage = WpEvent | { type: "frame"; data: Buffer; width: number; height: number };
 type Listener = (m: WpMessage) => void;
 /** One browser pane following a chat's browser. `leave` takes it off whatever it is attached to now. */
@@ -91,6 +91,8 @@ interface Session {
   closed: boolean;
   /** Tabs this session is opening itself (pageFor): the context's "page" event fires before newPage() returns them. */
   opening: number;
+  /** True while the browser is paused on a login screen waiting for the person to sign in and auto-resume. */
+  awaitingLogin?: boolean;
 }
 
 /** Milliseconds the cursor rests on a target before the action, so the person sees it. Tests set 0. */
@@ -104,6 +106,20 @@ const IDLE_MS = 60 * 60_000;
 const HELD_MS = 2 * 60 * 60_000;
 const MAX_LINES = 220;
 const ADMIN_SIZE = { width: 1280, height: 800 };
+
+/** Fit the browser viewport to the pane's exact aspect ratio (never fixed-size letterboxing). */
+function fitViewport(width: number, height: number): { width: number; height: number } {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return { ...ADMIN_SIZE };
+  if (width >= 1024) {
+    return {
+      width: Math.round(Math.min(1920, width)),
+      height: Math.round(Math.max(480, Math.min(1400, height))),
+    };
+  }
+  // Narrow split pane: keep desktop width >= 1024 so wp-admin stays uncollapsed, scaled to the pane's aspect ratio.
+  const scaledH = Math.round(1024 * (height / width));
+  return { width: 1024, height: Math.max(520, Math.min(1600, scaledH)) };
+}
 const NAME_SHIM = "window.__name = window.__name || ((f) => f); 0"; // see browser.ts: tsx wraps inner functions in __name()
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -153,6 +169,12 @@ class WpAdminManager {
   private waiting = new Map<string, Set<Watcher>>();
   /** Chats whose browser closed while a save waited for approval: the save then says its unsaved screen is gone. */
   private expired = new Set<string>();
+  /** Preferred viewport per job reported by the UI pane, so new browsers open at the pane's dynamic size. */
+  private preferredViews = new Map<string, { width: number; height: number }>();
+
+  setPreferredView(jobId: string, width: number, height: number) {
+    if (width > 0 && height > 0) this.preferredViews.set(jobId, fitViewport(width, height));
+  }
 
   has(jobId: string) { return this.sessions.has(jobId); }
 
@@ -220,12 +242,14 @@ class WpAdminManager {
         if (!again && tab === "preview") await this.go(s, page, target, true);
         note = again;
       }
-      if (isLoginScreen(page.url())) {
+      if (isLoginScreen(page.url()) || await this.isLoginPage(page)) {
         // Someone watches the browser: pause right here for them to sign in in this tab, then carry on by itself.
         const watched = s.watchers.size > 0;
-        this.emit(s, { type: "state", state: "signed-out", note: watched ? "waiting" : note });
+        s.awaitingLogin = true;
+        this.emit(s, { type: "state", state: "signed-out", note: watched ? "waiting" : note, phase: "Waiting for sign-in…" });
         if (watched && await this.waitForSignIn(s, page, a.abortSignal)) {
-          this.emit(s, { type: "state", state: "ready", note: "Signed in. The assistant carries on." });
+          s.awaitingLogin = false;
+          this.emit(s, { type: "state", state: "ready", note: "Signed in. The assistant carries on.", phase: "Signed in · resuming…" });
           if (!sameAddress(page.url(), target)) {
             const err = await this.go(s, page, target, true);
             if (err) return { ok: false, error: err };
@@ -415,11 +439,13 @@ class WpAdminManager {
     const clickCount = Math.max(1, Math.min(3, Number(m.count) || 1));
     try {
       if (m.type === "mouse") {
+        const prev = lastPointer.get(page);
+        const moved = !prev || Math.abs(prev.x - x) > 1 || Math.abs(prev.y - y) > 1;
         lastPointer.set(page, { x, y });
         if (m.action === "move") await page.mouse.move(x, y);
-        else if (m.action === "down") { await page.mouse.move(x, y); await page.mouse.down({ button, clickCount }); }
-        else if (m.action === "up") { await page.mouse.move(x, y); await page.mouse.up({ button, clickCount }); }
-        else if (m.action === "wheel") { await page.mouse.move(x, y); await page.mouse.wheel(Number(m.dx) || 0, Number(m.dy) || 0); }
+        else if (m.action === "down") { if (moved) await page.mouse.move(x, y); await page.mouse.down({ button, clickCount }); }
+        else if (m.action === "up") { if (moved) await page.mouse.move(x, y); await page.mouse.up({ button, clickCount }); }
+        else if (m.action === "wheel") { if (moved) await page.mouse.move(x, y); await page.mouse.wheel(Number(m.dx) || 0, Number(m.dy) || 0); }
       } else if (m.type === "key" && typeof m.key === "string" && m.key.length <= 40) {
         await page.keyboard.press(m.key);
       } else if (m.type === "text" && typeof m.text === "string") {
@@ -473,12 +499,13 @@ class WpAdminManager {
    * the cast restarts at the new size. Anyone watching may send it; it changes nothing on the site.
    */
   async resize(jobId: string, width: number, height: number) {
+    if (width > 0 && height > 0) this.preferredViews.set(jobId, fitViewport(width, height));
     const p = this.sessions.get(jobId);
     const s = p ? await p.catch(() => null) : null;
     if (!s || s.closed) return;
-    const w = Math.round(Math.max(1024, Math.min(1680, width))), h = Math.round(Math.max(600, Math.min(1100, height)));
-    if (Math.abs(w - s.view.width) < 8 && Math.abs(h - s.view.height) < 8) return;
-    s.view = { width: w, height: h };
+    const next = fitViewport(width, height);
+    if (Math.abs(next.width - s.view.width) < 8 && Math.abs(next.height - s.view.height) < 8) return;
+    s.view = next;
     for (const t of this.tabs(s)) if (t === "admin" || s.device === "desktop") await s.pages[t]!.setViewportSize(s.view).catch(() => {});
     this.emit(s, this.tabMsg(s));
     if (s.watchers.size) await this.stopCast(s).then(() => this.startCast(s)).catch(() => {});
@@ -598,14 +625,15 @@ class WpAdminManager {
   private async create(jobId: string, site: Site): Promise<Session> {
     const b = await getBrowser();
     const origin = new URL(site.url.replace(/\/+$/, "") + "/").origin;
-    const ctx = await b.newContext({ viewport: ADMIN_SIZE, deviceScaleFactor: 1, ignoreHTTPSErrors: true, acceptDownloads: false, userAgent: config.browserUserAgent || undefined });
+    const initialView = this.preferredViews.get(jobId) ?? { ...ADMIN_SIZE };
+    const ctx = await b.newContext({ viewport: initialView, deviceScaleFactor: 1, ignoreHTTPSErrors: true, acceptDownloads: false, userAgent: config.browserUserAgent || undefined });
     await ctx.addInitScript(NAME_SHIM);
     // Routing turns the browser cache off, so it is used only when the host needs its secret header (bot protection).
     if (Object.keys(config.browserHeaders).length) {
       await ctx.route((u) => u.origin === origin, (route) => route.continue({ headers: { ...route.request().headers(), ...config.browserHeaders } }));
     }
     const s: Session = {
-      jobId, site, origin, ctx, pages: { admin: null, preview: null }, view: { ...ADMIN_SIZE }, order: [], seq: 2, titles: {}, active: "admin", device: "desktop", frames: new Map(), last: new Map(), lastKey: "", counter: 1,
+      jobId, site, origin, ctx, pages: { admin: null, preview: null }, view: { ...initialView }, order: [], seq: 2, titles: {}, active: "admin", device: "desktop", frames: new Map(), last: new Map(), lastKey: "", counter: 1,
       control: "assistant", released: null, release: null, watchers: new Set(), cast: null, usedAt: Date.now(), held: false, queue: Promise.resolve(),
       saving: false, leaving: false, dialogs: [], leftSite: null, free: new Set(), lastGood: { admin: "", preview: "" }, closed: false, opening: 0,
     };
@@ -661,7 +689,26 @@ class WpAdminManager {
       for (const [ref, fr] of s.frames) if (fr.page() === p && (fr === f || fr.parentFrame() === f || fr.isDetached())) s.frames.delete(ref);
       void p.title().catch(() => "").then((title) => this.emit(s, { type: "url", url: cleanAdminUrl(u), title, tab }));
     });
-    p.on("load", () => { void p.title().catch(() => "").then((title) => { s.titles[tab] = title; this.emit(s, { type: "url", url: cleanAdminUrl(p.url()), title, tab }); this.emit(s, this.tabMsg(s)); }); });
+    p.on("load", () => {
+      void (async () => {
+        const title = await p.title().catch(() => "");
+        const curUrl = p.url();
+        s.titles[tab] = title;
+        this.emit(s, { type: "url", url: cleanAdminUrl(curUrl), title, tab });
+        this.emit(s, this.tabMsg(s));
+        // Auto-aware login completion: when the user finishes signing in and leaves the login page, hand control back and resume.
+        if (s.awaitingLogin && !isLoginScreen(curUrl) && !(await this.isLoginPage(p))) {
+          s.awaitingLogin = false;
+          if (s.control === "person") {
+            s.control = "assistant";
+            s.release?.();
+            s.released = null; s.release = null;
+            this.emit(s, { type: "control", by: "assistant" });
+          }
+          this.emit(s, { type: "state", state: "ready", phase: "Signed in · resuming…" });
+        }
+      })();
+    });
     p.on("close", () => {
       if (s.pages[tab] !== p) return;
       s.pages[tab] = null; s.order = s.order.filter((t) => t !== tab); delete s.titles[tab];
@@ -719,6 +766,7 @@ class WpAdminManager {
 
   /** The one-time sign-in address from the plugin. Returns a note for the assistant when it could not sign in. */
   private async signIn(s: Session, bridge: Bridge, actor: string, target: string): Promise<string | undefined> {
+    this.emit(s, { type: "state", state: "working", phase: "Checking login…" });
     const page = await this.pageFor(s, "admin");
     const at = target.indexOf("/wp-admin/");
     const rel = (at >= 0 ? target.slice(at) : "/wp-admin/").split("#")[0];
@@ -731,7 +779,7 @@ class WpAdminManager {
       const code = e instanceof BridgeError ? e.code : "";
       const status = e instanceof BridgeError ? e.status : 0;
       await page.goto(`${this.base(s)}/wp-login.php?redirect_to=${encodeURIComponent(target)}`, { waitUntil: "domcontentloaded", timeout: 45_000 }).catch(() => {});
-      this.emit(s, { type: "state", state: "signed-out" });
+      this.emit(s, { type: "state", state: "signed-out", phase: "Waiting for sign-in…" });
       if (code === "livecrafts_wpadmin_off") return `${scrub((e as Error).message)} Until then, ask the person to press Take control in the browser pane and sign in themselves.`;
       if (status === 404 || code === "rest_no_route") return "This site's Livecrafts plugin is older than 1.4.0, so the assistant cannot sign in by itself. Ask the person to update the plugin, or to press Take control in the browser pane and sign in.";
       return `Signing in did not work (${scrub((e as Error).message)}). Ask the person to press Take control in the browser pane and sign in.`;
@@ -742,7 +790,7 @@ class WpAdminManager {
       return "The sign-in page did not open. Ask the person to press Take control in the browser pane and sign in.";
     } finally { url = ""; }
     if (isLoginScreen(page.url())) return "The site refused the sign-in (the address may have run out). Open the screen again, or ask the person to press Take control and sign in.";
-    this.emit(s, { type: "state", state: "ready" });
+    this.emit(s, { type: "state", state: "ready", phase: "Signed in" });
     return undefined;
   }
 
@@ -758,9 +806,13 @@ class WpAdminManager {
    * leaves wp-login.php - or have taken control and given it back. The assistant never types into the form.
    */
   static SIGN_IN_WAIT_MS = Number(process.env.LC_WPADMIN_SIGNIN_WAIT_MS ?? 10 * 60_000);
+  private async isLoginPage(page: Page): Promise<boolean> {
+    if (isLoginScreen(page.url())) return true;
+    return page.evaluate(() => !!document.querySelector("#user_login, form[name='loginform'], input[type='password'][name='pwd']")).catch(() => false);
+  }
   private async waitForSignIn(s: Session, page: Page, abortSignal?: AbortSignal): Promise<boolean> {
     // Wait briefly (8s) for the person to click Take control; if they don't, return to the AI so the chat never hangs.
-    // Once they take control, wait up to SIGN_IN_WAIT_MS for them to sign in and press Return to agent.
+    // Once they take control, wait up to SIGN_IN_WAIT_MS and auto-resume as soon as they leave the login page.
     let end = Date.now() + Math.min(WpAdminManager.SIGN_IN_WAIT_MS, 8_000);
     let tookOver = false;
     while (Date.now() < end && !s.closed && !page.isClosed() && !abortSignal?.aborted) {
@@ -768,8 +820,19 @@ class WpAdminManager {
         tookOver = true;
         end = Date.now() + WpAdminManager.SIGN_IN_WAIT_MS;
       }
-      if (!isLoginScreen(page.url()) && s.control !== "person") return true;
-      if (tookOver && s.control !== "person") return !isLoginScreen(page.url());
+      const onLogin = await this.isLoginPage(page);
+      if (!onLogin) {
+        await sleep(350);
+        if (s.control === "person") {
+          s.control = "assistant";
+          s.release?.();
+          s.released = null; s.release = null;
+          this.emit(s, { type: "control", by: "assistant" });
+        }
+        s.awaitingLogin = false;
+        return true;
+      }
+      if (tookOver && s.control !== "person") return !onLogin;
       await sleep(300);
     }
     return false;
@@ -787,10 +850,57 @@ class WpAdminManager {
     return true;
   }
 
+  /** Inspect the DOM element at (x, y) in page pixels for the in-built Comment + Property Inspector popover. */
+  async inspectAt(jobId: string, x: number, y: number) {
+    const s = await this.existing(jobId);
+    const page = s.pages[s.active];
+    if (!page || page.isClosed()) throw new Error("No active page");
+    const { width, height } = this.size(s, s.active);
+    const px = Math.max(0, Math.min(width, Math.round(x)));
+    const py = Math.max(0, Math.min(height, Math.round(y)));
+    return page.evaluate(({ x: cx, y: cy }) => {
+      let el = document.elementFromPoint(cx, cy) as HTMLElement | null;
+      let ox = 0, oy = 0;
+      while (el && el.tagName === "IFRAME") {
+        try {
+          const ifr = el as HTMLIFrameElement;
+          const r = ifr.getBoundingClientRect();
+          const doc = ifr.contentDocument;
+          if (!doc) break;
+          ox += r.left; oy += r.top;
+          const inner = doc.elementFromPoint(cx - ox, cy - oy) as HTMLElement | null;
+          if (!inner) break;
+          el = inner;
+        } catch { break; }
+      }
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      const cs = (el.ownerDocument?.defaultView || window).getComputedStyle(el);
+      const id = el.id ? `#${el.id}` : "";
+      const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((c) => `.${c}`).join("") : "";
+      const tag = el.tagName.toLowerCase();
+      const text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      return {
+        tag,
+        selector: `${tag}${id}${cls}`,
+        text,
+        box: { x: Math.round(rect.left + ox), y: Math.round(rect.top + oy), w: Math.round(rect.width), h: Math.round(rect.height) },
+        styles: {
+          color: cs.color,
+          backgroundColor: cs.backgroundColor,
+          opacity: cs.opacity || "1",
+          fontFamily: cs.fontFamily,
+          fontSize: cs.fontSize,
+          fontWeight: cs.fontWeight,
+        },
+      };
+    }, { x: px, y: py });
+  }
+
   /** Wait until the page has settled after an action (a navigation, an editor update). */
   private async settle(page: Page) {
     await page.waitForLoadState("domcontentloaded", { timeout: 20_000 }).catch(() => {});
-    await sleep(300);
+    await sleep(120);
   }
 
   private async waitFor<T>(fn: () => Promise<T | null>, ms: number): Promise<T | null> {
@@ -974,10 +1084,15 @@ class WpAdminManager {
         const page = this.activePage(s);
         const dy = (a.dir === "up" ? -1 : 1) * Math.min(4000, Math.max(100, Number(a.amount) || 600));
         const { width, height } = this.size(s, s.active);
-        await page.mouse.move(width / 2, height / 2);
-        this.emitAct(s, "scroll", null, a.dir === "up" ? "Scrolling up" : "Scrolling down");
-        await page.mouse.wheel(0, dy);
-        await sleep(300);
+        const cx = Math.round(width / 2), cy = Math.round(height / 2);
+        this.emitAct(s, "scroll", { x: cx, y: cy, width: 0, height: 0 }, a.dir === "up" ? "Scrolling up" : "Scrolling down", { x: cx, y: cy }, 180);
+        await page.mouse.move(cx, cy);
+        const steps = 5;
+        const stepDy = dy / steps;
+        for (let step = 0; step < steps; step++) {
+          await page.mouse.wheel(0, stepDy);
+          await sleep(35);
+        }
         return `scrolled ${a.dir === "up" ? "up" : "down"}`;
       }
       case "drag": {
@@ -1200,7 +1315,7 @@ class WpAdminManager {
       this.emit(s, { type: "frame", data: Buffer.from(f.data, "base64"), ...this.size(s, s.active) });
     });
     const size = this.size(s, s.active);
-    await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: size.width, maxHeight: size.height, everyNthFrame: 1 });
+    await cdp.send("Page.startScreencast", { format: "jpeg", quality: 62, maxWidth: size.width, maxHeight: size.height, everyNthFrame: 1 });
   }
 
   private async stopCast(s: Session) {
@@ -1230,7 +1345,7 @@ class WpAdminManager {
 }
 
 const verbFor = (k: SaveKind) => ({ draft: "Saving the draft", publish: "Publishing", update: "Updating", delete: "Deleting", settings: "Saving", other: "Pressing" } as const)[k] ?? "Pressing";
-const isLoginScreen = (u: string) => /\/wp-login\.php(\?|$)/.test(u);
+const isLoginScreen = (u: string) => /\/(wp-login\.php|login|signin)(\?|$)|[?&]reauth=1/i.test(u);
 const hostOf = (u: string) => { try { return new URL(u).host; } catch { return "another site"; } };
 function sameAddress(a: string, b: string) {
   try { const x = new URL(cleanAdminUrl(a)), y = new URL(b); x.hash = ""; y.hash = ""; return x.href === y.href; } catch { return false; }

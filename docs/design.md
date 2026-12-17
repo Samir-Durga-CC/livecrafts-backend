@@ -1,5 +1,7 @@
 # Livecrafts — Agent Harness Design Principles
 
+For the frontend layout, controls, and interaction details, see [Workspace design notes](workspace-ui.md).
+
 ## 1. Core Harness Rules
 1. **Minimize Forced Ceremony:** Do not force 5–6 `load_skill` calls before every edit. Keep core builder/editing rules concise in the system prompt and load specialized skills (`wp-block-development`, `wp-performance`, `wp-abilities-api`, etc.) only when the task genuinely enters that domain.
 2. **General Power Tools + Typed Safety:** Combine universal primitives (`meta.patch`, `content.replace`, `fetch_url`, `screenshot_url`, `read_document`, `read_figma`) with typed, audited WordPress mutations (`make_change`, `create_page`, `install_plugin`, `update_plugin`) so every write is logged, validated, and reversible where possible.

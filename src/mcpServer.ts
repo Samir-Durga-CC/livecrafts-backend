@@ -65,7 +65,9 @@ export interface LivecraftsMcpOptions {
 }
 
 export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions = {}) {
-  const server = new McpServer({ name: "livecrafts", version: "1.0.0" });
+  const server = new McpServer({ name: "livecrafts", version: "1.0.0" }, {
+    instructions: 'For an explicit WordPress page clone use load_skill({"name":"clone"}), then clone_reference_page once with url and reason. Compare the draft preview with the original and repair that draft. For style inspiration use study_reference instead.',
+  });
   const files = opts.files ?? new FileStore();
   const bridge = new Bridge(site);
   const hg = secrets.hostingerToken() ? hostinger : null;

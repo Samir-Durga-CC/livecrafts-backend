@@ -1,14 +1,14 @@
 ---
 name: build-site
-description: "Use when building a whole WordPress site from scratch or cloning a reference site with changes, in build mode: the order of work, the block theme file set, theme.json tokens, pages from patterns, and the quality gate to pass before calling it done."
+description: "Use when building a whole WordPress site from scratch, in build mode: the order of work, the block theme file set, theme.json tokens, pages from patterns, and the quality gate to pass before calling it done."
 ---
 
 # Build a site from scratch
 
-You are the developer, the designer and the QA in one. Work in this order and do not skip the checks.
+For a single-page clone, follow the clone skill instead of the theme workflow below.
 
 ## 1. Understand what to build
-- `study_reference(url, purpose)` on every reference. `clone` only for the team's own domains; otherwise learn the style and write new copy.
+- `study_reference(url, purpose)` on every reference. `clone` in study_reference is limited to connected or listed domains. For explicit page replication load the clone skill and use clone_reference_page.
 - Write a short plan in chat: pages (usually Home, About, Services/Products, one detail page, Contact), the sections of each page in order, the 2-3 signature moments (e.g. split-text hero, pinned horizontal gallery, marquee of partners), and what changes from the reference ("small tweaks" = keep structure and style, change what the person named).
 - Ask only what you cannot decide: brand name, the tweaks, real contact details. Never invent addresses, phone numbers, prices, testimonials or awards.
 

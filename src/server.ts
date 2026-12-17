@@ -1384,6 +1384,34 @@ window.addEventListener('message',function(e){
         try { return send(res, 202, runner.ask(m[1], String(b.prompt))); }
         catch (e) { return send(res, 409, { error: (e as Error).message }); }
       }
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/steer$/);
+      if (m && req.method === "POST") { // "Stop and do this now": stop the running work, then send this as the corrected request
+        const j = runner.get(m[1]);
+        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        const b = await readJson(req);
+        const prompt = String(b.prompt ?? "").trim();
+        if (!prompt) return send(res, 400, { error: "prompt is required." });
+        const limit = caller.via === "account" ? overLimit(caller.account) : null;
+        if (limit) return send(res, 429, { error: limit });
+        try { return send(res, 200, publicJob(await runner.steer(m[1], prompt, requestOpts(b, caller)))); }
+        catch (e) { return send(res, 409, { error: (e as Error).message }); }
+      }
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/queue$/);
+      if (m && req.method === "POST") {
+        const j = runner.get(m[1]);
+        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        const b = await readJson(req);
+        const prompt = String(b.prompt ?? "").trim();
+        const fileIds = fileIdsOf(b);
+        if (!prompt && !fileIds.length) return send(res, 400, { error: "prompt or fileIds is required." });
+        return send(res, 202, runner.enqueue(m[1], prompt || "Use the attached file(s).", contextFor(b), fileIds, requestOpts(b, caller)));
+      }
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/queue\/([\w-]+)$/);
+      if (m && req.method === "DELETE") {
+        const j = runner.get(m[1]);
+        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        return send(res, 200, runner.unqueue(m[1], m[2]));
+      }
       m = url.pathname.match(/^\/jobs\/([\w-]+)$/);
       if (m && req.method === "DELETE") { try { runner.delete(m[1]); return send(res, 200, { ok: true }); } catch (e) { return send(res, 409, { error: (e as Error).message }); } }
       if (m && req.method === "GET") { await runner.syncChanges(m[1]); const j = runner.get(m[1]); return j ? send(res, 200, { ...publicJob(j), events: j.events }) : send(res, 404, { error: "Unknown job" }); }
@@ -1426,10 +1454,20 @@ window.addEventListener('message',function(e){
         return send(res, 200, publicJob(runner.resume(m[1], typeof body?.model === "string" ? body.model.trim() : undefined)));
       }
       // ---- the assistant's own browser (wp-admin), watched live in the browser pane: a one-time ticket for the socket
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/inspect$/);
+      if (m && req.method === "POST") {
+        const j = runner.get(m[1]);
+        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        const b = await readJson(req).catch(() => ({}));
+        const el = await wpAdmin.inspectAt(j.id, Number(b.x) || 0, Number(b.y) || 0).catch(() => null);
+        return send(res, 200, { element: el });
+      }
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/ticket$/);
       if (m && req.method === "POST") {
         const j = runner.get(m[1]);
         if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        const b = await readJson(req).catch(() => ({}));
+        if (typeof b.width === "number" && typeof b.height === "number") wpAdmin.setPreferredView(j.id, b.width, b.height);
         // Taking over = acting in wp-admin as the site's Livecrafts administrator: the same people who get the tools.
         const control = caller.via !== "widget" || caller.user.deploy === true;
         return send(res, 200, { ticket: browserTickets.issue(j.id, control), expiresIn: 30, control, available: browserState() !== false, status: await wpAdmin.status(j.id) });
@@ -1444,6 +1482,7 @@ window.addEventListener('message',function(e){
         if (caller.via === "widget" && caller.user.deploy !== true) return send(res, 403, { error: "Only people who can deploy changes may use the assistant's browser." });
         if (browserState() === false) return send(res, 503, { error: "This server has no browser (Chrome or Edge), so the assistant cannot work in wp-admin here." });
         const b = await readJson(req).catch(() => ({}));
+        if (typeof b.width === "number" && typeof b.height === "number") wpAdmin.setPreferredView(j.id, b.width, b.height);
         const where = typeof b.path === "string" && b.path.length <= 400 ? b.path : "index.php";
         const who = caller.via === "account" ? caller.account.name : caller.via === "widget" ? caller.user.name : (j.actor?.name ?? j.accountName ?? "");
         const r = await wpAdmin.open(j.id, s, { bridge: new Bridge(s, j.actorToken), actor: who, path: where })
@@ -1488,7 +1527,7 @@ window.addEventListener('message',function(e){
   // WebSocket upgrades, by path. One router: a WebSocketServer bound to the http server answers 400 to every path that
   // is not its own, so two of them on one server would refuse each other's connections.
   const wss = new WebSocketServer({ noServer: true });
-  const browserWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const browserWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false });
   const cdpWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 * 1024, perMessageDeflate: false });
   server.on("upgrade", (req, socket, head) => {
     const u = new URL(req.url ?? "/", "http://x");
@@ -1543,7 +1582,7 @@ window.addEventListener('message',function(e){
     const toPane = (m: WpMessage) => {
       if (ws.readyState !== WebSocket.OPEN) return;
       if (m.type === "frame") {
-        if (ws.bufferedAmount > 1_500_000) return; // a slow connection skips frames instead of falling behind
+        if (ws.bufferedAmount > 200_000) return; // drop stale frames immediately so live control stays zero-lag
         ws.send(m.data, { binary: true });
       } else ws.send(JSON.stringify(m));
     };

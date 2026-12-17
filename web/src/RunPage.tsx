@@ -1,3 +1,5 @@
+import { DeployDialog } from "./components/DeployDialog";
+import { formatRunLog, openLogChat } from "./runLogs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { AppShell } from "./components/shell/AppShell";
@@ -5,8 +7,7 @@ import { useShell } from "./components/shell/ShellContext";
 import { Approval, doingLabel, doneLabel } from "./components/Messages";
 import { Markdown } from "./components/Markdown";
 import { ErrorNote } from "./components/ErrorNote";
-import { EmptyState, PageHeader, Skeleton, Tip, confirmAction, cx, toast, usePoll } from "./components/ui";
-import { SiteGlyph } from "./components/shell/Shell";
+import { EmptyState, PageHeader, Skeleton, confirmAction, cx, toast, usePoll } from "./components/ui";
 import { RunIcon } from "./AutopilotPage";
 import { RunFindings } from "./components/RunFindings";
 import { Lu } from "./icons";
@@ -78,9 +79,14 @@ export default function RunPage() {
   const shell = useShell();
   const route = useRoute();
   const taskId = route.path.split("/")[2] ?? "";
+  const [deploy, setDeploy] = useState<RunSite | null>(null);
   const [view, setView] = useState<RunView | null>(null);
   const [error, setError] = useState("");
-  const [picked, setPicked] = useState(() => new URLSearchParams(location.search).get("site") ?? "");
+  const params = new URLSearchParams(route.search);
+  const picked = params.get("site") ?? "";
+  const stepIndex = Number(params.get("step") ?? -1);
+  const pick = (siteId = "", step = -1) => replaceUrl("/runs/" + encodeURIComponent(taskId) +
+    (siteId ? "?site=" + encodeURIComponent(siteId) + (step >= 0 ? "&step=" + step : "") : ""));
 
   const load = useCallback(async () => {
     try { setView(await api.autopilotRun(taskId)); setError(""); }
@@ -96,10 +102,6 @@ export default function RunPage() {
     return view.sites.find((s) => s.siteId === picked)
       ?? view.sites.find((s) => s.approvals.length) ?? view.sites.find((s) => s.state === "failed") ?? view.sites.find(isLive) ?? view.sites[0];
   }, [view, picked]);
-  // keep looking at the same website when its state changes (approving it must not jump to the next one)
-  useEffect(() => { if (site && !picked) setPicked(site.siteId); }, [site?.siteId]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (site) replaceUrl(`/runs/${encodeURIComponent(taskId)}?site=${encodeURIComponent(site.siteId)}`); }, [site?.siteId, taskId]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const after = async (p: Promise<unknown>, ok: string) => {
     try { await p; toast.success(ok); } catch (e) { toast.error((e as Error).message); }
     void load(); shell.refreshJobs();
@@ -114,6 +116,13 @@ export default function RunPage() {
     </div></AppShell>
   );
 
+  // The schedule can change after a run. Read the saved checklist, never
+  // the current schedule, when there was no timestamped agent plan.
+  const checklist = view?.task.detail?.startsWith("AMC ROUTINE CHECKLIST")
+    ? Array.from(view.task.detail.split("\n\n")[0].matchAll(/^\d+\. ([^:\n]+):/gm), m => m[1]) : [];
+  const actions = (s: RunSite) => s.steps.length ? s.steps : checklist.map(content => ({content, status:"shared log"}));
+  const deployable = view?.sites.length && view.sites.every(s => look(s) === "done" && !s.approvals.length)
+    ? view.sites.filter(s => s.changes > 0) : [];
   const counts = view ? {
     done: view.sites.filter((s) => s.state === "done" && !early(s)).length,
     early: view.sites.filter(early).length,
@@ -156,30 +165,52 @@ export default function RunPage() {
             <RunBar pct={overall} state={overallState} label="Progress of the whole run" />
           </div>
         )}
+        {deployable.length > 0 && <div className="run-release">
+          <div><b>AI changes ready for review</b><small>Deployment includes all pending drafts on the selected website.</small></div>
+          {deployable.map(s => <button className="btn primary sm" key={s.siteId} onClick={()=>setDeploy(s)}>Deploy · {s.siteName}</button>)}
+        </div>}
+        {deploy && deployable.some(s=>s.siteId === deploy.siteId) && <DeployDialog key={deploy.siteId}
+          siteId={deploy.siteId} siteName={deploy.siteName} onClose={()=>setDeploy(null)} onDeployed={()=>void load()}/>}
         {!view ? <div className="run-grid"><Skeleton className="run-jobs-skel" /><Skeleton className="run-detail-skel" /></div> : (
-          <div className="run-grid">
-            <nav className="run-jobs" aria-label="Websites in this run">
-              <h3 className="run-jobs-title">Websites in this run</h3>
-              {view.sites.map((s) => {
-                const st = look(s);
-                const p = progressOf(s);
-                return (
-                  <button key={s.siteId} type="button" className={cx("run-job", st, s.siteId === site?.siteId && "on")} aria-current={s.siteId === site?.siteId ? "true" : undefined}
-                    onClick={() => setPicked(s.siteId)}>
-                    <span className="run-job-top">
-                      <SiteGlyph name={s.siteName} />
-                      <b className="run-job-name">{s.siteName}</b>
-                    </span>
-                    <span className="run-job-facts">
-                      <span className={cx("run-chip", st)}><SiteIcon s={s} />{STATE[st] ?? st}</span>
-                      <span className="mono num">{s.startedAt ? took(s.startedAt, isLive(s) ? undefined : s.finishedAt) : ""}{s.approvals.length ? ` · ${s.approvals.length} to review` : p.total ? ` · ${p.done}/${p.total} steps` : ""}</span>
-                    </span>
-                    <RunBar pct={p.pct} state={st} label={`Progress on ${s.siteName}`} />
-                  </button>
-                );
-              })}
-            </nav>
-            {site && <SiteRun key={site.siteId} taskId={taskId} s={site} onChanged={load} after={after} />}
+          <div className={cx("run-grid", picked && site && "show-logs")}>
+            {picked && site && <nav className="action-stack" aria-label="Run actions">
+              <button onClick={()=>pick()}><Lu.ArrowRight className="flip" size={14}/>All websites</button>
+              {view.sites.map(s => <div key={s.siteId}>
+                <button className="stack-site" aria-pressed={s.siteId===picked && stepIndex<0} onClick={()=>pick(s.siteId)}>
+                  <SiteIcon s={s}/>{s.siteName}
+                </button>
+                {s.siteId === picked && <>
+                  <button aria-pressed={stepIndex<0} onClick={()=>pick(s.siteId)}><Lu.ScrollText size={14}/>All logs</button>
+                  {actions(s).map((step,i)=><button key={i} aria-pressed={stepIndex===i} onClick={()=>pick(s.siteId,i)}>
+                    <span className={"step-marker "+step.status}/>{step.content}
+                  </button>)}
+                </>}
+              </div>)}
+            </nav>}
+            {!picked || !site ? <section className="flow-overview">
+              {view.task.preflight && <details className="flow-checks">
+                <summary>Preflight · {view.task.preflight.status}</summary>
+                {view.task.preflight.checks.map(check => <p key={check.id}><b>{check.label}</b> · {check.detail} {check.fix}</p>)}
+              </details>}
+              <div className="flow-map">
+                <header className="lane-head"><b>Website</b><b>Actions &amp; logs</b></header>
+                {view.sites.map(s => <div className="flow-lane" key={s.siteId}>
+                  <button onClick={() => pick(s.siteId)}><span className={cx("run-chip",look(s))}><SiteIcon s={s}/>{STATE[look(s)]}</span><b>{s.siteName}</b></button>
+                  <div className="lane-actions">
+                  {!actions(s).length && <button onClick={() => pick(s.siteId,0)}>
+                    <small>{s.log.length} log {s.log.length === 1 ? "entry" : "entries"}</small>
+                    <b>Run log <Lu.ArrowRight size={13}/></b>
+                  </button>}
+                  {actions(s).map((step,i) => <button key={i} onClick={() => pick(s.siteId,i)}>
+                    <small className={"flow-state "+step.status}>Step {i+1} · {step.status.replaceAll("_"," ")}</small>
+                    <span>{step.content}</span>
+                  </button>)}
+                  {actions(s).length>0 && <button className="lane-log" onClick={()=>pick(s.siteId)}><Lu.ScrollText size={15}/>All logs</button>}
+                  </div>
+                </div>)}
+                {!view.sites.length && <p>No website runs yet.</p>}
+              </div>
+            </section> : <SiteRun shared={site.steps.length ? undefined : checklist[stepIndex]} initialStep={stepIndex} key={site.siteId} taskId={taskId} s={site} onChanged={load} after={after} />}
           </div>
         )}
       </div>
@@ -187,11 +218,14 @@ export default function RunPage() {
   );
 }
 
-function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; onChanged: () => void; after: (p: Promise<unknown>, ok: string) => Promise<void> }) {
+function SiteRun({ taskId, s, onChanged, after, initialStep, shared }: { shared?: string; initialStep: number; taskId: string; s: RunSite; onChanged: () => void; after: (p: Promise<unknown>, ok: string) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const st = stateOf(s);
+  const [search,setSearch] = useState("");
+  const term = search.trim().toLowerCase();
+  useEffect(() => { setSearch(""); }, [initialStep]);
   const steps: RunStep[] = s.steps.length ? s.steps
-    : [{ content: "Run", status: isLive(s) ? "in_progress" : s.state === "done" ? "completed" : "pending", startedAt: s.startedAt, endedAt: isLive(s) ? undefined : s.finishedAt }];
+    : [{ content: "Run log", status: isLive(s) ? "in_progress" : st === "done" ? "completed" : st === "failed" ? "failed" : st === "skipped" ? "skipped" : "pending", startedAt: s.startedAt, endedAt: isLive(s) ? undefined : s.finishedAt }];
   const answer = async (approvalId: string, approved: boolean, reason?: string) => {
     if (!s.jobId) return;
     setBusy(true);
@@ -199,8 +233,18 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
     catch (e) { toast.error((e as Error).message); }
     finally { setBusy(false); onChanged(); }
   };
-  const chat = s.jobId ? `/?site=${encodeURIComponent(s.siteId)}&job=${encodeURIComponent(s.jobId)}` : "";
-
+  const selected = shared ? undefined : steps[initialStep];
+  const scoped = selected ? logFor(s.log, steps, initialStep) : s.log;
+  const title = s.siteName + " · " + (shared ? shared+" (shared log)" : selected?.content ?? "All logs");
+  const output = [
+    selected?.error || (!selected && s.error),
+    selected?.failedAction,
+    ...scoped.map(formatRunLog)
+  ].filter(Boolean).join("\n");
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(output); toast.success("Logs copied"); }
+    catch { toast.error("Clipboard unavailable. Select the log text to copy it."); }
+  };
   return (
     <section className="run-detail" aria-label={s.siteName}>
       <header className="run-site run-card">
@@ -209,7 +253,10 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
           {s.startedAt && <span className="run-site-time mono num">{clock(s.startedAt)}{s.finishedAt && !isLive(s) ? <> – {clock(s.finishedAt)}</> : null} · {took(s.startedAt, isLive(s) ? undefined : s.finishedAt)}</span>}
         </div>
         <span className="grow" />
-        {chat && <Tip content="Talk to the agent about this run"><a className="btn ghost sm" href={chat}><Lu.MessageCircle size={14} />Open as chat</a></Tip>}
+        <button className="btn ghost sm" disabled={!output} onClick={()=>void copy()}><Lu.Copy size={14}/>Copy logs</button>
+        <button className="btn sm" onClick={()=>openLogChat({site:s.siteId,job:s.jobId ?? "",title,text:output})}>
+          <Lu.MessageCircle size={14}/>Open in chat
+        </button>
         <SiteControls s={s} taskId={taskId} after={after} />
       </header>
 
@@ -253,15 +300,26 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
 
       {s.state === "failed" && s.error && <ErrorNote text={s.error} />}
 
-      {(st !== "todo" && st !== "skipped") && <RunFindings s={s} live={isLive(s)} />}
-
       <section className="run-card run-steps-card" aria-label="Execution steps">
-      <h3 className="run-card-title">Execution steps</h3>
+      {shared && <p className="flow-log-note">This run recorded one shared log for the website.</p>}
+      <div className="flow-log-head"><h3>{shared ?? selected?.content ?? "All logs"} · {scoped.length}</h3>
+        <label className="flow-search"><Lu.ScrollText size={15}/><input type="search" aria-label="Search logs" placeholder="Search logs" value={search} onChange={e => setSearch(e.target.value)}/></label>
+      </div>
       <ol className="run-steps">
-        {steps.map((step, i) => <Step key={`${i}-${step.content}`} step={step} n={i + 1} log={logFor(s.log, steps, i)} ended={!isLive(s) && st !== "review" && st !== "stopped" ? s.finishedAt ?? "" : undefined}
-          open={step.status === "in_progress" || (s.state === "failed" && i === lastStarted(steps))} />)}
+        {steps.map((step,i) => {
+          if (selected && initialStep !== i) return null;
+          const log = logFor(s.log, steps, i);
+          const matchesStep = [shared,step.content,step.error,step.failedAction,step.status].join(" ").toLowerCase().includes(term);
+          const lines = matchesStep ? log : log.filter(l => [l.tool,l.detail,l.text,l.kind].join(" ").toLowerCase().includes(term));
+          if (!matchesStep && !lines.length) return null;
+          return <Step key={initialStep+"-"+i+"-"+step.content} step={step} n={i+1} log={lines} ended={!isLive(s) && st !== "review" && st !== "stopped" ? s.finishedAt ?? "" : undefined}
+            open={true} />;
+        })}
       </ol>
+      <p className="flow-none">No matching steps or logs.</p>
       </section>
+
+      {(st !== "todo" && st !== "skipped") && <RunFindings s={s} live={isLive(s)} />}
 
       <div className="run-bottom">
         <SpeedCard s={s} />
@@ -276,11 +334,6 @@ function SiteRun({ taskId, s, onChanged, after }: { taskId: string; s: RunSite; 
     </section>
   );
 }
-
-const lastStarted = (steps: RunStep[]) => {
-  for (let i = steps.length - 1; i >= 0; i--) if (steps[i].startedAt) return i;
-  return 0;
-};
 
 /** The log lines of step i: from its start to the next step's start (the first step also gets what came before). */
 function logFor(log: RunLogLine[], steps: RunStep[], i: number): RunLogLine[] {
@@ -300,7 +353,7 @@ function Step({ step, n, log, open: openFirst, ended }: { step: RunStep; n: numb
   const errors = log.filter((l) => l.kind === "error" || (l.kind === "tool" && l.ok === false)).length;
   const failed = errors > 0 || st === "failed";
   return (
-    <li className={cx("run-step", st, open && "open")}>
+    <li id={"flow-step-" + (n-1)} className={cx("run-step", st, open && "open")}>
       <button type="button" className="run-step-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="run-step-ico" aria-hidden="true">
           {failed && st !== "in_progress" ? <Lu.CircleAlert size={16} className="run-step-bad" /> : st === "completed" ? <Lu.CircleCheck size={16} /> : st === "in_progress" ? <span className="spin xs" /> : st === "cancelled" || st === "notdone" ? <Lu.Square size={13} /> : <Lu.CircleDashed size={16} />}
@@ -328,7 +381,7 @@ function Step({ step, n, log, open: openFirst, ended }: { step: RunStep; n: numb
 }
 
 function LogLine({ l }: { l: RunLogLine }) {
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(true);
   const t = <time className="run-log-t num">{clock(l.ts)}</time>;
   if (l.kind === "tool") return (
     <div className={cx("run-log-line", l.running ? "is-running" : l.ok === false ? "is-bad" : "is-ok")}>
@@ -368,7 +421,7 @@ function SiteControls({ s, taskId, after }: { s: RunSite; taskId: string; after:
     return <button type="button" className="btn primary sm" onClick={() => void after(api.startTask(taskId, one), `Retrying ${s.siteName}`)}><Lu.RefreshCw size={14} />Retry</button>;
   if (st === "done")
     return <button type="button" className="btn sm" onClick={() => void after(api.startTask(taskId, { ...one, again: true }), `Running ${s.siteName} again`)}><Lu.RefreshCw size={14} />Run again</button>;
-  if (st === "todo")
+  if (st === "todo" || st === "skipped")
     return <button type="button" className="btn primary sm" onClick={() => void after(api.startTask(taskId, one), `Starting ${s.siteName}`)}><Lu.CirclePlay size={14} />Start</button>;
   return null;
 }
@@ -379,7 +432,7 @@ function RunControls({ view, taskId, after }: { view: RunView; taskId: string; a
   const live = ids((s) => { const st = stateOf(s); return st === "running" || st === "queued" || st === "review"; });
   const paused = ids((s) => stateOf(s) === "stopped");
   const failed = ids((s) => stateOf(s) === "failed");
-  const todo = ids((s) => stateOf(s) === "todo");
+  const todo = ids((s) => stateOf(s) === "todo" || stateOf(s) === "skipped");
   const finished = !live.length && !paused.length && !todo.length;
   return <>
     {live.length > 0 && <button type="button" className="btn" onClick={async () => {

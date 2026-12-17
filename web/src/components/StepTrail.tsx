@@ -78,19 +78,61 @@ export function stepTarget(it: ToolItem): string {
   if (t === "request_sign_in") return cut(i.reason, 80);
   if (t === "create_website") return cut(i.name, 60);
   if (it.ui?.url && t.startsWith("browser_")) return host(it.ui.url);
+  // Livecraft's own tools: the address, command, page or file they were given.
+  for (const k of ["url", "command", "pageUrl", "path", "query", "target", "selector", "title", "skill", "name"]) if (typeof i[k] === "string" && i[k]) return k === "url" || k === "pageUrl" ? host(i[k]) : cut(i[k], 70);
+  if (typeof i.postId === "number" || typeof i.post === "number") return `post ${i.postId ?? i.post}`;
   return "";
 }
 
-/** "Opened page, clicked, captured page in 3 steps" (or, while working, what it does now). */
+/** The agent's own words for why it ran this step ("Find how the composer sends side questions"), when it gave them. */
+export function stepReason(it: ToolItem): string {
+  const i = it.input ?? {};
+  const why = i.reason ?? i.description ?? i.intent;
+  return typeof why === "string" ? cut(why, 110) : "";
+}
+
+/** "4s", "1m 05s", "1h 02m". */
+export function span(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+}
+const ms = (t?: string) => (t ? Date.parse(t) : NaN);
+/** How long a step took, or has been running. */
+export function stepTime(it: ToolItem, now = Date.now()): number | null {
+  const a = ms(it.at);
+  if (!Number.isFinite(a)) return null;
+  const b = it.state === "running" ? now : ms(it.endAt);
+  return Number.isFinite(b) ? b - a : null;
+}
+/** From the group's first step starting to its last step ending (or now, while one runs). */
+export function groupTime(items: ToolItem[], now = Date.now()): number | null {
+  const a = ms(items[0]?.at);
+  if (!Number.isFinite(a)) return null;
+  const ends = items.map((i) => (i.state === "running" ? now : ms(i.endAt))).filter(Number.isFinite);
+  return ends.length ? Math.max(...ends) - a : null;
+}
+/** Re-render every second while something runs, so the times count up. */
+function useNow(live: boolean) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { if (!live) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [live]);
+  return now;
+}
+
+/**
+ * "Opened page, clicked, captured page in 3 steps"; while working, the same in the present
+ * ("Clicking, waiting, finding in 4 steps"), the newest verb first.
+ */
 export function trailSummary(items: ToolItem[]): string {
-  const running = items.find((i) => i.state === "running");
-  const done = items.filter((i) => i.state !== "running");
-  const verbs: string[] = [];
-  for (const it of done) { const w = WORDS[baseTool(it.tool)]?.[2] ?? stepDone(it.tool).replace(/^\w/, (c) => c.toLowerCase()); if (verbs[verbs.length - 1] !== w) verbs.push(w); }
-  const uniq = [...new Set(verbs)];
+  const running = items.some((i) => i.state === "running");
+  const word = (it: ToolItem) => running
+    ? stepDoing(it.tool).split(" ")[0].toLowerCase()
+    : WORDS[baseTool(it.tool)]?.[2] ?? stepDone(it.tool).replace(/^\w/, (c) => c.toLowerCase());
+  const ordered = running ? [...items].reverse() : items;
+  const uniq = [...new Set(ordered.map(word))];
   const said = (uniq.length > 3 ? `${uniq.slice(0, 3).join(", ")} and more` : uniq.join(", ")).replace(/^\w/, (c) => c.toUpperCase());
-  if (running) return `${stepDoing(running.tool)}…${done.length ? ` · ${done.length} done` : ""}`;
-  return `${said} in ${done.length} ${done.length === 1 ? "step" : "steps"}`;
+  return `${said} in ${items.length} ${items.length === 1 ? "step" : "steps"}`;
 }
 
 function useShot(id?: string, load = true) {
@@ -104,26 +146,31 @@ function Mini({ id }: { id: string }) {
   return src ? <img className="trail-mini" src={src} alt="" /> : <span className="trail-mini ph" />;
 }
 
-function Step({ it, n }: { it: ToolItem; n: number }) {
+function Step({ it, n, now }: { it: ToolItem; n: number; now: number }) {
   const [open, setOpen] = useState(false);
   const shotId = it.ui?.screenshotId ? String(it.ui.screenshotId) : undefined;
   const big = useShot(shotId, open);
   const target = stepTarget(it);
   const agent = agentOf(it.tool);
   const label = it.state === "running" ? stepDoing(it.tool) : stepDone(it.tool);
+  const why = stepReason(it);
+  const took = stepTime(it, now);
   return (
     <li className={`trail-step ${it.state}`}>
       <button type="button" className="trail-row" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="trail-ico" aria-hidden>{it.state === "running" ? <span className="spin" /> : it.state === "failed" ? <Icon.Close size={11} /> : <span className="trail-n num">{n}</span>}</span>
-        <span className="trail-label">{label}</span>
-        {target && <span className="trail-target">{target}</span>}
+        <span className="trail-label">{why ? why.replace(/^\w/, (c) => c.toUpperCase()) : label}</span>
+        {target && <span className="trail-target">{why ? `${label.toLowerCase()} · ${target}` : target}</span>}
+        {!target && why && <span className="trail-target">{label.toLowerCase()}</span>}
         {agent && <span className="trail-agent">{agent}</span>}
         {it.state === "failed" && <span className="trail-sr">failed</span>}
         {shotId && !open && <Mini id={shotId} />}
+        {took !== null && <span className="trail-time num">{span(took)}</span>}
         <Icon.ChevronRight size={12} className={`trail-chev ${open ? "open" : ""}`} />
       </button>
       {open && (
         <div className="trail-detail">
+          <div className="trail-meta">{baseTool(it.tool)}{took !== null ? ` · ${it.state === "running" ? "running for" : "took"} ${span(took)}` : ""}{it.at ? ` · started ${new Date(it.at).toLocaleTimeString()}` : ""}</div>
           {shotId && (big ? <a href={big} target="_blank" rel="noreferrer"><img className="trail-shot" src={big} alt={`What the agent saw after: ${label}`} /></a> : <div className="trail-shot ph" />)}
           {it.ui?.url && <div className="trail-url mono">{String(it.ui.url)}</div>}
           {it.state === "failed" && it.error && <div className="trail-err">{it.error}</div>}
@@ -137,8 +184,12 @@ function Step({ it, n }: { it: ToolItem; n: number }) {
 
 /** The collapsed line plus, when open, every step. */
 export function StepTrail({ items, onBrowser }: { items: ToolItem[]; onBrowser?: () => void }) {
-  const [open, setOpen] = useState(false);
   const running = items.some((i) => i.state === "running");
+  // Open while the agent works in it (the person sees each action as it happens), closed once done - unless they chose.
+  const [chosen, setOpen] = useState<boolean | null>(null);
+  const open = chosen ?? running;
+  const now = useNow(running);
+  const total = groupTime(items, now);
   const failed = items.filter((i) => i.state === "failed").length;
   const lastShot = [...items].reverse().find((i) => i.ui?.screenshotId)?.ui?.screenshotId;
   const browser = items.some((i) => baseTool(i.tool).startsWith("browser_"));
@@ -149,6 +200,7 @@ export function StepTrail({ items, onBrowser }: { items: ToolItem[]; onBrowser?:
         <button type="button" className="trail-line" onClick={() => setOpen(!open)} aria-expanded={open}>
           <span className="trail-text">{running ? <span className="shimmer">{trailSummary(items)}</span> : trailSummary(items)}</span>
           {failed > 0 && <span className="trail-fail">· {failed} failed</span>}
+          {total !== null && <span className="trail-total num">{span(total)}</span>}
           <Icon.ChevronRight size={13} className={`trail-chev ${open ? "open" : ""}`} />
         </button>
         {!open && lastShot && <button type="button" className="trail-peek" onClick={() => setOpen(true)} aria-label="Show the steps"><Mini id={String(lastShot)} /></button>}
@@ -158,7 +210,7 @@ export function StepTrail({ items, onBrowser }: { items: ToolItem[]; onBrowser?:
       </div>
       {open && (
         <ol className="trail-list">
-          {items.map((it, i) => <Step key={it.seq} it={it} n={i + 1} />)}
+          {items.map((it, i) => <Step key={it.seq} it={it} n={i + 1} now={now} />)}
           <li className="trail-foot"><button type="button" className="trail-collapse" onClick={() => setOpen(false)}>Collapse</button></li>
         </ol>
       )}

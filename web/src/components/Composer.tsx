@@ -56,6 +56,7 @@ export function Composer({ disabled, placeholder, model, context, draft, externa
   const [addOpen, setAddOpen] = useState(false);
   const plus = useRef<HTMLButtonElement>(null);
   const [sending, setSending] = useState(false);
+  const [busyMode, setBusyMode] = useState<"queue" | "ask">("queue");
   const ta = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const docPicker = useRef<HTMLInputElement | null>(null);
@@ -123,7 +124,7 @@ export function Composer({ disabled, placeholder, model, context, draft, externa
 
   const ready = files.filter((f) => f.state === "ready");
   const uploading = files.some((f) => f.state === "uploading");
-  const asking = !!onAsk;
+  const asking = !!onAsk && busyMode === "ask";
   const canSend = !listening && !disabled && !sending && !uploading && (asking ? text.trim().length > 0 : (text.trim().length > 0 || ready.length > 0 || !!canSendExtra));
 
   async function submit() {
@@ -225,9 +226,15 @@ export function Composer({ disabled, placeholder, model, context, draft, externa
               disabled={disabled || sending} onClick={() => void toggleMic()}><Icon.Mic size={18} /></button>
           )))}
           {onStop && <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="Pause work" title={stopping ? "Pausing…" : "Pause work and keep progress"}>{stopping ? <span className="spin" /> : <Icon.Stop size={22} />}</button>}
-          {(!onStop || text.trim()) && (
+          {onAsk && (text.trim() || ready.length > 0) && (
+            <div className="c-busy-mode" role="radiogroup" aria-label="While working">
+              <button type="button" role="radio" aria-checked={busyMode === "queue"} className={busyMode === "queue" ? "on" : ""} onClick={() => setBusyMode("queue")} title="Queue to run next">Queue</button>
+              <button type="button" role="radio" aria-checked={busyMode === "ask"} className={busyMode === "ask" ? "on" : ""} onClick={() => setBusyMode("ask")} title="Immediate side answer without interrupting">Ask now</button>
+            </div>
+          )}
+          {(!onStop || text.trim() || ready.length > 0) && (
             <button type="button" className="send" onClick={() => void submit()} disabled={!canSend}
-              aria-label={asking ? "Ask on the side" : "Send"} title={asking ? "Ask without stopping the work" : "Send (Enter)"}><Icon.Send size={18} /></button>
+              aria-label={asking ? "Ask now" : onAsk ? "Queue message" : "Send"} title={asking ? "Immediate response on the side" : onAsk ? "Queue to run next (Enter)" : "Send (Enter)"}><Icon.Send size={18} /></button>
           )}
         </div>
       </div>

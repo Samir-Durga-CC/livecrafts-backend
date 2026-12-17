@@ -205,6 +205,62 @@
 .bp-ann-bar .ghost-icon:hover { color: #fff; background: rgb(255 255 255 / .1); }
 .pv2-host-inline { font-size: 11.5px; color: var(--fg-3); white-space: nowrap; flex: none; }
 
+/* connection-break blur overlay with Livecraft logo + three-dot loader */
+.bp-reconnect-overlay {
+  position: absolute; inset: 0; z-index: 8;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.bp-reconnect-card {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 22px 28px; border-radius: var(--r-xl);
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-pop);
+}
+.bp-reconnect-logo { display: grid; place-items: center; width: 34px; height: 34px; }
+.bp-reconnect-logo svg { width: 28px; height: 28px; }
+.bp-dots { display: inline-flex; align-items: center; gap: 6px; }
+.bp-dots span {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--primary);
+  animation: bp-dot-pulse 1.2s infinite ease-in-out both;
+}
+.bp-dots span:nth-child(2) { animation-delay: 0.2s; }
+.bp-dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes bp-dot-pulse {
+  0%, 80%, 100% { opacity: 0.28; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1.1); }
+}
+.bp-reconnect-text { font-size: 13px; font-weight: 500; color: var(--fg-2); }
+
+/* visible browser control bar & queued messages strip in chat */
+.chat-browser-bar {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin-bottom: 6px;
+  border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line);
+  font-size: 12px; color: var(--fg-2);
+}
+.chat-browser-bar .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-browser-bar .bp-live-dot.warn { background: var(--warning); box-shadow: none; }
+.chat-queue-bar { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.chat-queue-item {
+  display: flex; align-items: center; gap: 8px; padding: 5px 8px;
+  border-radius: var(--r-md); background: var(--inset); border: 1px solid var(--line); font-size: 12px;
+}
+.chat-queue-badge {
+  flex: none; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: var(--primary-soft); color: var(--primary);
+}
+.chat-queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.c-busy-mode {
+  display: inline-flex; align-items: center; padding: 2px; border-radius: 999px;
+  background: var(--inset); border: 1px solid var(--line); gap: 2px;
+}
+.c-busy-mode button {
+  height: 22px; padding: 0 8px; border: 0; border-radius: 999px; background: none;
+  color: var(--fg-3); font-size: 11px; font-weight: 550; cursor: pointer;
+}
+.c-busy-mode button.on { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+
 /* in the chat: "Watch it work in the browser" */
 .act-watch { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; margin: 2px 0 0 2px; }
 .pillbtn .live-dot { margin-left: 2px; }

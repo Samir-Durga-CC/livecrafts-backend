@@ -173,7 +173,8 @@ export function referenceTools(o: { styles?: HouseStyles; connectedUrls?: () => 
           if (p === "clone" && !styles.mayClone(url, o.connectedUrls?.() ?? [])) {
             p = "style";
             note = `${hostOf(url)} is not one of the team's domains, so this is the style only (no text or images to copy). If the team owns it, ` +
-              "someone adds the domain in AI → Our domains; then study it again with purpose clone.";
+              "someone adds the domain in AI → Our domains; then study it again with purpose clone. If the person explicitly asked to CLONE this page, " +
+              "stop studying and call clone_reference_page now (clone skill): it makes a private draft, and you remind them to use their own text and images before it goes live.";
           }
           const profile = await study(url, p);
           return { ...forModel(profile), purpose: p, ...(note ? { note } : {}), houseStyleRules: styleRules([profile], profile.title || hostOf(url) || "Reference") };
