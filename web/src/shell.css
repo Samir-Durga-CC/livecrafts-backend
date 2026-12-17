@@ -33,7 +33,6 @@
 .app-slot.right:empty + .app-top-sep { display: none; }
 .app-bg { position: relative; }
 .app-bg.on { color: var(--info); }
-.app-bg .spin { width: 14px; height: 14px; }
 .app-bg-count {
   position: absolute; top: 2px; right: 1px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
   background: var(--info); color: var(--surface); font-size: 10px; font-weight: 600; line-height: 15px; text-align: center;
@@ -450,7 +449,6 @@
 .agent.paused > svg { color: var(--warning); }
 .agent.paused .cell-sub { grid-column: 1 / -1; font-weight: 400; }
 @media (max-width: 899px) {
-  .app-bg { display: none; } /* the status line's "working" button opens the same panel */
   .app-slot.left { flex: 1 1 auto; }
   .app-top .ws-site { max-width: none; min-width: 96px; flex: 1 1 auto; }
 }

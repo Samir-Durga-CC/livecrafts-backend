@@ -56,6 +56,19 @@ try {
   const [a, b] = await Promise.all([ensureSteelSession("a"), ensureSteelSession("b")]);
   assert.ok(a && b && a.id === b.id);
   assert.equal(creates, 3);
+  // The page-check path must recover even when the previous session URL is stale.
+  const { getSteelSession, releaseSteelSession } = await import("../src/steel.js");
+  const { screenshotPage, closeBrowser } = await import("../src/browser.js");
+  process.env.LC_DISABLE_LOCAL_BROWSER = "1";
+  const stale = getSteelSession("shared-browser")!;
+  stale.wsUrl = base.replace("http:", "ws:") + "/stale";
+  const shot = await screenshotPage(base, { url: base + "/" });
+  assert.ok(shot.screenshotId);
+  assert.equal(creates, 4);
+  await closeBrowser();
+  await releaseSteelSession("a");
+  await releaseSteelSession("b");
+  console.log("PASS page screenshot after rejected stale CDP endpoint");
   console.log("PASS Steel 502 recovery, signed CDP browser navigation, preview URL and frames, concurrent session startup");
 } finally {
   await context.close();

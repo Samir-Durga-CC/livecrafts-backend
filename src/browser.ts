@@ -50,11 +50,21 @@ let steelFrom: ReturnType<typeof steelConfig> | null = null;
 async function viaSteel(): Promise<Browser | null> {
   const cfg = steelConfig();
   if (!cfg.configured) return null;
-  const st = await ensureSteelSession(STEEL_SHARED, { width: 1280, height: 800, timeoutMs: 6 * 60 * 60_000 });
-  if (!st) return null;
-  steelFrom = cfg;
-  try { return await chromium.connectOverCDP(st.wsUrl, { timeout: 20_000 }); }
-  catch (e) { await releaseSteelSession(STEEL_SHARED, cfg); steelFrom = null; throw e; }
+  // Page checks connect independently of the MCP relay. A cached Steel URL can outlive
+  // Chromium, so resolve the session again before retrying. Never replay a page action.
+  for (const timeout of [8_000, 12_000]) {
+    const st = await ensureSteelSession(STEEL_SHARED, { width: 1280, height: 800, timeoutMs: 6 * 60 * 60_000 });
+    if (!st) return null;
+    try {
+      const browser = await chromium.connectOverCDP(st.wsUrl, { timeout });
+      steelFrom = cfg;
+      return browser;
+    } catch (error) {
+      if (getSteelSession(STEEL_SHARED) === st) await releaseSteelSession(STEEL_SHARED, cfg);
+      if (/response: (401|403)/.test(String(error))) throw new Error("Steel refused the browser connection. Check the API key in Browser settings.");
+    }
+  }
+  throw new Error("Steel could not connect to Chromium after two attempts. Check the Steel service and retry the page check.");
 }
 
 async function launch(): Promise<Browser> {
@@ -75,7 +85,8 @@ async function launch(): Promise<Browser> {
   let last: unknown;
   for (const t of tries) { try { return await t(); } catch (e) { last = e; } }
   // No browser on this machine: a configured Steel Browser is the browser (one shared session, a context per chat).
-  try { const b = await viaSteel(); if (b) return b; } catch (e) { last = e; }
+  try { const b = await viaSteel(); if (b) return b; }
+  catch (e) { throw new NoLocalBrowserError(`Steel: ${(e as Error).message.split("\n")[0]}`); }
   // Printed to stdout on purpose: on Hostinger the runtime log is the only place this is visible from outside.
   console.log(`[browser pid ${process.pid}] no local browser (${String((last as Error)?.message ?? last).split("\n")[0].slice(0, 160)}); connector connected=${connector.connected()} hasBrowser=${connector.hasBrowser()}`);
   throw new NoLocalBrowserError(String((last as Error)?.message ?? last).split("\n")[0]);

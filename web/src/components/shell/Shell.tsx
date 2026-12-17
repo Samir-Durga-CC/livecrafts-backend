@@ -96,6 +96,8 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
 
   if (shell.signIn !== null) return <><SignIn reason={shell.signIn || undefined} /><UiRoot /></>;
 
+  const running = shell.background.jobs.filter(busy).length + shell.background.speedRuns.length;
+  const asking = shell.background.jobs.filter((j) => j.status === "waiting_approval").length;
   const sideShown = wide && !shell.focus && !rail;
   const openNote = (url?: string, section?: Parameters<typeof markRead>[0]) => { if (section) markRead(section); if (url) navigate(url); };
 
@@ -116,6 +118,13 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
           <span className="grow" />
           <div className="app-slot right" ref={shell.setRightSlot} />
           <span className="app-top-sep" aria-hidden="true" />
+          <Tip content={running ? `${running} running in the background` : "Background work"}>
+            <button type="button" className={cx("icon-btn app-bg", (running > 0 || asking > 0) && "on")} onClick={shell.openBackground}
+              aria-label={`Background work${running ? `, ${running} running` : ""}${asking ? `, ${asking} need you` : ""}`}>
+              <Icon.Logs size={17} />
+              {(running > 0 || asking > 0) && <span className={cx("app-bg-count num", asking > 0 && "ask")}>{running + asking}</span>}
+            </button>
+          </Tip>
           <NotificationBell onOpen={openNote} />
         </header>
         <main className="app-main" id="main">{children}</main>

@@ -150,7 +150,9 @@ function normalizeWsUrl(apiUrl: string, rawWs: string | undefined, sessionId: st
     const u = new URL(rawWs);
     if (u.hostname === "0.0.0.0" || u.hostname === "127.0.0.1" || u.hostname === "localhost") {
       u.hostname = base.hostname;
-      if (!u.port && base.port) u.port = base.port;
+      // A public TLS gateway terminates on its own port, not Chromium's internal port.
+      if (base.protocol === "https:") { u.protocol = wsProto; u.port = base.port; }
+      else if (!u.port && base.port) u.port = base.port;
     }
     if (apiKey && !u.searchParams.has("apiKey")) u.searchParams.set("apiKey", apiKey);
     return u.href;

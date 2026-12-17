@@ -41,7 +41,7 @@ process.env.STEEL_API_KEY = "k";
   const b = await steel.ensureSteelSession("job_chat_1", { width: 390, height: 844 });
   ok(a && b && a.id === b.id, "a chat joins the live session instead of starting a second browser");
   ok(calls.filter((c) => c.method === "POST" && c.url.endsWith("/v1/sessions")).length === 1, "only one session was ever created");
-  ok(a!.wsUrl.includes("steel-production.example.up.railway.app"), "the 0.0.0.0 address is swapped for the Steel host");
+  ok(new URL(a!.wsUrl).origin === "wss://steel-production.example.up.railway.app", "the 0.0.0.0 address is swapped for the Steel host");
   await steel.releaseSteelSession("job_chat_1");
   ok(live.length === 1 && live[0].id === a!.id, "a chat that ends does not close the browser others use");
   // the other server process made it: this one joins it
