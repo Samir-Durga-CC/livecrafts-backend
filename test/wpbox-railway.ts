@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 process.env.LC_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "lc-wpboxrw-"));
 for (const k of ["LC_RAILWAY_TOKEN", "LC_RAILWAY_TOKEN_KIND", "LC_RAILWAY_ENVIRONMENT_ID"]) delete process.env[k];
 const { wordpressTemplate, WP_CORE_VERSION, WP_SITE_PORT } = await import("../src/wpbox/railwayRecipe.js");
-const { startSandboxSite, sandboxWordPressFor, isSandboxWordPressSite, WP_SANDBOX_NOTE, withSandboxSiteUrl, chatModelFor, sandboxEngineModel, sandboxWordPressAvailable, newSandboxWordPressSite } = await import("../src/wpbox/sandboxSite.js");
+const { startSandboxSite, sandboxWordPressFor, isSandboxWordPressSite, WP_SANDBOX_NOTE, withSandboxSiteUrl, chatModelFor, sandboxEngineModel, sandboxWordPressAvailable, newSandboxWordPressSite, newWebsiteInSandbox } = await import("../src/wpbox/sandboxSite.js");
 const { registerWpSite } = await import("../src/wpbox/register.js");
 const { RailwaySandboxes, SHELL_TEMPLATE, templateKey, RUN_AS_LC } = await import("../src/shellSandbox/index.js");
 const { sandboxOpenCodeHost } = await import("../src/opencode/sandboxHost.js");
@@ -291,6 +291,7 @@ console.log("\n6f) which chats run in the sandbox, on which model");
   assert.throws(() => chatModelFor(made, "gpt-5.5"), /sandboxes are not set up on this server/); ok("without the server's public address: a plain message instead of a broken chat");
   secrets.setShellSandboxSettings({ publicUrl: "https://livecrafts-staging.example.test" });
   assert.equal(sandboxWordPressAvailable(), true); assert.equal(chatModelFor(made, "gpt-5.5"), "opencode:openai/gpt-5.5"); ok("set up: a sandbox WordPress site always runs as the sandbox coding agent");
+  assert.ok(newWebsiteInSandbox("gpt-5.5") && newWebsiteInSandbox("claudecli:sonnet") && newWebsiteInSandbox("claudecode:opus")); ok("a new-website chat gets a sandbox website on an API model and on a Claude Code model (Claude CLI · sonnet)");
   assert.throws(() => chatModelFor(made, "google:gemini-3.5-flash"), /cannot run there\. Pick an OpenAI, Anthropic/); ok("a model the sandbox cannot run: says which ones can");
 }
 

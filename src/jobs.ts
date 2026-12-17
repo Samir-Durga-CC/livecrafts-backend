@@ -36,7 +36,7 @@ import { parseOpenCodeModel } from "./opencode/config.js";
 import { sandboxOpenCodeConfig, sandboxOpenCodeHost } from "./opencode/sandboxHost.js";
 import { signSandboxPass } from "./opencode/sandboxAuth.js";
 import { SANDBOX_PATHS, shellSandboxProvider } from "./shellSandbox/index.js";
-import { chatModelFor, claudeCodeModelFor, NO_WEBSITE_YET_NOTE, newSandboxWordPressSite, siteNameFromPrompt, sandboxEngineModel, sandboxWordPressAvailable, sandboxWordPressFor, withSandboxSiteUrl, WP_SANDBOX_NOTE } from "./wpbox/sandboxSite.js";
+import { chatModelFor, claudeCodeModelFor, newWebsiteInSandbox, NO_WEBSITE_YET_NOTE, newSandboxWordPressSite, siteNameFromPrompt, sandboxEngineModel, sandboxWordPressAvailable, sandboxWordPressFor, withSandboxSiteUrl, WP_SANDBOX_NOTE } from "./wpbox/sandboxSite.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
 import { wpAdmin } from "./wpadmin.js";
 import { cleanPlan, healthLines } from "./workspace.js";
@@ -891,7 +891,7 @@ export class JobRunner {
     const job = this.mustGet(jobId);
     this.live.set(jobId, job);
     // A "New website" chat gets a WordPress of its own in the sandbox, when sandboxes are set up here (src/wpbox/).
-    if (!job.siteId && !this.openCodeHost && sandboxWordPressAvailable() && sandboxEngineModel(job.model || secrets.defaultModel())) {
+    if (!job.siteId && !this.openCodeHost && newWebsiteInSandbox(job.model || secrets.defaultModel())) {
       // Its own website, named after the ask. With Claude Code the agent makes it itself (create_website) when the request
       // needs one: the site is only reserved here, and its box comes up without WordPress.
       const agentMakesIt = !!claudeCodeModelFor(job.model || secrets.defaultModel());

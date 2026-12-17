@@ -195,6 +195,15 @@ export function claudeCodeModelFor(spec: string): string | null {
   return `claudecode:${m ? m[1] : s.claudeModel || "sonnet"}`;
 }
 
+/**
+ * Does a chat with no website get one in the sandbox? When sandboxes are set up and the chat's model can run there:
+ * as OpenCode (OpenAI, Anthropic... API models) or as Claude Code (claudecli:*, or any model when Claude Code is the
+ * sandbox agent here).
+ */
+export function newWebsiteInSandbox(model: string): boolean {
+  return sandboxWordPressAvailable() && !!(sandboxEngineModel(model) || claudeCodeModelFor(model));
+}
+
 export function sandboxEngineModel(spec: string): string | null {
   if (spec.startsWith("opencode:")) return spec;
   const m = parseModelSpec(spec);
