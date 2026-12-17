@@ -32,10 +32,10 @@ export async function handleSiteRouterLookup(req: http.IncomingMessage, res: htt
   const id = decodeURIComponent(url.pathname.slice(SITE_ROUTER_PREFIX.length)).replace(/\/+$/, "");
   const site = /^[\w-]+$/.test(id) ? sites.get(id) : undefined;
   if (!site || !isSandboxWordPressSite(site)) return send(404, { error: "No such website." });
-  // Reserved for a chat whose agent has not made it yet: nothing to wake.
-  if (site.build?.pending) return send(404, { error: "This website is not made yet." });
-
   const now = siteBoxRoute(site.id);
+  // Reserved for a chat whose agent has not made it yet: nothing to wake. (While it is being made, its box already
+  // answers: the server's own registration comes through this address.)
+  if (site.build?.pending && now.state !== "ready") return send(404, { error: "This website is not made yet." });
   if (now.state === "ready") return send(200, { url: now.url });
   if (now.state === "off") {
     const provider = shellSandboxProvider();
