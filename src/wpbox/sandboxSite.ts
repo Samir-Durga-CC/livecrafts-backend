@@ -152,6 +152,19 @@ export function sandboxWordPressAvailable(): boolean {
 }
 
 /** The chat's model as the sandbox coding agent runs it ("gpt-5.5" -> "opencode:openai/gpt-5.5"); null if it cannot. */
+/**
+ * "claudecode:<model>" when this chat runs Claude Code in the site's sandbox: the person picked a Claude Code model
+ * (claudecli:opus), or Claude Code is the sandbox agent on this server (then the picked Claude model, else the setting's).
+ */
+export function claudeCodeModelFor(spec: string): string | null {
+  if (spec.startsWith("claudecode:")) return spec;
+  if (spec.startsWith("claudecli:")) return `claudecode:${spec.slice("claudecli:".length) || "sonnet"}`;
+  const s = secrets.shellSandboxSettings();
+  if (s.sandboxAgent !== "claude-code") return null;
+  const m = /^anthropic:(claude-[\w.-]+)$/.exec(spec);
+  return `claudecode:${m ? m[1] : s.claudeModel || "sonnet"}`;
+}
+
 export function sandboxEngineModel(spec: string): string | null {
   if (spec.startsWith("opencode:")) return spec;
   const m = parseModelSpec(spec);
@@ -165,6 +178,9 @@ export function sandboxEngineModel(spec: string): string | null {
 export function chatModelFor(site: Site, spec: string): string {
   if (!isSandboxWordPressSite(site)) return spec;
   if (!sandboxWordPressAvailable()) throw new Error("This website's WordPress runs in a sandbox, but sandboxes are not set up on this server: save a Railway token, environment and this server's public https address (PUT /integrations/shell-sandbox).");
+  // Claude Code in the sandbox: when it is the sandbox agent, or when the person picked a Claude Code model.
+  const cc = claudeCodeModelFor(spec);
+  if (cc) return cc;
   const oc = sandboxEngineModel(spec);
   if (!oc) throw new Error(`This website's WordPress runs in a sandbox, and the model "${spec}" cannot run there. Pick an OpenAI, Anthropic, OpenRouter or Groq model.`);
   return oc;

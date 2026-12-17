@@ -1,0 +1,166 @@
+/**
+ * Claude Code as the agent in a site's sandbox (src/claudecode/sandboxClaude.ts, docker/claudebox/bridge.mjs). No
+ * Railway, no real Claude: a fake sandbox host whose "box" is this machine, the real bridge, and a fake `claude` that
+ * prints stream-json the way Claude Code does.
+ *   node --import tsx test/claude-sandbox.ts
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import assert from "node:assert/strict";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lc-claude-"));
+process.env.LC_DATA_DIR = tmp;
+process.env.LC_SITE_BOX_IDLE_MS = "60000";
+
+// A fake Claude Code: reads the prompt on stdin, then talks like `claude -p --output-format stream-json`.
+const fake = path.join(tmp, "claude");
+const fakeJs = path.join(tmp, "claude.mjs");
+fs.writeFileSync(fakeJs, `
+let prompt = ""; process.stdin.on("data", (d) => prompt += d); process.stdin.on("end", async () => {
+  const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (prompt.includes("SLOW")) { out({ type: "system", subtype: "init" }); await wait(60000); }
+  out({ type: "system", subtype: "init", session_id: "s1" });
+  out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Looking " } } });
+  out({ type: "assistant", message: { id: "m1", model: "claude-sonnet-5-5", usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 50 }, content: [
+    { type: "tool_use", id: "t1", name: "TodoWrite", input: { todos: [{ content: "Open the site", status: "in_progress" }, { content: "Check the header", status: "pending" }] } },
+    { type: "tool_use", id: "t2", name: "mcp__steel__browser_navigate", input: { url: "https://example.test/" } },
+  ] } });
+  await wait(30);
+  out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t2", content: [{ type: "text", text: "Page loaded" }] }] } });
+  out({ type: "assistant", message: { id: "m2", usage: { input_tokens: 10, output_tokens: 5 }, content: [
+    { type: "tool_use", id: "t3", name: "mcp__livecraft__make_change", input: { x: 1 } },
+    { type: "tool_use", id: "t4", name: "Task", input: { description: "Check mobile" } },
+  ] } });
+  out({ type: "assistant", parent_tool_use_id: "t4", message: { id: "m3", content: [{ type: "tool_use", id: "t5", name: "Bash", input: { command: "ls" } }] } });
+  out({ type: "user", parent_tool_use_id: "t4", message: { content: [{ type: "tool_result", tool_use_id: "t5", content: "boom", is_error: true }] } });
+  out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t3", content: "ok" }, { type: "tool_result", tool_use_id: "t4", content: "done" }] } });
+  process.stderr.write("a warning\\n");
+  out({ type: "result", subtype: "success", is_error: false, result: "The header is fixed.", session_id: "s1" });
+});
+`);
+fs.writeFileSync(fake, `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`, { mode: 0o755 });
+process.env.LC_CLAUDE_BIN = fake;
+
+const { claudeEventMapper, claudeInvocation, claudeMcpConfig, claudeCodeSystem, runClaudeCodeInSandbox } = await import("../src/claudecode/sandboxClaude.js");
+const { claudeCodeModelFor } = await import("../src/wpbox/sandboxSite.js");
+const { secrets } = await import("../src/secrets.js");
+const { siteBox } = await import("../src/opencode/sandboxHost.js");
+
+let passed = 0;
+const ok = (n: string) => { passed++; console.log("  ✓ " + n); };
+
+console.log("\n1) which chats run Claude Code");
+{
+  assert.equal(claudeCodeModelFor("claudecli:opus"), "claudecode:opus"); ok("a Claude Code model picked by the person: Claude Code in the sandbox");
+  assert.equal(claudeCodeModelFor("gpt-5.5"), null); ok("by default other models stay on OpenCode");
+  secrets.setShellSandboxSettings({ sandboxAgent: "claude-code" });
+  assert.equal(claudeCodeModelFor("gpt-5.5"), "claudecode:sonnet");
+  assert.equal(claudeCodeModelFor("anthropic:claude-opus-5-5"), "claudecode:claude-opus-5-5"); ok("Claude Code as the sandbox agent: every model, a Claude one kept");
+  secrets.setShellSandboxSettings({ sandboxAgent: undefined });
+}
+
+console.log("\n2) sign-in: subscription for testing, API key through the relay otherwise");
+{
+  const sub = claudeInvocation({ model: "sonnet", system: "S", mcpFile: "/m.json", publicUrl: "https://lc.test/", pass: "PASS", oauthToken: "TOKEN" });
+  assert.equal(sub.env.CLAUDE_CODE_OAUTH_TOKEN, "TOKEN"); assert.equal(sub.env.ANTHROPIC_API_KEY, undefined);
+  ok("with a subscription token: Claude Code signs in with it");
+  const api = claudeInvocation({ model: "sonnet", system: "S", mcpFile: "/m.json", publicUrl: "https://lc.test/", pass: "PASS" });
+  assert.equal(api.env.ANTHROPIC_BASE_URL, "https://lc.test/sandbox/llm/anthropic"); assert.equal(api.env.ANTHROPIC_API_KEY, "PASS"); assert.equal(api.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+  ok("without one: the backend's key through the relay; the sandbox only holds its chat pass");
+  assert.ok(api.args.includes("--append-system-prompt") && !api.args.includes("--system-prompt")); ok("our prompt is appended (Claude Code keeps its own)");
+  const mcp = claudeMcpConfig({ publicUrl: "https://lc.test", siteId: "site_1", jobId: "job_1", pass: "PASS" });
+  assert.match(mcp.mcpServers.steel.args.join(" "), /wss:\/\/lc\.test\/sandbox\/cdp\?token=PASS/); assert.equal(mcp.mcpServers.livecraft.headers["X-Livecrafts-Sandbox"], "PASS");
+  ok("browser = Playwright MCP on Steel through the relay; Livecraft tools through the gate");
+  assert.match(claudeCodeSystem("TOOLS: `livecraft_<name>` (for example livecraft_make_change). todowrite"), /mcp__livecraft__make_change[\s\S]*TodoWrite[\s\S]*mcp__steel__browser_/);
+  ok("the prompt names the tools the way Claude Code sees them");
+}
+
+console.log("\n3) Claude Code's events become the chat's steps");
+{
+  const tools: any[] = [], plans: any[] = [], text: string[] = [], usage: any[] = [];
+  const map = claudeEventMapper({ onTool: (t) => tools.push(t), onPlan: (p) => plans.push(p), onTextDelta: (d) => text.push(d), onUsage: (u) => usage.push(u) });
+  const { execFileSync } = await import("node:child_process");
+  const lines = execFileSync(fake, [], { input: "hi", encoding: "utf8" }).split("\n").filter(Boolean);
+  for (const l of lines) map.handle(JSON.parse(l));
+  assert.equal(text.join(""), "Looking "); ok("streamed text");
+  assert.deepEqual(plans[0].map((p: any) => p.status), ["in_progress", "pending"]); ok("its todo list is the chat's task list");
+  assert.deepEqual(tools.map((t) => `${t.phase}:${t.tool}${t.agent ? "@" + t.agent : ""}`), ["start:mcp__steel__browser_navigate", "end:mcp__steel__browser_navigate", "start:Task", "start:Bash@Check mobile", "end:Bash@Check mobile", "end:Task"]);
+  ok("its own tools, subagent steps named after their task; Livecraft tools left to our MCP endpoint");
+  assert.equal(tools.find((t) => t.tool === "Bash" && t.phase === "end").ok, false); ok("a failed step stays failed");
+  assert.equal(map.result?.text, "The header is fixed."); assert.equal(usage.length, 2); ok("the answer and its tokens");
+}
+
+console.log("\n4) end to end: the site's box, the real bridge, a run you can lose and pick up");
+const bridges: ChildProcess[] = [];
+{
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const execs: string[] = [];
+  const provider: any = {
+    name: "fake", ensureTemplate: async () => "t",
+    create: async () => ({ id: "sbx", status: "RUNNING", domains: [] }),
+    get: async () => null,
+    waitRunning: async (id: string) => ({ id, status: "RUNNING", domains: [{ port: 4096, url: `http://127.0.0.1:${port}` }, { port: 8080, url: "https://wp.test" }] }),
+    heartbeat: async () => {}, destroy: async () => {}, listActive: async () => [], saveDisk: async () => {}, deleteDisk: async () => {},
+    exec: async (_id: string, command: string) => {
+      execs.push(command); if (process.env.DBG) console.log("EXEC", command.slice(0, 120));
+      if (command.includes("cc-ok")) return { exitCode: 0, stdout: "cc-ok", stderr: "" };
+      if (command.includes("put-ok")) return { exitCode: 0, stdout: "put-ok", stderr: "" };
+      const pw = /LC_BRIDGE_PASSWORD=([\w-]+)/.exec(command)?.[1];
+      if (pw) {
+        const b = spawn(process.execPath, ["docker/claudebox/bridge.mjs"], { env: { ...process.env, LC_BRIDGE_PASSWORD: pw, LC_BRIDGE_PORT: String(port) }, stdio: "ignore" });
+        bridges.push(b);
+        return { exitCode: 0, stdout: "started", stderr: "" };
+      }
+      return { exitCode: 0, stdout: "ok", stderr: "" };
+    },
+  };
+  const store: any = {};
+  const wordpress: any = {
+    template: async () => ({ name: "t", instructions: ["x"] }), port: 8080,
+    start: async () => ({}),
+    keep: { key: "site_cc", disk: () => store.disk, saved: (n: string) => { store.disk = n; }, live: () => store.live, setLive: (v: string) => { store.live = v; } },
+  };
+  const tools: any[] = [], logs: string[] = [];
+  const base = { model: "claudecode:sonnet", system: "SYS", prompt: "Fix the header", mcpUrl: "", mcpHeaders: {}, abortSignal: new AbortController().signal,
+    onTool: (t: any) => tools.push(t), onLog: (_l: any, m: string) => { logs.push(m); if (process.env.DBG) console.log("LOG", m); } };
+  const sandbox = { provider, wordpress, publicUrl: "https://lc.test", siteId: "site_cc", jobId: "job_cc", pass: "PASS", model: "sonnet", oauthToken: "TOKEN" };
+  const run = (extra: any = {}) => runClaudeCodeInSandbox({ ...base, ...extra, sandbox, ...(extra.sandbox ? { sandbox: { ...sandbox, ...extra.sandbox } } : {}) } as any);
+  const r = await run();
+  assert.equal(r.text, "The header is fixed."); ok("a request runs in the box and its answer comes back");
+  assert.ok(tools.some((t) => t.tool === "mcp__steel__browser_navigate" && t.phase === "end" && t.ok)); ok("its browser step reached the chat");
+  assert.ok(execs.some((c) => c.includes("runuser -u lc") && c.includes(".lc-mcp-job_cc.json")), "MCP settings written as lc"); ok("its MCP settings are written in the box, private to lc");
+  const b1 = execs.filter((c) => c.includes("LC_BRIDGE_PASSWORD")).length;
+  await run();
+  assert.equal(execs.filter((c) => c.includes("LC_BRIDGE_PASSWORD")).length, b1); ok("the next message reuses the running bridge (no new start)");
+
+  const ctl = new AbortController();
+  const t0 = Date.now();
+  const slow = run({ prompt: "SLOW", abortSignal: ctl.signal });
+  setTimeout(() => ctl.abort(new Error("Stopped")), 400);
+  await assert.rejects(slow, /Stopped/);
+  assert.ok(Date.now() - t0 < 5000); ok("Stop ends the run at once");
+  await (await siteBox("site_cc"))?.stop("test");
+}
+
+console.log("\n5) the bridge: a cut connection reads on from its last line; no password, no entry");
+{
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const b = spawn(process.execPath, ["docker/claudebox/bridge.mjs"], { env: { ...process.env, LC_BRIDGE_PASSWORD: "pw", LC_BRIDGE_PORT: String(port) }, stdio: "ignore" });
+  bridges.push(b);
+  const base = `http://127.0.0.1:${port}`, h = { authorization: "Bearer pw" };
+  for (let i = 0; i < 40 && !(await fetch(base + "/health").then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await fetch(base + "/run", { method: "POST", body: "{}" })).status, 401); ok("without the password: refused");
+  const { id } = await (await fetch(base + "/run", { method: "POST", headers: h, body: JSON.stringify({ bin: fake, args: [], stdin: "hi" }) })).json() as any;
+  const all = async (from: number) => (await (await fetch(`${base}/events/${id}?from=${from}`, { headers: h })).text()).split("\n").filter((l) => l && !l.includes('"ping"'));
+  const whole = await all(0);
+  const rest = await all(3);
+  assert.deepEqual(rest, whole.slice(3)); assert.match(whole.at(-1)!, /"_bridge":"exit","code":0/);
+  ok("reading again from line 3 gives exactly the rest, up to the exit");
+}
+
+for (const b of bridges) b.kill();
+console.log(`\nALL GOOD: ${passed} claude-sandbox checks passed.`);
+process.exit(0);

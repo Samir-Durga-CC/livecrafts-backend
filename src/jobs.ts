@@ -27,7 +27,11 @@ import { board } from "./board.js";
 /** The system prompt + site context is built inside the agent; for the gauge, its usual size is close enough. */
 const SYSTEM_CHARS_ESTIMATE = 48_000;
 import { decideToolCall } from "./toolGate.js";
-import { runOpenCode, type StartOpenCodeHost } from "./opencode/engine.js";
+import { runOpenCode, type OpenCodeRun, type StartOpenCodeHost } from "./opencode/engine.js";
+import fs from "node:fs";
+import path from "node:path";
+import { claudeCodeSystem, runClaudeCodeInSandbox } from "./claudecode/sandboxClaude.js";
+import { sandboxBrowserShot } from "./opencode/cdpRelay.js";
 import { parseOpenCodeModel } from "./opencode/config.js";
 import { sandboxOpenCodeConfig, sandboxOpenCodeHost } from "./opencode/sandboxHost.js";
 import { signSandboxPass } from "./opencode/sandboxAuth.js";
@@ -1015,7 +1019,10 @@ export class JobRunner {
       // OpenCode as the engine ("opencode:<provider>/<model>"): it drives the steps, our MCP endpoint for this chat
       // runs the tools, and every tool call passes this backend's approval gate (gateToolCall) - so unlike the
       // Claude CLI native path above, it works in every approval mode.
-      if (requestedModel.startsWith("opencode:")) {
+      // Claude Code in the site's sandbox ("claudecode:<model>", src/claudecode/) takes the same road: same prompt, same
+      // tools through our MCP endpoint, same browser - only the agent differs.
+      const claudeCode = requestedModel.startsWith("claudecode:");
+      if (requestedModel.startsWith("opencode:") || claudeCode) {
         const isOwner = !acc?.role || acc.role === "owner";
         const effFull = config.fullAccess || secrets.fullAccess();
         const sys = systemPrompt(site, {
@@ -1042,15 +1049,37 @@ export class JobRunner {
         // A site whose WordPress lives in the sandbox (src/wpbox/): started next to OpenCode, registered with its public address.
         const wpSandbox = inSandbox ? sandboxWordPressFor(site, this.sites, (level, message) => this.emit(job, "bg_log", { level, message }),
           (url) => this.emit(job, "site_ready", { siteId: site.id, url })) : undefined;
-        const oc = await runOpenCode({
+        if (claudeCode && !wpSandbox?.keep) throw new Error("Claude Code runs in a website's sandbox: start a new website chat (sandboxes and this server's public https address must be set up).");
+        const ccSettings = secrets.shellSandboxSettings();
+        const engine = claudeCode
+          ? (x: OpenCodeRun) => runClaudeCodeInSandbox({ ...x, sandbox: { provider: sandboxes!, wordpress: wpSandbox as any, publicUrl, siteId: site.id, jobId: job.id, pass, model: requestedModel.slice("claudecode:".length) || "sonnet", oauthToken: ccSettings.claudeOauthToken } })
+          : runOpenCode;
+        // Steps reach the chat in order; a browser step waits for a small picture of what the agent then saw.
+        let toolChain: Promise<void> = Promise.resolve();
+        const oc = await engine({
           ...(inSandbox ? {
-            config: sandboxOpenCodeConfig({ model: parseOpenCodeModel(requestedModel), publicUrl, siteId: site.id, jobId: job.id, pass }),
+            ...(claudeCode ? {} : {
+              config: sandboxOpenCodeConfig({ model: parseOpenCodeModel(requestedModel), publicUrl, siteId: site.id, jobId: job.id, pass }),
+              startHost: sandboxOpenCodeHost({ provider: sandboxes!, onLog: (level, message) => this.emit(job, "bg_log", { level, message }), wordpress: wpSandbox }),
+            }),
             directory: SANDBOX_PATHS.work,
-            startHost: sandboxOpenCodeHost({ provider: sandboxes!, onLog: (level, message) => this.emit(job, "bg_log", { level, message }), wordpress: wpSandbox }),
             onTool: (t) => {
               const name = t.agent ? `${t.tool} (${t.agent})` : t.tool;
-              if (t.phase === "start") { toolCalls.set(t.callID, name); this.emit(job, "tool_start", { tool: name, input: t.input }); }
-              else this.emit(job, "tool_end", { tool: toolCalls.get(t.callID) ?? name, ok: !!t.ok, error: t.error, ui: t.output ? { summary: t.output.slice(0, 400) } : undefined });
+              toolChain = toolChain.then(async () => {
+                if (t.phase === "start") { toolCalls.set(t.callID, name); this.emit(job, "tool_start", { tool: name, input: t.input }); return; }
+                const ui: Record<string, unknown> = t.output ? { summary: t.output.slice(0, 400) } : {};
+                if (/browser_/.test(t.tool)) {
+                  const shot = await sandboxBrowserShot(job.id).catch(() => null);
+                  if (shot) {
+                    const id = newId("shot");
+                    const dir = path.join(config.dataDir, "screens");
+                    fs.mkdirSync(dir, { recursive: true });
+                    fs.writeFileSync(path.join(dir, id + ".png"), shot.png);
+                    Object.assign(ui, { screenshotId: id, url: shot.url, title: shot.title, browserStep: true });
+                  }
+                }
+                this.emit(job, "tool_end", { tool: toolCalls.get(t.callID) ?? name, ok: !!t.ok, error: t.error, ui: Object.keys(ui).length ? ui : undefined });
+              }).catch(() => {});
             },
           } : {}),
           model: requestedModel, prompt: hist,
@@ -1060,7 +1089,7 @@ export class JobRunner {
             const freshCtx = await siteContext(new Bridge(fresh, job.actorToken), undefined, null, fresh.id).catch(() => "");
             return withSandboxSiteUrl(ctx.siteContext && freshCtx ? system.split(ctx.siteContext).join(freshCtx) : system, site.url, fresh.url);
           } } : {}),
-          system: inSandbox ? sys + (wpSandbox ? WP_SANDBOX_NOTE : "") + "\n\nYOUR MACHINE: you work on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet). Use your own tools there: bash, read/edit/write files, webfetch. " +
+          system: claudeCode ? claudeCodeSystem(sys + (wpSandbox ? WP_SANDBOX_NOTE : "")) : inSandbox ? sys + (wpSandbox ? WP_SANDBOX_NOTE : "") + "\n\nYOUR MACHINE: you work on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet). Use your own tools there: bash, read/edit/write files, webfetch. " +
             "For independent pieces of work, start subagents with the task tool - they run in parallel. Your browser is the steel_browser_* tools (a real Chromium; the person watches it live): use it to look at sites and check your work. " +
             "Changes to the customer's WordPress site still go through the livecraft_* tools (they keep the history and ask the person when needed)." : sys, title: `${site.name}: ${lastRequestText(job).slice(0, 60)}`,
           mcpUrl: `${this.localServerUrl}/mcp/${site.id}?jobId=${encodeURIComponent(job.id)}`,
@@ -1076,11 +1105,12 @@ export class JobRunner {
           // OpenCode's own task list (its todowrite tool) is this chat's task list card.
           onPlan: (items) => { const p = cleanPlan(undefined, items); if (p) this.emit(job, "plan", { ...p, source: "opencode" }); },
           onUsage: (u) => {
-            recordUsage({ at: new Date().toISOString(), site: site.id, job: job.id, request: job.requestSeq ?? 1, user: job.actor?.login, account: job.accountId, model: `opencode:${u.model}`, step: ++step,
+            recordUsage({ at: new Date().toISOString(), site: site.id, job: job.id, request: job.requestSeq ?? 1, user: job.actor?.login, account: job.accountId, model: `${claudeCode ? "claudecode" : "opencode"}:${u.model}`, step: ++step,
               input: u.input, output: u.output, cachedInput: u.cacheRead, total: u.input + u.output, ms: 0, finish: "stop" });
             job.usage = { input: (job.usage?.input ?? 0) + u.input, output: (job.usage?.output ?? 0) + u.output, calls: (job.usage?.calls ?? 0) + 1 };
           },
         });
+        await toolChain;
         const answer = oc.text || "Done.";
         this.emit(job, "text", { text: answer });
         job.messages.push({ role: "assistant", content: [{ type: "text", text: answer }] } as ModelMessage);

@@ -8,6 +8,7 @@ import { toBlocks, type ToolItem } from "../util";
 import { Markdown } from "./Markdown";
 import { TaskCard, type PlanHalt } from "./TaskCard";
 import { ErrorNote } from "./ErrorNote";
+import { StepTrail, setStepWords } from "./StepTrail";
 
 /** What a running tool is doing, in words ("Taking a screenshot"), for the task list's footer. */
 export function doingLabel(tool: string): string {
@@ -83,7 +84,8 @@ const SAVE_KIND: Record<string, { ask: string; done: string }> = {
   delete: { ask: "Delete in wp-admin", done: "Deleted" },
   other: { ask: "Save in wp-admin", done: "Saved" },
 };
-const cleanToolName = (n: string) => n.replace(/^mcp__livecrafts__/, "");
+const cleanToolName = (n: string) => n.replace(/^mcp__livecrafts?__/, "");
+setStepWords({ doing: (t) => doingLabel(t), done: (t) => doneLabel(t) });
 
 export function Thumb({ id, size = 56 }: { id: string; size?: number }) {
   const [src, setSrc] = useState("");
@@ -170,23 +172,14 @@ function HelpersCard({ runs }: { runs: SubagentRun[] }) {
 }
 
 function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: ToolItem[]; onOpen?: (url: string) => void; onDeploy?: () => void; onBrowser?: () => void; subagents?: SubagentRun[] }) {
-  const [open, setOpen] = useState(false);
   // Helpers started by a step of this group (they start after the step does, before the next group's first step).
   const helperSteps = items.filter((i) => i.tool === "spawn_subagent" || i.tool === "parallel_subagents" || i.tool.endsWith("_task") || i.tool === "task");
   const firstSeq = items[0]?.seq ?? 0, lastSeq = items[items.length - 1]?.seq ?? 0;
   const helpers = helperSteps.length ? (subagents ?? []).filter((r) => (r.startSeq ?? 0) >= firstSeq && (r.startSeq ?? 0) <= lastSeq + 500) : [];
   const running = items.find((i) => i.state === "running");
-  const failed = items.filter((i) => i.state === "failed").length;
-  const doneItems = items.filter((i) => i.state !== "running");
-  const doneCount = doneItems.length;
-  const labels = [...new Set(doneItems.map((i) => DONE[cleanToolName(i.tool)] ?? cleanToolName(i.tool)))];
-  const summary = running
-    ? `${doneCount > 0 ? `Finished ${doneCount} ${doneCount === 1 ? "task" : "tasks"} · ` : ""}${DOING[cleanToolName(running.tool)] ?? cleanToolName(running.tool)}…`
-    : doneCount > 1
-      ? `${labels[0]} · finished ${doneCount} tasks`
-      : labels[0] ?? "";
   // Any tool that looked at the page, not just screenshot_page: whatever the assistant saw, the person sees too.
-  const shots = items.filter((i) => i.ui?.screenshotId);
+  // (Browser steps show theirs in the step list.)
+  const shots = items.filter((i) => i.ui?.screenshotId && !i.ui?.browserStep);
   const files = items.filter((i) => (i.tool === "edit_file" || i.tool === "restore_file" || i.tool === "create_file") && i.state === "ok" && i.ui?.path);
   const pages = items.filter((i) => (i.tool === "create_page" || i.tool === "create_post" || i.tool === "edit_post_content" || i.tool === "set_post_status") && i.state === "ok" && i.ui?.link);
   const posts = items.filter((i) => i.tool === "create_blog_post" && i.state === "ok" && i.ui?.preview);
@@ -196,27 +189,8 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
   const inBrowser = items.some((i) => i.tool.startsWith("wp_admin_") && i.state === "running");
   return (
     <>{helpers.length > 0 && <HelpersCard runs={helpers} />}
-    <div className={`activity ${running ? "live" : ""} ${failed ? "has-fail" : ""}`}>
-      <button type="button" className="act-line" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="act-text">
-          {running ? <span className="shimmer">{summary}</span> : summary}
-          {failed > 0 && <span className="act-fail"> · {failed} failed</span>}
-        </span>
-        <Icon.ChevronRight size={13} className={`act-chev ${open ? "open" : ""}`} />
-      </button>
-      {open && (
-        <div className="act-list">
-          {items.map((it) => (
-            <details key={it.seq} className={`act-step ${it.state}`}>
-              <summary>
-                <span className="act-dot" />{it.state === "running" ? (DOING[cleanToolName(it.tool)] ?? cleanToolName(it.tool)) : (DONE[cleanToolName(it.tool)] ?? cleanToolName(it.tool))}
-                {it.state === "failed" && it.error && <span className="act-err"> — {it.error}</span>}
-              </summary>
-              <pre>{JSON.stringify(it.input ?? {}, null, 2)}</pre>
-            </details>
-          ))}
-        </div>
-      )}
+    <div className={`activity ${running ? "live" : ""}`}>
+      <StepTrail items={items} onBrowser={onBrowser} />
       {files.map((f) => (
         <div key={f.seq} className="file-done">
           <Icon.Code size={14} /> <code>{f.ui!.path}</code>

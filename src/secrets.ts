@@ -74,6 +74,18 @@ export interface ShellSandboxSettings {
   siteRouterUrl?: string;
   /** What the site router sends with each lookup (GET /wpbox/route/:siteId). Never shown back. */
   siteRouterSecret?: string;
+  /**
+   * The coding agent in a site's sandbox: "claude-code" (Claude Code, with its own tools, Playwright MCP on Steel for
+   * the browser) or "opencode" (default). A model picked as claudecli:* always runs Claude Code there.
+   */
+  sandboxAgent?: "claude-code" | "opencode";
+  /**
+   * Claude Code's sign-in for testing: a token from `claude setup-token` (a Claude subscription, for your own use only).
+   * Unset: Claude Code uses the backend's Anthropic API key through the model relay (what production uses). Never shown back.
+   */
+  claudeOauthToken?: string;
+  /** Claude Code's model in the sandbox ("sonnet", "opus", "haiku" or a full model id); default sonnet. */
+  claudeModel?: string;
 }
 
 interface Secrets {
@@ -206,6 +218,9 @@ export const secrets = {
       publicUrl: process.env.LC_PUBLIC_URL || saved.publicUrl,
       siteRouterUrl: process.env.LC_SITE_ROUTER_URL || saved.siteRouterUrl,
       siteRouterSecret: process.env.LC_SITE_ROUTER_SECRET || saved.siteRouterSecret,
+      sandboxAgent: (process.env.LC_SANDBOX_AGENT as ShellSandboxSettings["sandboxAgent"]) || saved.sandboxAgent,
+      claudeOauthToken: process.env.LC_CLAUDE_OAUTH_TOKEN || saved.claudeOauthToken,
+      claudeModel: process.env.LC_CLAUDE_MODEL || saved.claudeModel,
     };
   },
   setShellSandboxSettings(v: ShellSandboxSettings) {

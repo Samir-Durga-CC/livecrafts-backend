@@ -16,7 +16,9 @@ import type { WpMessage } from "../wpadmin.js";
 
 type Listener = (m: WpMessage) => void;
 interface Relay { jobId: string; watchers: Set<Listener>; pageSessions: Set<string>; active: string | null; casting: string | null;
-  url: string; title: string; width: number; height: number; send(msg: object): void; startCast(): void }
+  url: string; title: string; width: number; height: number; send(msg: object): void; startCast(): void;
+  /** Sends one of our own commands and waits for its answer (never passed to Playwright). */
+  ask(method: string, params?: object): Promise<any> }
 
 const relays = new Map<string, Relay>();
 const waiting = new Map<string, Set<Listener>>();
@@ -45,11 +47,26 @@ function join(r: Relay, l: Listener) {
 }
 export const sandboxBrowserActive = (jobId: string) => relays.has(jobId);
 
+/**
+ * A small picture of the page the chat's agent is on right now (PNG), for the chat's step list: every browser step
+ * shows what the agent saw after it. Null when the chat has no browser open or the page does not answer in time.
+ */
+export async function sandboxBrowserShot(jobId: string, scale = 0.5): Promise<{ png: Buffer; url: string; title: string } | null> {
+  const r = relays.get(jobId);
+  if (!r?.active) return null;
+  const shot = await Promise.race([
+    r.ask("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: r.width, height: r.height, scale } }).catch(() => null),
+    new Promise((res) => setTimeout(() => res(null), 6_000)),
+  ]) as { data?: string } | null;
+  return shot?.data ? { png: Buffer.from(shot.data, "base64"), url: r.url, title: r.title } : null;
+}
+
 /** Pipe one Playwright MCP connection to Steel, watching it for the pane. */
 export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) {
   const up = new WebSocket(upstreamUrl, { perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 });
   const pendingToUp: (string | Buffer)[] = [];
   const own = new Set<number>();
+  const answers = new Map<number, (m: any) => void>();
   const contexts = new Set<string>();
   const targetOf = new Map<string, string>(); // sessionId → targetId
   const r: Relay = {
@@ -62,6 +79,13 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) 
       const id = ++ownSeq; own.add(id);
       r.send({ id, sessionId: r.active, method: "Page.startScreencast", params: { format: "jpeg", quality: 70, maxWidth: 1600, maxHeight: 1000, everyNthFrame: 1 } });
     },
+    ask: (method, params) => new Promise((resolve, reject) => {
+      if (!r.active) return reject(new Error("no page"));
+      const id = ++ownSeq; own.add(id);
+      answers.set(id, (m) => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
+      setTimeout(() => { if (answers.delete(id)) reject(new Error("timed out")); }, 10_000);
+      r.send({ id, sessionId: r.active, method, params });
+    }),
   };
   relays.get(jobId)?.watchers.forEach((l) => r.watchers.add(l));
   relays.set(jobId, r);
@@ -97,7 +121,7 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) 
   up.on("message", (raw, isBinary) => {
     const text = String(raw);
     let m: any; try { m = JSON.parse(text); } catch { if (client.readyState === WebSocket.OPEN) client.send(raw, { binary: isBinary }); return; }
-    if (typeof m.id === "number" && own.has(m.id)) { own.delete(m.id); return; }
+    if (typeof m.id === "number" && own.has(m.id)) { own.delete(m.id); const a = answers.get(m.id); if (a) { answers.delete(m.id); a(m); } return; }
     if (m.method === "Page.screencastFrame") {
       const id = ++ownSeq; own.add(id);
       r.send({ id, sessionId: m.sessionId, method: "Page.screencastFrameAck", params: { sessionId: m.params?.sessionId } });

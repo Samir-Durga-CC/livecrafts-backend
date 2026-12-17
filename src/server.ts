@@ -976,12 +976,15 @@ window.addEventListener('message',function(e){
           // the site router (router/server.mjs): fixed addresses for websites built in sandboxes
           ...(b.siteRouterUrl !== undefined ? { siteRouterUrl: str(b.siteRouterUrl)?.replace(/\/+$/, "") } : {}),
           ...(b.siteRouterSecret !== undefined ? { siteRouterSecret: str(b.siteRouterSecret) } : {}),
+          ...(b.sandboxAgent === "claude-code" || b.sandboxAgent === "opencode" || b.sandboxAgent === "" ? { sandboxAgent: b.sandboxAgent || undefined } : {}),
+          ...(b.claudeOauthToken !== undefined ? { claudeOauthToken: str(b.claudeOauthToken) } : {}),
+          ...(b.claudeModel !== undefined ? { claudeModel: str(b.claudeModel) } : {}),
         });
         const p = shellSandboxProvider();
         let check: { ok: boolean; error?: string } = { ok: false, error: "not configured" };
         if (p) check = await p.listActive().then(() => ({ ok: true }), (e) => ({ ok: false, error: (e as Error).message.slice(0, 200) }));
         const s = secrets.shellSandboxSettings();
-        return send(res, 200, { ok: check.ok, error: check.error, configured: !!p, publicUrl: s.publicUrl ?? null, tokenKind: s.railwayTokenKind ?? null, siteRouterUrl: s.siteRouterUrl ?? null, siteRouterSecretSet: !!s.siteRouterSecret });
+        return send(res, 200, { ok: check.ok, error: check.error, configured: !!p, publicUrl: s.publicUrl ?? null, tokenKind: s.railwayTokenKind ?? null, siteRouterUrl: s.siteRouterUrl ?? null, siteRouterSecretSet: !!s.siteRouterSecret, sandboxAgent: s.sandboxAgent ?? "opencode", claudeModel: s.claudeModel ?? "sonnet", claudeAuth: s.claudeOauthToken ? "subscription" : "api-key" });
       }
       if (route === "POST /integrations/steel/test") {
         const steel = await steelHealth();

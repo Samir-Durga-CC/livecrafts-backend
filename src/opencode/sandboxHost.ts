@@ -261,28 +261,36 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
   } catch (e) { await box.stop("it did not start"); throw e; }
 }
 
+/**
+ * A chat's turn in its site's box: opens the box (or joins it), then waits until no other chat drives an agent in it.
+ * close() ends the turn (the box itself stays up until it is idle).
+ */
+export async function enterSiteBox(o: Parameters<typeof openSiteBox>[0]): Promise<{ box: SiteBox; close: () => void }> {
+  const box = await openSiteBox(o);
+  box.chats++;
+  box.lastUsed = Date.now();
+  let release!: () => void;
+  const mine = new Promise<void>((r) => { release = r; });
+  const before = box.turn;
+  box.turn = before.then(() => mine);
+  let released = false;
+  const close = () => {
+    if (released) return; released = true;
+    box.chats = Math.max(0, box.chats - 1); box.lastUsed = Date.now(); release();
+  };
+  if (box.chats > 1) o.onLog?.("info", "Another chat is working on this site; this one starts when it finishes.");
+  await before;
+  return { box, close };
+}
+
 /** A StartOpenCodeHost that starts OpenCode inside a fresh sandbox (or, for a site, inside the site's own box). */
 export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
   return async (config) => {
     const p = o.provider;
     const t0 = Date.now();
     if (o.wordpress?.keep) {
-      const box = await openSiteBox(o as Parameters<typeof openSiteBox>[0]);
-      box.chats++;
-      box.lastUsed = Date.now();
-      // one chat at a time drives OpenCode in the box
-      let release!: () => void;
-      const mine = new Promise<void>((r) => { release = r; });
-      const before = box.turn;
-      box.turn = before.then(() => mine);
-      let released = false;
-      const close = () => {
-        if (released) return; released = true;
-        box.chats = Math.max(0, box.chats - 1); box.lastUsed = Date.now(); release();
-      };
+      const { box, close } = await enterSiteBox(o as Parameters<typeof openSiteBox>[0]);
       try {
-        if (box.chats > 1) o.onLog?.("info", "Another chat is working on this site; this one starts when it finishes.");
-        await before;
         await p.exec(box.sandboxId, "pkill -f '[o]pencode serve' >/dev/null 2>&1; exit 0" /* [o]: never matches this shell's own command line */, 20).catch(() => {});
         const client = await startOpenCodeIn(p, box.sandboxId, box.ocBase, config);
         o.onLog?.("info", `Sandbox ${box.sandboxId.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (OpenCode with its own tools, browser through Steel)`);
