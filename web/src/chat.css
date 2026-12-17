@@ -128,7 +128,19 @@
 .composer.cc .c-foot :is(.cm-pill, .ctx-ring) { flex: none; }
 .composer.cc .c-foot .mode-pick .model-pill { max-width: min(100%, 166px); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer.cc .c-foot .model-pill svg { vertical-align: middle; }
-.composer.cc .c-foot .cm-pill + .mode-pick { margin-inline-start: auto; }
+.composer.cc .c-foot .composer-model {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-start: auto;
+  gap: 6px;
+}
+.composer.cc .composer-model .ctx-ring { flex: 0 0 auto; }
+.shot-view .shot figcaption button { margin-inline-start: auto; flex: none; }
+@container compose (max-width: 365px) {
+  .composer.cc .c-foot .cm-pill span { display: none; }
+}
 .composer.cc .c-foot .cm-pill.auto { color: var(--fg-2); }
 .composer.cc .c-foot .cm-pill.auto svg:first-child { color: var(--primary); }
 .composer.cc .c-bar:has(.mic-state) .c-foot { order: 5; flex-basis: 100%; }

@@ -114,6 +114,14 @@ async function codexStatus() {
   if (!codexBin) { s.error = "Codex CLI was not found on this computer."; s.fix = 'Install with "npm install -g @openai/codex", then restart the connector.'; return s; }
   const a = await exec(codexBin, ["login", "status"]);
   s.loggedIn = a.code === 0;
+  if (s.loggedIn) {
+    try {
+      const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+      const cache = JSON.parse(await fs.promises.readFile(path.join(home, "models_cache.json"), "utf8"));
+      s.models = cache.models.filter(m => m?.visibility === "list" && typeof m.slug === "string" && /^[\w.-]{1,80}$/.test(m.slug))
+        .map(m => m.slug).slice(0, 64);
+    } catch { /* use the CLI default */ }
+  }
   if (!s.loggedIn) { s.error = "Codex CLI is installed but not signed in."; s.fix = 'Run "codex login" on this computer, then restart the connector.'; }
   return s;
 }

@@ -27,7 +27,7 @@ export interface ConnectorHello {
   version: string;
   agents: {
     claude?: { installed: boolean; version?: string; loggedIn: boolean; authMethod?: string; error?: string; fix?: string };
-    codex?: { installed: boolean; version?: string; loggedIn: boolean; error?: string; fix?: string };
+    codex?: { models?: string[]; installed: boolean; version?: string; loggedIn: boolean; error?: string; fix?: string };
   };
   browser?: { available: boolean; path?: string };
 }
@@ -75,6 +75,7 @@ function cleanHello(h: any): ConnectorHello {
         error: str(c.error, 300), fix: str(c.fix, 300),
       } : undefined,
       codex: x ? {
+        models: Array.isArray(x.models) ? x.models.slice(0, 64).filter((name: unknown) => typeof name === "string" && /^[\w.-]{1,80}$/.test(name)) : [],
         installed: !!x.installed, loggedIn: !!x.loggedIn, version: str(x.version, 60),
         error: str(x.error, 300), fix: str(x.fix, 300),
       } : undefined,
@@ -194,6 +195,10 @@ class Connector {
   run(job: CliJob, o: RunOpts, onEvent?: (ev: any) => void): Promise<Run> {
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Your computer is not connected to Livecrafts."));
+    if (job.agent === "codex") {
+      const status = this.codexStatus();
+      if (!status?.ready) return Promise.reject(new Error(status?.fix ?? "Reconnect your computer with the latest connector and sign in to Codex CLI."));
+    }
     if (o.abortSignal?.aborted) return Promise.reject(new Error("aborted"));
     const id = "run_" + crypto.randomBytes(8).toString("hex");
     return new Promise<Run>((resolve, reject) => {
@@ -202,7 +207,7 @@ class Connector {
         reader: onEvent ? lineReader(onEvent) : undefined,
         timer: setTimeout(() => {
           ws.send(JSON.stringify({ type: "cancel", id }));
-          this.settle(id, p, () => reject(new Error(`The Claude CLI on your computer did not answer within ${Math.round(o.timeoutMs / 1000)}s.`)));
+          this.settle(id, p, () => reject(new Error(`The ${job.agent === "codex" ? "Codex" : "Claude"} CLI on your computer did not answer within ${Math.round(o.timeoutMs / 1000)}s.`)));
         }, o.timeoutMs),
       };
       p.onAbort = () => { ws.send(JSON.stringify({ type: "cancel", id })); this.settle(id, p, () => reject(new Error("aborted"))); };
@@ -236,6 +241,7 @@ class Connector {
     const x = this.hello!.agents.codex;
     const ready = !!x?.installed && !!x?.loggedIn;
     return {
+      models: x?.models,
       installed: !!x?.installed, version: x?.version, loggedIn: !!x?.loggedIn, ready,
       bin: `your computer (${this.hello!.machine})`,
       ...(ready ? {} : {

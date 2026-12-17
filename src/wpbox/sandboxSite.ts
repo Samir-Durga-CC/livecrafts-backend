@@ -187,6 +187,7 @@ export function sandboxWordPressAvailable(): boolean {
  * (claudecli:opus), or Claude Code is the sandbox agent on this server (then the picked Claude model, else the setting's).
  */
 export function claudeCodeModelFor(spec: string): string | null {
+  if (spec.startsWith("codexcli:")) return null;
   if (spec.startsWith("claudecode:")) return spec;
   if (spec.startsWith("claudecli:")) return `claudecode:${spec.slice("claudecli:".length) || "sonnet"}`;
   const s = secrets.shellSandboxSettings();
@@ -201,7 +202,7 @@ export function claudeCodeModelFor(spec: string): string | null {
  * sandbox agent here).
  */
 export function newWebsiteInSandbox(model: string): boolean {
-  return sandboxWordPressAvailable() && !!(sandboxEngineModel(model) || claudeCodeModelFor(model));
+  return sandboxWordPressAvailable() && !!(model.startsWith("codexcli:") || sandboxEngineModel(model) || claudeCodeModelFor(model));
 }
 
 export function sandboxEngineModel(spec: string): string | null {
@@ -217,6 +218,8 @@ export function sandboxEngineModel(spec: string): string | null {
 export function chatModelFor(site: Site, spec: string): string {
   if (!isSandboxWordPressSite(site)) return spec;
   if (!sandboxWordPressAvailable()) throw new Error("This website's WordPress runs in a sandbox, but sandboxes are not set up on this server: save a Railway token, environment and this server's public https address (PUT /integrations/shell-sandbox).");
+  // Codex stays on the connected machine and uses Livecrafts tools against the sandbox.
+  if (spec.startsWith("codexcli:")) return spec;
   // Claude Code in the sandbox: when it is the sandbox agent, or when the person picked a Claude Code model.
   const cc = claudeCodeModelFor(spec);
   if (cc) return cc;

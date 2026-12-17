@@ -218,7 +218,7 @@ export const api = {
   message: (jobId: string, a: SendArgs) => request<JobSummary>("POST", `/jobs/${jobId}/messages`, a),
   approve: (jobId: string, approvalId: string, approved: boolean, reason?: string) => request<JobSummary>("POST", `/jobs/${jobId}/approvals`, { approvalId, approved, reason }),
   stop: (jobId: string) => request<JobSummary>("POST", `/jobs/${jobId}/stop`),
-  resume: (jobId: string) => request<JobSummary>("POST", `/jobs/${jobId}/resume`),
+  resume: (jobId: string, model?: string) => request<JobSummary>("POST", `/jobs/${jobId}/resume`, { model }),
   browserInfo: (jobId: string) => request<{ active: boolean; url?: string; liveViewUrl?: string }>("GET", `/jobs/${jobId}/browser/info`),
   browserOpen: (jobId: string, url: string, device?: "desktop" | "tablet" | "mobile") => request<any>("POST", `/jobs/${jobId}/browser/open`, { url, device }),
   browserHover: (jobId: string, selector: string) => request<any>("POST", `/jobs/${jobId}/browser/hover`, { selector }),
@@ -368,6 +368,11 @@ export function siteThumbUrl(siteId: string, fresh = false): Promise<string | nu
 }
 
 // Attached images need the auth header too, so fetch them as blobs (and remember them).
+export async function previewFrame(id: string, signal: AbortSignal) {
+  const res = await fetch(`/screens/${id}?preview=webp`, { headers: authHeaders(), signal });
+  if (!res.ok) throw new Error("Preview unavailable");
+  return res.blob();
+}
 const blobCache = new Map<string, string>();
 export async function fileUrl(id: string): Promise<string> {
   const hit = blobCache.get(id);

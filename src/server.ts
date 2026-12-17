@@ -2,6 +2,7 @@ import http from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import nodeCrypto from "node:crypto";
 import fs from "node:fs";
+import sharp from "sharp";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
@@ -32,6 +33,7 @@ const PROVIDER_MODELS_RE = new RegExp(`^/integrations/models/(${PROVIDERS.map((p
  */
 const sectionLooks = new Map<string, { at: number; value: Awaited<ReturnType<typeof siteLook>> }>();
 const sectionLooksBusy = new Map<string, Promise<Awaited<ReturnType<typeof siteLook>>>>();
+import { codexCliStatus } from "./codexCli.js";
 import { claudeCliStatus } from "./claudeCli.js";
 import { connector } from "./connector.js";
 import { deploySite, deployState, revokeDeployPass } from "./deploy.js";
@@ -75,7 +77,7 @@ import { WP_SITE_PORT, wordpressTemplateNow } from "./wpbox/railwayRecipe.js";
 import { handleLlmRelay, LLM_RELAY_PREFIX } from "./opencode/llmRelay.js";
 import { handleSiteRouterLookup, SITE_ROUTER_PREFIX } from "./wpbox/siteRouter.js";
 import { relayCdp, requestSandboxSignIn, SANDBOX_PANE_TYPES, sandboxBrowserActive, sandboxPane, watchSandboxBrowser } from "./opencode/cdpRelay.js";
-import { ensureSteelSession } from "./steel.js";
+import { connectSandboxCdp } from "./steel.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
 import { defaultSpeedRuns, needsLocalRun, runSummary, runView, sameHost, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
@@ -1040,7 +1042,7 @@ window.addEventListener('message',function(e){
       if (route === "GET /integrations/connector") return send(res, 200, connector.info());
       if (route === "POST /integrations/connector/token") return send(res, 200, { token: connector.newToken(), ...connector.info() });
       if (route === "DELETE /integrations/connector/token") { connector.revoke(); return send(res, 200, connector.info()); }
-      if (route === "POST /integrations/models/recheck") { await claudeCliStatus(true); return send(res, 200, { ok: true, models: await providerStatus() }); }
+      if (route === "POST /integrations/models/recheck") { await Promise.all([claudeCliStatus(true), codexCliStatus(true)]); return send(res, 200, { ok: true, models: await providerStatus() }); }
 
       // Add or drop a model name by hand, so a key can be used with models these lists have never heard of.
       m = url.pathname.match(PROVIDER_MODELS_RE);
@@ -1123,6 +1125,12 @@ window.addEventListener('message',function(e){
       if (shot && req.method === "GET") {
         const f = screenshotPath(shot[1]);
         if (!f) return send(res, 404, { error: "Unknown screenshot" });
+        if (url.searchParams.get("preview") === "webp") {
+          const preview = await sharp(f).resize({ width: 1280, height: 1000, fit: "inside", withoutEnlargement: true })
+            .webp({ quality: 76, effort: 2 }).toBuffer();
+          res.writeHead(200, { "Content-Type": "image/webp", "Cache-Control": "private, max-age=86400" });
+          return res.end(preview);
+        }
         res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "private, max-age=86400" });
         return void fs.createReadStream(f).pipe(res);
       }
@@ -1388,7 +1396,10 @@ window.addEventListener('message',function(e){
         catch (e) { return send(res, 409, { error: (e as Error).message }); }
       }
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/resume$/);
-      if (m && req.method === "POST") return send(res, 200, publicJob(runner.resume(m[1])));
+      if (m && req.method === "POST") {
+        const body = await readJson(req);
+        return send(res, 200, publicJob(runner.resume(m[1], typeof body?.model === "string" ? body.model.trim() : undefined)));
+      }
       // ---- the assistant's own browser (wp-admin), watched live in the browser pane: a one-time ticket for the socket
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/ticket$/);
       if (m && req.method === "POST") {
@@ -1464,10 +1475,15 @@ window.addEventListener('message',function(e){
       // OpenCode's browser (Playwright MCP in a chat's sandbox) → the shared Chromium on Steel, key added here.
       const pass = passFrom(req.headers, u);
       if (!pass || !runner.get(pass.jobId)) { socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); return socket.destroy(); }
-      void ensureSteelSession("shared-browser", { width: 1280, height: 800, timeoutMs: 6 * 60 * 60_000 }).then((st) => {
-        if (!st) { socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n"); return socket.destroy(); }
-        cdpWss.handleUpgrade(req, socket, head, (ws) => relayCdp(ws, pass.jobId, st.wsUrl));
-      }, () => { socket.write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); socket.destroy(); });
+      void connectSandboxCdp().then((upstream) => {
+        if (socket.destroyed) { upstream.close(); return; }
+        socket.once("close", () => upstream.close());
+        cdpWss.handleUpgrade(req, socket, head, (ws) => relayCdp(ws, pass.jobId, upstream));
+      }, (error: Error) => {
+        log("warn", "Sandbox browser unavailable", { jobId: pass.jobId, message: error.message });
+        runner.emitExternal(pass.jobId, "bg_log", { level: "error", message: error.message });
+        if (!socket.destroyed) socket.end("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nConnection: close\r\n\r\n");
+      });
       return;
     }
     const bm = p.match(/^\/jobs\/([\w-]+)\/browser$/);
@@ -1508,6 +1524,10 @@ window.addEventListener('message',function(e){
     };
     // OpenCode's browser in a sandbox chat (cdpRelay.ts) shows in the same pane - except while the person drives their
     // own browser for the chat (wpAdmin.openForPerson): then the pane is theirs, like a browser window.
+    const navigationError = (type: string) => {
+      if (["newtab", "goto", "start"].includes(type) && ws.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({ type: "navigation_error" }));
+    };
     let personView = false;
     const offSandbox = watchSandboxBrowser(jobId, (m) => { if (!personView) toPane(m); });
     ws.on("close", () => { closed = true; off?.(); offSandbox(); });
@@ -1528,7 +1548,7 @@ window.addEventListener('message',function(e){
       // person's tabs there, and the agent's page while it is handed to them (request_sign_in). cdpRelay.ts sandboxPane.
       if (sandboxBrowserActive(jobId) && !personView && SANDBOX_PANE_TYPES.has(m.type)) {
         queued++;
-        chain = chain.then(() => sandboxPane(jobId, m)).catch(() => {}).finally(() => { queued--; });
+        chain = chain.then(() => sandboxPane(jobId, m)).catch(() => navigationError(m.type)).finally(() => { queued--; });
         return;
       }
       queued++;
@@ -1544,12 +1564,12 @@ window.addEventListener('message',function(e){
           const job = runner.get(jobId);
           const site = job ? sites.get(job.siteId) : undefined;
           if (!site) return;
-          return wpAdmin.openForPerson(jobId, site, new Bridge(site))
-            .then(() => m.type === "start" ? undefined : wpAdmin.takeOver(jobId, true).then(() => wpAdmin.personTab(jobId, m)));
+          if (m.type === "start") return wpAdmin.openForPerson(jobId, site, new Bridge(site));
+          return wpAdmin.startPersonTab(jobId, site, typeof m.url === "string" ? m.url : undefined);
         }
         if (m.type === "newtab" || m.type === "closetab" || m.type === "goto") return wpAdmin.personTab(jobId, m);
         return wpAdmin.input(jobId, m);
-      }).catch(() => {}).finally(() => { queued--; });
+      }).catch(() => navigationError(m.type)).finally(() => { queued--; });
     });
   };
   wss.on("connection", async (client, req) => {

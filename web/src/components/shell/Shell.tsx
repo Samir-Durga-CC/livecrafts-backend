@@ -96,8 +96,6 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
 
   if (shell.signIn !== null) return <><SignIn reason={shell.signIn || undefined} /><UiRoot /></>;
 
-  const running = shell.background.jobs.filter(busy).length + shell.background.speedRuns.length;
-  const asking = shell.background.jobs.filter((j) => j.status === "waiting_approval").length;
   const sideShown = wide && !shell.focus && !rail;
   const openNote = (url?: string, section?: Parameters<typeof markRead>[0]) => { if (section) markRead(section); if (url) navigate(url); };
 
@@ -118,17 +116,9 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
           <span className="grow" />
           <div className="app-slot right" ref={shell.setRightSlot} />
           <span className="app-top-sep" aria-hidden="true" />
-          <Tip content={running ? `${running} running in the background` : "Background work"}>
-            <button type="button" className={cx("icon-btn app-bg", (running > 0 || asking > 0) && "on")} onClick={shell.openBackground}
-              aria-label={`Background work${running ? `, ${running} running` : ""}${asking ? `, ${asking} need you` : ""}`}>
-              {running > 0 ? <span className="spin" aria-hidden="true" /> : <Icon.Logs size={17} />}
-              {(running > 0 || asking > 0) && <span className={cx("app-bg-count num", asking > 0 && "ask")}>{running + asking}</span>}
-            </button>
-          </Tip>
           <NotificationBell onOpen={openNote} />
         </header>
         <main className="app-main" id="main">{children}</main>
-        <StatusBar running={running} asking={asking} />
       </div>
       {!wide && <Sheet open={sheet} onOpenChange={setSheet} label="Menu"><Sidebar route={route} /></Sheet>}
       {shell.backgroundOpen && (
@@ -259,14 +249,13 @@ function Sidebar({ route }: { route: Route }) {
 function Workspace() {
   const shell = useShell();
   const n = shell.sites.length;
-  const working = new Set(shell.background.jobs.filter(busy).map((j) => j.siteId).filter(Boolean)).size;
   return (
     <Menu>
       <MenuTrigger className="sb-ws" aria-label="Workspace and sites">
         <span className="sb-ws-ico" aria-hidden="true">{(shell.me?.account?.name ?? "L").slice(0, 1).toUpperCase()}</span>
         <span className="sb-ws-meta">
           <strong>Workspace</strong>
-          <small className="num">{shell.loaded ? `${n} website${n === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` : "Loading"}</small>
+          <small className="num">{shell.loaded ? `${n} website${n === 1 ? "" : "s"}` : "Loading"}</small>
         </span>
         <Icon.ChevronDown size={14} />
       </MenuTrigger>
@@ -419,7 +408,6 @@ function ChatTree({ route }: { route: Route }) {
   };
   const node = (key: string, label: string, icon: ReactNode, list: JobSummary[], depth: number, body: ReactNode, add?: () => void) => {
     const isOpen = open.includes(key);
-    const working = list.filter(busy).length;
     const asking = list.filter((j) => j.status === "waiting_approval").length;
     return (
       <div key={key} className="sb-node" role="treeitem" aria-expanded={isOpen}>
@@ -429,7 +417,7 @@ function ChatTree({ route }: { route: Route }) {
             <span className="sb-node-ico">{icon}</span>
             <span className="sb-node-text">{label}</span>
             {asking > 0 ? <span className="sb-node-ask num" title={`${asking} need${asking === 1 ? "s" : ""} you`}>{asking}</span>
-              : working > 0 ? <span className="spin xs" aria-label={`${working} working`} /> : <span className="sb-node-n num">{list.length}</span>}
+              : <span className="sb-node-n num">{list.length}</span>}
           </button>
           {add && <Tip content="New chat here" side="right" delay={200}><button type="button" className="sb-node-add" aria-label={`New chat in ${label}`} onClick={add}><Lu.Plus size={14} /></button></Tip>}
         </div>
@@ -588,23 +576,5 @@ function Account() {
         </MenuContent>
       </Menu>
     </div>
-  );
-}
-
-/** The foot of every page: is the backend answering, what the agent is doing, which model answers by default. */
-function StatusBar({ running, asking }: { running: number; asking: number }) {
-  const shell = useShell();
-  return (
-    <footer className="app-foot" aria-label="Status">
-      <span className={cx("foot-conn", !shell.online && "off")} role="status">
-        <span className="foot-dot" aria-hidden="true" />{shell.online ? "Connected" : "Reconnecting…"}
-      </span>
-      <button type="button" className="foot-btn" onClick={shell.openBackground}>
-        {running > 0 ? <><span className="spin" aria-hidden="true" /><span className="num">{running}</span> working</> : "Agent idle"}
-        {asking > 0 && <span className="foot-ask"><span className="num">{asking}</span> need{asking === 1 ? "s" : ""} you</span>}
-      </button>
-      <span className="grow" />
-      {shell.health?.model && <span className="foot-model mono" title="Default model">{shell.health.model}</span>}
-    </footer>
   );
 }

@@ -191,8 +191,9 @@ console.log("\n12) Stop button: pauses safely, keeps finished work, never repeat
   assert.equal(p2.status, "paused"); assert.equal(wp.changes.at(-1)!.payload.after, "Approved"); assert.equal(heroWrites(), base2 + 1);
   assert.ok(p2.messages.some((m: any) => m.role === "tool" && JSON.stringify(m.content).includes("tool-result")));
   ok("approved change ran once and its result is saved even though Stop came mid-answer");
-  r2.resume(j2.id);
+  r2.resume(j2.id, "codexcli:default");
   const c2 = await r2.waitUntilSettled(j2.id);
+  assert.equal(c2.model, "codexcli:default");
   assert.equal(c2.status, "completed"); assert.equal(heroWrites(), base2 + 1); ok("Continue → finishes without running the change again");
 
   // c) stop while waiting for approval, then correct the request: the pending change is declined, nothing written

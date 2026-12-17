@@ -727,6 +727,7 @@ export function claudeCliModel(modelId: string, settings: ClaudeCliSettings = {}
 /* ------------------------------------------------------------------ is it usable? */
 
 export interface CliStatus {
+  models?: string[];
   /** The CLI answered `--version`. */
   installed: boolean;
   version?: string;

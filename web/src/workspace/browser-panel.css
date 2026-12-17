@@ -119,3 +119,9 @@
 .bp-blank b { color: var(--fg); font-size: 15px; font-weight: 600; }
 .bp-blank-mark { width: 52px; height: 52px; display: grid; place-items: center; border-radius: var(--r-lg, 10px); background: var(--primary-soft); color: var(--primary); margin-bottom: 4px; }
 .bp-blank .btn { margin-top: 6px; }
+
+.pv-agent-frame {
+  position: absolute; inset: 0; z-index: 3; padding: 0; border: 0;
+  background: var(--surface); cursor: pointer;
+}
+.pv-agent-frame img { width: 100%; height: 100%; object-fit: contain; object-position: top; }

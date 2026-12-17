@@ -7,6 +7,7 @@
  *   node --import tsx test/wpadmin.ts
  */
 import fs from "node:fs";
+import sharp from "sharp";
 import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -63,6 +64,15 @@ const refOf = (listing: string, re: RegExp, last = false) => {
 
 // ------------------------------------------------------------------ sign-in, the screen as refs, the pane follows it
 const JOB = "job_wp1";
+await wpAdmin.startPersonTab("job_person", site);
+const personal = await wpAdmin.status("job_person");
+assert.ok(personal.open && personal.control === "person" && personal.url === "about:blank");
+assert.deepEqual(personal.tabs, ["preview", "t3"]);
+await wpAdmin.personTab("job_person", { type: "goto", url: "/" });
+const navigated = await wpAdmin.status("job_person");
+assert.ok(navigated.open && navigated.url === fake.url + "/");
+await wpAdmin.close("job_person");
+ok("a personal browser starts blank without wp-admin and accepts a new address");
 const seen: any[] = [];
 const unwatch = await wpAdmin.watch(JOB, (m) => seen.push(m)); // a pane that is open before the browser starts
 assert.equal(seen[0]?.state, "closed");
@@ -305,6 +315,18 @@ const runner = new JobRunner(jobs, sites, buildAgent(fileStore, { model: scripte
 const app = createApp(runner, sites, fileStore);
 await new Promise<void>((res) => app.listen(0, "127.0.0.1", res));
 const api = `http://127.0.0.1:${(app.address() as any).port}`;
+const screens = path.join(process.env.LC_DATA_DIR!, "screens");
+fs.mkdirSync(screens, { recursive: true });
+const testShot = await sharp({ create: { width: 1600, height: 800, channels: 3, background: "white" } }).png().toBuffer();
+fs.writeFileSync(path.join(screens, "shot_abc123.png"), testShot);
+const webp = await fetch(`${api}/screens/shot_abc123?preview=webp`);
+assert.equal(webp.headers.get("content-type"), "image/webp");
+const previewMeta = await sharp(Buffer.from(await webp.arrayBuffer())).metadata();
+assert.equal(previewMeta.format, "webp");
+assert.equal(previewMeta.width, 1280);
+const original = await fetch(`${api}/screens/shot_abc123`);
+assert.deepEqual(Buffer.from(await original.arrayBuffer()), testShot);
+ok("the pane receives WebP and the original screenshot remains PNG");
 const job = runner.create(site.id, "hello", undefined, [], { wpAdmin: true });
 assert.equal(job.wpAdmin, true);
 await runner.waitUntilSettled(job.id);

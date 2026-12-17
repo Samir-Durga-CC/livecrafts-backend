@@ -1,3 +1,4 @@
+import { WebSocket } from "ws";
 import { secrets } from "./secrets.js";
 import { log } from "./usage.js";
 
@@ -179,21 +180,36 @@ export function getSteelSession(sessionKey: string): SteelSession | null {
   return activeSessions.get(sessionKey) ?? null;
 }
 
-/** Create (or reuse) an isolated Steel Browser session for one concurrent Livecrafts sessionKey. */
-export async function ensureSteelSession(
-  sessionKey: string,
-  opts: { width?: number; height?: number; userAgent?: string; timeoutMs?: number } = {},
-): Promise<SteelSession | null> {
-  const existing = activeSessions.get(sessionKey);
-  if (existing) return existing;
+type SessionOptions = { width?: number; height?: number; userAgent?: string; timeoutMs?: number };
+const opening = new Map<string, Promise<SteelSession>>();
+
+/** Concurrent starts on a single-browser host must not replace each other's Chromium. */
+export async function ensureSteelSession(sessionKey: string, opts: SessionOptions = {}): Promise<SteelSession | null> {
   const cfg = steelConfig();
   if (!cfg.configured) return null;
   const single = isSingleSessionSteel(cfg.apiUrl);
+  const existing = activeSessions.get(sessionKey);
+  if (existing) return existing;
+  const key = JSON.stringify([cfg.apiUrl, cfg.apiKey, single ? null : sessionKey]);
+  let pending = opening.get(key);
+  if (!pending) {
+    pending = startSession(cfg, single, sessionKey, opts);
+    opening.set(key, pending);
+  }
+  try {
+    const session = await pending;
+    activeSessions.set(sessionKey, session);
+    return session;
+  } finally {
+    if (opening.get(key) === pending) opening.delete(key);
+  }
+}
+
+async function startSession(cfg: ReturnType<typeof steelConfig>, single: boolean, sessionKey: string, opts: SessionOptions): Promise<SteelSession> {
   if (single) {
     // never start a second browser on a Steel that runs one: join the live session
     const live = await liveSession(cfg);
     if (live) {
-      activeSessions.set(sessionKey, live);
       log("info", "steel: joined the live session (self-hosted Steel runs one browser)", { sessionKey, steelSessionId: live.id });
       return live;
     }
@@ -259,9 +275,39 @@ export async function ensureSteelSession(
     viewerUrl: data.sessionViewerUrl ? normalizeDebugUrl(cfg.apiUrl, data.sessionViewerUrl, id) : undefined,
     createdAt: new Date().toISOString(),
   };
-  activeSessions.set(sessionKey, session);
-  log("info", "steel session created", { sessionKey, steelSessionId: id, debugUrl: session.debugUrl });
+  log("info", "steel session created", { sessionKey, steelSessionId: id });
   return session;
+}
+
+/** Establish the upstream socket before accepting the sandbox. Refresh stale session URLs once.
+ * If a POST timed out after creating a session, the next lookup joins it on single-browser hosts. */
+export async function connectSandboxCdp(): Promise<WebSocket> {
+  const key = "shared-browser";
+  for (let attempt = 0; ; attempt++) {
+    let session: SteelSession | null = null;
+    try {
+      session = await ensureSteelSession(key, { width: 1280, height: 800, timeoutMs: SINGLE_SESSION_TIMEOUT_MS });
+      if (!session) throw new Error("Steel not configured");
+      const upstream = new WebSocket(session.wsUrl, {
+        handshakeTimeout: 8000, perMessageDeflate: false, maxPayload: 256 * 1024 * 1024,
+      });
+      await new Promise<void>((resolve, reject) => {
+        upstream.once("open", resolve);
+        upstream.once("error", reject);
+      });
+      return upstream;
+    } catch (error) {
+      if (session && activeSessions.get(key) === session) activeSessions.delete(key);
+      const message = error instanceof Error ? error.message : "";
+      const status = Number(/(?:failed \(|response: )(\d{3})/.exec(message)?.[1]);
+      if (!steelConfig().configured) throw new Error("Configure Steel in Browser settings.");
+      if (status === 401 || status === 403) throw new Error("Steel refused the configured API key. Check Browser settings.");
+      const retry = !attempt && (!status || status >= 500 || [408, 409, 429].includes(status) || (session && status === 404));
+      if (!retry) throw new Error(`Steel ${session ? "WebSocket" : "session"} unavailable${status ? " (HTTP " + status + ")" : ""}. Check the Steel service and Browser settings.`);
+      log("warn", "Retrying Steel connection", { stage: session ? "websocket" : "session", status: status || undefined });
+      await new Promise(resolve => setTimeout(resolve, 400));
+    }
+  }
 }
 
 /** Release a Steel Browser session cleanly so container resources are reclaimed immediately. */

@@ -1,7 +1,7 @@
 import { ConnectionNotice, useOffline } from "./ConnectionNotice";
 import { useEffect, useRef, useState } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { api, fileUrl } from "../api";
+import { api, fileUrl, previewFrame } from "../api";
 import { Icon, Lu } from "../icons";
 import { Tip, cx, toast } from "../components/ui";
 import type { UploadedFile } from "../types";
@@ -21,8 +21,9 @@ const withBust = (url: string, n: number) => { try { const u = new URL(url); u.s
  *
  * Comment mode uses a sandboxed HTML copy. Proposed changes go with the next chat message.
  */
-export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, device, onDevice, comments, onComment, onRemoveComment,
+export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, navigate, device, onDevice, comments, onComment, onRemoveComment,
   commenting, onCommenting, browserOnly, onToggleBrowserOnly, onPage, onOpenAdmin, onAttachScreenshot, onBrowse }: {
+  agentFrame?: { id: string; url: string };
   siteUrl?: string; siteId?: string; pageUrl?: string; reloadKey: number; navigate?: { url: string; n: number };
   device: Device; onDevice: (d: Device) => void;
   comments: ElementComment[];
@@ -57,12 +58,14 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
     setStamp(Date.now());
     onCommenting(false);
   };
+  const address = useRef<HTMLInputElement>(null);
   const newTab = () => {
-    if (onBrowse) { onBrowse(""); return; }
     const id = ++nextId.current;
-    setTabs((all) => [...all, { id, list: ["/"], at: 0 }]);
+    setTabs((all) => [...all, { id, list: [""], at: 0 }]);
     setHideTabs(false);
     selectTab(id);
+    setDraftPath("");
+    requestAnimationFrame(() => address.current?.focus());
   };
   const closeTab = (id: number) => {
     const next = tabs.filter((t) => t.id !== id);
@@ -74,7 +77,18 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   const [draftPath, setDraftPath] = useState(path);
   const [stamp, setStamp] = useState(Date.now());
   const [loadedSrc, setLoadedSrc] = useState("");
-  const [flash, setFlash] = useState(false);
+  const [shot, setShot] = useState<{ src: string; url: string }>();
+  const [dismissed, setDismissed] = useState("");
+  const frameId = path && !commenting && agentFrame?.id !== dismissed ? agentFrame?.id : undefined;
+  useEffect(() => {
+    if (!frameId || !agentFrame) { setShot(undefined); return; }
+    const controller = new AbortController();
+    void previewFrame(frameId, controller.signal).then(blob => {
+      if (!controller.signal.aborted) setShot({ src: URL.createObjectURL(blob), url: agentFrame.url });
+    }).catch(() => { if (!controller.signal.aborted) setShot(undefined); });
+    return () => controller.abort();
+  }, [frameId, agentFrame]);
+  useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.src); }, [shot]);
   const [view, setView] = useState<"draft" | "live">(() => (localStorage.getItem("lc_view") as "draft" | "live") || "draft");
   const [token, setToken] = useState<{ value: string; param: string; at: number } | null>(null);
   const [tokenErr, setTokenErr] = useState("");
@@ -89,7 +103,12 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
       try {
         const address = new URL(p);
         if (address.origin !== new URL(origin).origin) { if (onBrowse) { onBrowse(address.href); return; } toast.error("Enter an address on this site."); return; }
-        p = address.pathname + address.search + address.hash;
+        const root = new URL(origin).pathname.replace(/\/+$/, "");
+        if (root && address.pathname !== root && !address.pathname.startsWith(root + "/")) {
+          onBrowse?.(address.href);
+          return;
+        }
+        p = (address.pathname.slice(root.length) || "/") + address.search + address.hash;
       } catch { toast.error("Check the page address."); return; }
     }
     const clean = p.startsWith("/") ? p : "/" + p;
@@ -104,8 +123,8 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
     setTabs([{ id: 1, list: [start], at: 0 }]); setActive(1);
   }, [origin]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!navigate || !origin || !navigate.url.startsWith(origin)) return;
-    go(navigate.url.slice(origin.length) || "/");
+    if (!navigate || !origin || !(navigate.url === origin || navigate.url.startsWith(origin + "/") || navigate.url.startsWith(origin + "?") || navigate.url.startsWith(origin + "#"))) return;
+    go(navigate.url);
   }, [navigate, origin]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { try { localStorage.setItem("lc_view", view); } catch { /* ignore */ } }, [view]);
   useEffect(() => {
@@ -116,12 +135,11 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
       .catch((e) => { if (!off) { setTokenErr(String(e.message)); setToken(null); } });
     return () => { off = true; };
   }, [view, siteId, stamp, token]);
-  const first = useRef(true);
+  const previousReload = useRef(reloadKey);
   useEffect(() => {
-    if (first.current) { first.current = false; return; }
-    setStamp(Date.now()); setFlash(true);
-    const t = setTimeout(() => setFlash(false), 2600);
-    return () => clearTimeout(t);
+    if (previousReload.current === reloadKey) return;
+    const timer = setTimeout(() => { previousReload.current = reloadKey; setStamp(Date.now()); }, 450);
+    return () => clearTimeout(timer);
   }, [reloadKey]);
   useEffect(() => {
     const el = box.current; if (!el) return;
@@ -131,7 +149,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   }, [origin]);
 
   const full = origin + path;
-  useEffect(() => { if (origin) onPage?.(full); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (origin && path) onPage?.(full); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps
   const draftReady = view === "live" || !siteId || !!token || !!tokenErr;
   const withToken = (u: string) => { if (view !== "draft" || !token) return u; try { const x = new URL(u); x.searchParams.set(token.param, token.value); return x.href; } catch { return u; } };
   const src = draftReady ? withToken(withBust(full, stamp)) : "about:blank";
@@ -144,7 +162,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
     wasOffline.current = offline;
   }, [offline]);
   useEffect(() => {
-    if (!origin || !draftReady || commenting || offline) return;
+    if (!origin || !path || !draftReady || commenting || offline) return;
     if (loading) {
       const timer = window.setTimeout(() => setFailedSrc(src), 18000);
       return () => clearTimeout(timer);
@@ -171,7 +189,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   const pageComments = comments.filter((c) => c.url === full && c.device === device);
   const back = () => { setHist((h) => ({ ...h, at: Math.max(0, h.at - 1) })); setStamp(Date.now()); };
   const forward = () => { setHist((h) => ({ ...h, at: Math.min(h.list.length - 1, h.at + 1) })); setStamp(Date.now()); };
-  const openTab = () => window.open(src === "about:blank" ? full : src, "_blank", "noopener");
+  const openTab = () => window.open(shot?.url ?? full, "_blank", "noopener");
   const capturePreview = async () => {
     if (!siteId || capturing || !onAttachScreenshot) return;
     setCapturing(true);
@@ -223,7 +241,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
     <div className="pv2">
       <div className="bp-chrome">
         {!hideTabs && <BrowserTabs active={String(active)} tabs={tabs.map((t) => ({
-          id: String(t.id), title: t.list[t.at] === "/" ? host : t.list[t.at]
+          id: String(t.id), title: t.list[t.at] === "/" ? host : t.list[t.at] || "New tab"
         }))} onSelect={(id) => selectTab(Number(id))} onClose={tabs.length > 1 ? (id) => closeTab(Number(id)) : undefined}
           onAdd={newTab} onHide={() => setHideTabs(true)} />}
         <div className="bp-topbar" role="toolbar" aria-label="Browser controls">
@@ -233,19 +251,19 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
             <Tip content="Reload"><button type="button" className="ghost-icon xs" aria-label="Reload" onClick={() => setStamp(Date.now())}><Lu.RefreshCw size={13} /></button></Tip>
           </div>
           <Tip content={commenting ? "Stop commenting (C)" : "Comment on an element (C)"}>
-            <button type="button" className={cx("ghost-icon xs bp-ann-btn", commenting && "on")} aria-pressed={commenting} aria-label="Comment on an element" onClick={() => onCommenting(!commenting)}>
+            <button type="button" className={cx("ghost-icon xs bp-ann-btn", commenting && "on")} aria-pressed={commenting} aria-label="Comment on an element" disabled={!path} onClick={() => onCommenting(!commenting)}>
               <Icon.PickElement size={16} />{pageComments.length > 0 && <span className="strip-count num">{pageComments.length}</span>}
             </button>
           </Tip>
-          <form className="bp-addr" onSubmit={(e) => { e.preventDefault(); go(draftPath.trim() || "/"); }}>
-            <span className={cx("strip-view", view)} title={tokenErr && view === "draft" ? "Draft view needs Livecrafts 0.10+; showing live page" : view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>{view === "draft" ? "Draft" : "Live"}</span>
-            <span className="pv2-host-inline mono">{host}</span>
-            <input className="mono" value={draftPath} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
+          <form className="bp-addr" onSubmit={(e) => { e.preventDefault(); if (draftPath.trim()) go(draftPath.trim()); }}>
+            {path && !shot && <><span className={cx("strip-view", view)} title={tokenErr && view === "draft" ? "Draft view needs Livecrafts 0.10+; showing live page" : view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>{view === "draft" ? "Draft" : "Live"}</span>
+            <span className="pv2-host-inline mono">{host}</span></>}
+            <input ref={address} className="mono" placeholder="Enter a website address" value={shot?.url ?? draftPath} onFocus={e => { if (shot) setDismissed(agentFrame?.id ?? ""); e.currentTarget.select(); }} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
           </form>
           <div className="bp-nav">
             {onAttachScreenshot && siteId && (
               <Tip content="Add screenshot to chat">
-                <button type="button" className="ghost-icon xs" aria-label="Add screenshot to chat" disabled={capturing} onClick={() => void capturePreview()}>
+                <button type="button" className="ghost-icon xs" aria-label="Add screenshot to chat" disabled={capturing || !path || !!shot} onClick={() => void capturePreview()}>
                   <Icon.Image size={14} />
                 </button>
               </Tip>
@@ -255,7 +273,8 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
               <MenuContent side="bottom" align="end" sideOffset={6}>
                 <MenuItem onSelect={newTab}><Icon.Plus size={15} />{onBrowse ? "New tab" : "New preview tab"}</MenuItem>
                 <MenuItem onSelect={() => setHideTabs(!hideTabs)}><Icon.Window size={15} />{hideTabs ? "Show tabs" : "Hide tabs"}</MenuItem>
-                <MenuItem onSelect={openTab}><Icon.External size={15} />Open in a new tab</MenuItem>
+                {path && <MenuItem onSelect={() => { void navigator.clipboard.writeText(shot?.url ?? full).then(() => toast("Address copied"), () => toast.error("Copy failed")); }}><Icon.Copy size={15} />Copy page address</MenuItem>}
+                {path && <MenuItem onSelect={openTab}><Icon.External size={15} />Open in browser</MenuItem>}
                 <MenuItem onSelect={onToggleBrowserOnly}><Icon.Sidebar size={15} />{browserOnly ? "Show the chat" : "Browser only"}</MenuItem>
                 <MenuSeparator />
                 {deviceAndView}
@@ -267,9 +286,11 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
         </div>
       </div>
 
-      {flash && !commenting && <div className="pv2-flash" role="status"><Icon.Check size={13} /> Change applied, preview reloaded</div>}
-
       <div className="pv2-stage" ref={box}>
+        {shot && <button className="pv-agent-frame" type="button" title="Return to interactive preview" onClick={() => setDismissed(agentFrame?.id ?? "")}>
+          <img src={shot.src} alt="Agent browser snapshot" />
+        </button>}
+        {!path ? <div className="bp-blank"><b>New tab</b><span>Enter a website address above.</span></div> : <>
         {(offline || (!commenting && failedSrc === src)) && <ConnectionNotice
           detail={offline ? "Check your internet connection." : "Couldn’t reach " + host + "."}
           retry={() => setStamp(Date.now())} />}
@@ -279,14 +300,14 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
         ) : (
           <>
             <div className="pv2-frame" style={{ width: w, height: boxH / scale, transform: `translateX(-50%) scale(${scale})` }}>
-              <iframe key={src} src={src} title={`${host} preview`} onLoad={() => {
+              <iframe src={src} title={`${host} preview`} onLoad={() => {
                 setLoadedSrc(src);
                 setFailedSrc("");
               }} />
             </div>
-            {loading && <div className="pv2-loading" role="status"><span className="spin" /> Loading {host}{path === "/" ? "" : path}</div>}
           </>
         )}
+        </>}
       </div>
     </div>
   );

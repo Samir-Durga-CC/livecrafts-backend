@@ -98,13 +98,26 @@ function Shot({ id, caption, startOpen = false }: { id: string; caption: string;
   const [open, setOpen] = useState(startOpen);
   const [src, setSrc] = useState("");
   useEffect(() => { if (open && !src) fileUrl(id).then(setSrc).catch(() => setSrc("")); }, [id, open, src]);
-  if (!open) return <button className="shot-chip" onClick={() => setOpen(true)} title={caption}><Icon.Eye size={13} /> View screenshot</button>;
-  return (
-    <figure className="shot">
-      {src ? <a href={src} target="_blank" rel="noreferrer"><img src={src} alt={caption} /></a> : <div className="shot-ph" />}
-      <figcaption><Icon.Eye size={13} /> {caption}</figcaption>
-    </figure>
-  );
+  const toggle = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    toggle.current?.focus({ preventScroll: true });
+  };
+  return <div className="shot-view" onKeyDown={(e) => {
+    if (open && e.key === "Escape") { e.stopPropagation(); close(); }
+  }}>
+    <button ref={toggle} type="button" className="shot-chip" aria-expanded={open} onClick={() => setOpen(!open)} title={caption}>
+      {open ? <><Icon.Close size={13} /> Hide screenshot</> : <><Icon.Eye size={13} /> View screenshot</>}
+    </button>
+    {open && (
+      <figure className="shot">
+        {src ? <a href={src} target="_blank" rel="noreferrer"><img src={src} alt={caption} /></a> : <div className="shot-ph" />}
+        <figcaption><Icon.Eye size={13} /> {caption}
+          <button type="button" className="ghost-icon xs" aria-label="Close screenshot" onClick={close}><Icon.Close size={14} /></button>
+        </figcaption>
+      </figure>
+    )}
+  </div>;
 }
 
 const DEVICE_NAME: Record<string, string> = { desktop: "Desktop", tablet: "Tablet", mobile: "Mobile" };

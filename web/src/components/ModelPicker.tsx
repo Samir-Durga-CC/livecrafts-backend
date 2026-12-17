@@ -13,6 +13,7 @@ export function shortLabel(id: string, fallback = "model"): string {
   if (!id) return fallback;
   const [provider, ...rest] = id.split(":");
   const model = rest.join(":") || provider;
+  if (provider === "codexcli") return `Codex CLI · ${model}`;
   return provider === "claudecli" ? `Claude CLI · ${model}` : model;
 }
 
@@ -47,7 +48,7 @@ export function ModelPicker({ value, onChange, fallback }: {
   const choices = report?.choices ?? [];
   const missing = (report?.providers ?? []).filter((p) => !p.ready);
   const byProvider = choices.reduce<Record<string, ModelChoice[]>>((acc, c) => { (acc[c.providerName] ??= []).push(c); return acc; }, {});
-  const usingCli = value.startsWith("claudecli:");
+  const usingCli = value.startsWith("claudecli:") || value.startsWith("codexcli:");
 
   const pick = (id: string) => { onChange(id); setOpen(false); };
 
@@ -84,7 +85,7 @@ export function ModelPicker({ value, onChange, fallback }: {
                   <div key={p.id} className="menu-note">
                     <b>{p.name}</b>
                     <small>{p.fix ?? p.reason ?? "not set up yet"}</small>
-                    {p.id === "claudecli" && (
+                    {(p.id === "claudecli" || p.id === "codexcli") && (
                       <button type="button" className="rbtn" disabled={checking}
                         onClick={(e) => { e.stopPropagation(); void recheck(); }}>{checking ? "Checking…" : "Check again"}</button>
                     )}

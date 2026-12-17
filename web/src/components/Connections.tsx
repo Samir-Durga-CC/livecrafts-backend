@@ -19,6 +19,10 @@ import { confirmAction } from "./ui";
 
 /** The steps for one platform. Everything else about a provider comes from the backend (PROVIDERS in models.ts). */
 const GUIDE: Record<string, { blurb: string; steps: string[]; link?: { href: string; label: string } }> = {
+  codexcli: {
+    blurb: "Use Codex CLI on the backend or through Your computer. Usage counts toward the signed-in account.",
+    steps: ["Run npm install -g @openai/codex", "Run codex login and sign in with ChatGPT", "Start or restart the connector on your computer, then check again"],
+  },
   claudecli: {
     blurb: "Answers on a Claude subscription instead of an API key: on your own computer through “Your computer” below, or on the machine running this backend.",
     steps: [
@@ -79,7 +83,7 @@ const LOCAL_PRESETS: { name: string; baseUrl: string; model: string; note: strin
 ];
 
 /** Gateway (single multi-model key) & Claude first, then individual APIs, then local servers. */
-const ORDER = ["gateway", "claudecli", "anthropic", "openai", "google", "groq", "openrouter", "custom"];
+const ORDER = ["gateway", "claudecli", "codexcli", "anthropic", "openai", "google", "groq", "openrouter", "custom"];
 const rank = (id: string) => { const i = ORDER.indexOf(id); return i === -1 ? ORDER.length : i; };
 
 export function ConnectionsSection() {
@@ -106,14 +110,14 @@ export function ConnectionsSection() {
   }
 
   /** Looks at the Claude CLI on the backend machine again, so signing in there needs no restart and no reload. */
-  async function recheck() {
+  async function recheck(id: string) {
     setBusy("recheck"); setMsg(null);
     try {
       const r = await api.recheckProviders();
       setList(r.models);
-      const cli = r.models.find((x) => x.id === "claudecli");
-      setMsg({ id: "claudecli", ok: !!cli?.ready, text: cli?.ready ? `Connected${cli.cli?.version ? ` (${cli.cli.version})` : ""} - no API key needed.` : (cli?.fix ?? cli?.reason ?? "The Claude CLI still cannot answer.") });
-    } catch (e) { setMsg({ id: "claudecli", ok: false, text: (e as Error).message }); }
+      const cli = r.models.find((x) => x.id === id);
+      setMsg({ id, ok: !!cli?.ready, text: cli?.ready ? `Connected${cli.cli?.version ? ` (${cli.cli.version})` : ""} - no API key needed.` : (cli?.fix ?? cli?.reason ?? "The CLI still cannot answer.") });
+    } catch (e) { setMsg({ id, ok: false, text: (e as Error).message }); }
     finally { setBusy(""); }
   }
 
@@ -235,11 +239,11 @@ export function ConnectionsSection() {
                     </div>
                   )}
 
-                  {p.id === "claudecli" && <YourComputer onChange={() => void recheck()} />}
+                  {(p.id === "claudecli" || p.id === "codexcli") && <YourComputer onChange={() => void recheck(p.id)} />}
 
                   {p.needsNoKey ? (
                     <div className="dialog-actions left">
-                      <button className="btn primary sm" disabled={!!busy} onClick={() => void recheck()}>{busy === "recheck" ? "Checking…" : "Check again"}</button>
+                      <button className="btn primary sm" disabled={!!busy} onClick={() => void recheck(p.id)}>{busy === "recheck" ? "Checking…" : "Check again"}</button>
                       {p.cli?.bin && <span className="muted small">Found at <code>{p.cli.bin}</code></span>}
                     </div>
                   ) : (

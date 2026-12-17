@@ -109,7 +109,7 @@ export async function providerStatus() {
       reason,
       fix,
       /** The built-in examples plus every model name the person added for this provider. */
-      models: [...new Set([...p.examples, ...secrets.providerModels(p.id)])],
+      models: [...new Set([...p.examples, ...(cliStat?.models ?? []), ...secrets.providerModels(p.id)])],
       keySource: cliStat ? (cliStat.ready ? "cli" : "none") : secrets.providerSource(p.id),
       baseUrl: p.needsBaseUrl ? baseUrl : undefined,
       ...(cliStat ? { cli: cliStat } : {}),

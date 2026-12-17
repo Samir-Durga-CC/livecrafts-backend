@@ -39,7 +39,7 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
     finally { setBusy(false); }
   }
   async function revoke() {
-    if (!(await confirmAction({ title: "Disconnect your computer?", description: "Its token stops working. The Claude CLI here can only answer again after you make a new one.", confirmLabel: "Disconnect", destructive: true }))) return;
+    if (!(await confirmAction({ title: "Disconnect your computer?", description: "Its token stops working. This disconnects both Claude and Codex on this computer.", confirmLabel: "Disconnect", destructive: true }))) return;
     setBusy(true); setErr("");
     try { setInfo(await api.revokeConnector()); setToken(""); onChange(); }
     catch (e) { setErr((e as Error).message); }
@@ -78,7 +78,8 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
             {c?.loggedIn ? <>, signed in{c.authMethod ? ` (${c.authMethod})` : ""}.</> : "."}
             {info.running ? <> Running {info.running} step{info.running > 1 ? "s" : ""} now.</> : null}
           </p>
-          {c && !(c.installed && c.loggedIn) && <div className="banner error">{c.error} {c.fix}</div>}
+          <p className="small">Codex CLI {info.codex?.loggedIn ? `signed in (${info.codex.version ?? "ready"})` : info.codex?.fix ?? "requires the latest connector."}</p>
+          {c && !info.codex?.loggedIn && !(c.installed && c.loggedIn) && <div className="banner error">{c.error} {c.fix}</div>}
           <div className="dialog-actions left">
             <button className="btn sm" disabled={busy} onClick={() => void create()}>New token</button>
             <button className="btn ghost danger sm" disabled={busy} onClick={() => void revoke()}>Disconnect</button>
@@ -89,9 +90,7 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
       {info && !info.connected && !token && (
         <>
           <p className="muted small">
-            Use the Claude subscription on your own computer, even though this backend runs on a server. A small program
-            on your computer keeps one connection open to here; Claude only answers through it - it cannot open files or
-            run anything on your computer.
+            Connect the CLI on your computer to Livecrafts. Keep the connector running while you chat.
           </p>
           <div className="dialog-actions left">
             <button className="btn primary sm" disabled={busy} onClick={() => void create()}>{busy ? "Making a token…" : info.hasToken ? "Connect again (new token)" : "Connect your computer"}</button>
@@ -104,7 +103,7 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
       {token && !info?.connected && (
         <>
           <ol className="conn-steps">
-            <li>On your computer: Node.js 22+ and Claude Code, signed in once with <code>claude auth login</code>.</li>
+            <li>On your computer: Node.js 22+ and either Codex CLI signed in with <code>codex login</code> or Claude Code signed in with <code>claude auth login</code>.</li>
             <li>Run these in a terminal. The token is shown only now - it is saved on your computer the first time.</li>
           </ol>
           {cmds.map((x) => (

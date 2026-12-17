@@ -33,7 +33,7 @@ import path from "node:path";
 import { claudeCodeSystem, runClaudeCodeInSandbox } from "./claudecode/sandboxClaude.js";
 import { sandboxBrowserShot } from "./opencode/cdpRelay.js";
 import { parseOpenCodeModel } from "./opencode/config.js";
-import { sandboxOpenCodeConfig, sandboxOpenCodeHost } from "./opencode/sandboxHost.js";
+import { enterSiteBox, sandboxOpenCodeConfig, sandboxOpenCodeHost } from "./opencode/sandboxHost.js";
 import { signSandboxPass } from "./opencode/sandboxAuth.js";
 import { SANDBOX_PATHS, shellSandboxProvider } from "./shellSandbox/index.js";
 import { chatModelFor, claudeCodeModelFor, newWebsiteInSandbox, NO_WEBSITE_YET_NOTE, newSandboxWordPressSite, siteNameFromPrompt, sandboxEngineModel, sandboxWordPressAvailable, sandboxWordPressFor, withSandboxSiteUrl, WP_SANDBOX_NOTE } from "./wpbox/sandboxSite.js";
@@ -320,7 +320,7 @@ export class JobRunner {
       const ocFallback = secrets.providerKey("openai") ? "opencode:openai/gpt-5.4-mini" : secrets.providerKey("anthropic") ? "opencode:anthropic/claude-sonnet-4-5" : "";
       const ocModel = requested.startsWith("opencode:") ? requested : ocFallback;
 
-      if (inSandbox && ocModel && site) { // the sandbox calls back at the public address: no local one needed
+      if (!requested.startsWith("codexcli:") && inSandbox && ocModel && site) { // the sandbox calls back at the public address: no local one needed
         const pass = inSandbox ? signSandboxPass({ jobId: job.id, siteId: site.id }) : "";
         const toolCalls = new Map<string, string>();
         let step = 0;
@@ -394,8 +394,10 @@ export class JobRunner {
   }
 
   /** Continue an interrupted or failed job from its saved conversation. */
-  resume(jobId: string): Job {
+  resume(jobId: string, model?: string): Job {
     const job = this.mustGet(jobId);
+    if (!["paused", "interrupted", "failed"].includes(job.status)) throw new Error(`Job is ${job.status}; only interrupted, failed or paused jobs can be resumed.`);
+    if (model !== undefined) job.model = model || undefined;
     if (job.status === "paused") {
       if (job.pending.some((x) => x.approved === undefined)) { this.setStatus(job, "waiting_approval", { count: job.pending.length }); return job; }
       job.messages.push({ role: "user", content: "[Continue where you stopped.]" });
@@ -403,7 +405,6 @@ export class JobRunner {
       this.kick(job.id);
       return job;
     }
-    if (job.status !== "interrupted" && job.status !== "failed") throw new Error(`Job is ${job.status}; only interrupted, failed or paused jobs can be resumed.`);
     job.error = undefined;
     this.setStatus(job, "queued");
     this.kick(job.id);
@@ -909,16 +910,33 @@ export class JobRunner {
     const stepMessages: ModelMessage[] = [];                                  // finished steps of this run
     const toolResults: { toolCallId: string; toolName: string; output: any; error?: string }[] = [];
     let block = "";
+    let releaseCodexSite: (() => void) | undefined;
     let mcpBundle: McpToolBundle | null = null;
     job.runStartedAt = new Date().toISOString();
     this.setStatus(job, "running");
     this.emit(job, "bg_log", { level: "info", message: storedSite ? `Session started on ${site.name}` : "Session started (new website / no site)" });
     try {
       const mode = job.approvalMode ?? (secrets.fullAccess() ? "auto" : "every");
+      // Register WordPress before constructing the bridge, tools and site context.
+      const project = job.siteId ? projects.get(job.projectId ?? defaultProjectId(job.siteId)) : undefined;
+      const selected = job.model || project?.model || (job.voice && config.voiceModel) || secrets.defaultModel();
+      if (selected.startsWith("codexcli:")) {
+        const onLog = (level: "info" | "warn" | "error", message: string) => this.emit(job, "bg_log", { level, message });
+        const wordpress = sandboxWordPressFor(site, this.sites, onLog,
+          (url) => this.emit(job, "site_ready", { siteId: site.id, url }));
+        if (wordpress?.keep) {
+          chatModelFor(site, selected);
+          const turn = await enterSiteBox({ provider: shellSandboxProvider()!, wordpress: { ...wordpress, keep: wordpress.keep }, onLog });
+          releaseCodexSite = turn.close;
+          ctl.abort.signal.throwIfAborted();
+          await (turn.box.startWp?.() ?? turn.box.wp);
+          Object.assign(site, this.sites.get(site.id));
+          onLog("info", "WordPress is ready for Codex CLI through Livecrafts tools.");
+        }
+      }
       const persona = storedSite ? await assistantSettings(site) : null;
       const cache: SiteCache | null = storedSite ? voiceSession(job.siteId, job.pageUrl) : null;
       const acc = job.accountId ? accounts.get(job.accountId) : undefined;
-      const project = job.siteId ? projects.get(job.projectId ?? defaultProjectId(job.siteId)) : undefined;
       const jiraWho = job.accountId ?? (job.actor ? "" : "_root");
       const jiraConn = project?.jira?.projectKey && jiraWho ? secrets.jira(jiraWho) : null;
       const abortSignal = AbortSignal.any([AbortSignal.timeout(config.jobTimeoutMs), ctl.abort.signal]);
@@ -1254,6 +1272,7 @@ export class JobRunner {
       this.emit(job, "error", { error: job.error });
       this.setStatus(job, "failed", { error: job.error });
     } finally {
+      releaseCodexSite?.();
       await mcpBundle?.closeAll().catch(() => {});
     }
   }

@@ -165,6 +165,18 @@ class WpAdminManager {
     await this.open(jobId, site, { bridge, actor: "person", url: site.url.replace(/\/+$/, "") + "/", tab: "preview" });
   }
 
+  /** A personal tab does not need WordPress credentials. Keep the site available in the first tab. */
+  async startPersonTab(jobId: string, site: Site, url?: string) {
+    const s = await this.session(jobId, site);
+    await this.takeOver(jobId, true);
+    if (!this.tabs(s).length) {
+      const preview = await this.pageFor(s, "preview");
+      void preview.goto(this.base(s) + "/", { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+    }
+    await this.personTab(jobId, { type: "newtab", url });
+    this.emit(s, { type: "state", state: "ready" });
+  }
+
   /** What the pane shows before it is connected. */
   async status(jobId: string) {
     const p = this.sessions.get(jobId);
@@ -450,7 +462,9 @@ class WpAdminManager {
         try { await assertPublic(u); } catch { this.emit(s, { type: "state", state: "ready", note: `${u.host} is not a public website.` } as WpMessage); return; }
         s.free.add(s.active);
       }
-      await s.pages[s.active]?.goto(u.href, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+      await s.pages[s.active]?.goto(u.href, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {
+        this.emit(s, { type: "state", state: "ready", note: `Could not open ${u.host}. Check the address and try again.` });
+      });
     }
   }
 

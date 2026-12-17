@@ -216,8 +216,8 @@ export async function sandboxBrowserShot(jobId: string, scale = 0.5): Promise<{ 
 }
 
 /** Pipe one Playwright MCP connection to Steel, watching it for the pane. */
-export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) {
-  const up = new WebSocket(upstreamUrl, { perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 });
+export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string | WebSocket) {
+  const up = typeof upstreamUrl === "string" ? new WebSocket(upstreamUrl, { perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 }) : upstreamUrl;
   const pendingToUp: (string | Buffer)[] = [];
   const own = new Set<number>();
   const answers = new Map<number, (m: any) => void>();
@@ -309,6 +309,21 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) 
       r.tabs.delete(m.params?.sessionId);
       if (r.active === m.params?.sessionId) { r.active = null; r.casting = null; setActive([...r.pageSessions].at(-1)); }
       if (r.active) emit(tabMsg(r));
+    } else if (m.method === "Page.frameNavigated" || m.method === "Page.navigatedWithinDocument") {
+      // Playwright can disable target discovery after attaching. Track top-level redirects and SPA routes too.
+      const tab = r.tabs.get(m.sessionId);
+      const frame = m.params?.frame;
+      const url = frame?.url ?? m.params?.url;
+      if (tab && url && (frame ? !frame.parentId : m.params?.frameId === tab.targetId) && tab.url !== url) {
+        tab.url = url;
+        tab.title = "";
+        if (r.active === m.sessionId) {
+          r.url = url;
+          r.title = "";
+          emit({ type: "url", url, title: "", tab: tab.tab });
+        }
+        emit(tabMsg(r));
+      }
     } else if (m.method === "Target.targetInfoChanged") {
       const info = m.params?.targetInfo ?? {};
       const t = [...r.tabs.values()].find((x) => x.targetId === info.targetId);
@@ -329,7 +344,7 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) 
     try { up.close(); } catch { /* gone */ }
     if (relays.get(jobId) === r) {
       relays.delete(jobId);
-      emit({ type: "state", state: "idle" });
+      emit({ type: "state", state: "closed" });
       // Keep the panes: the next connection of this chat (OpenCode reconnects per browser tool session) takes them.
       if (r.watchers.size) waiting.set(jobId, new Set([...(waiting.get(jobId) ?? []), ...r.watchers]));
     }

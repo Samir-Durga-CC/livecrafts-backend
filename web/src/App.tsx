@@ -23,9 +23,9 @@ import { Mark } from "./components/shell/Shell";
 import { replaceUrl, type Route } from "./router";
 import { markRead, notify } from "./notify";
 import { installApp, isInstalled, toggleFullscreen, useCanInstall } from "./install";
-import type { ApprovalMode, BackgroundLogEntry, BrowserFrame, ChangeRecord, JobEvent, JobSummary, SubagentRun, TerminalEntry, UploadedFile } from "./types";
+import type { ApprovalMode, BackgroundLogEntry, ChangeRecord, JobEvent, JobSummary, SubagentRun, TerminalEntry, UploadedFile } from "./types";
 import { isRun } from "./types";
-import { WRITE_TOOLS, groupRequests, prefs, titleOf, writeCount, type RequestGroup } from "./util";
+import { WRITE_TOOLS, groupRequests, prefs, titleOf, type RequestGroup } from "./util";
 import { BrowserPane } from "./workspace/BrowserPane";
 import { PreviewPane } from "./workspace/PreviewPane";
 import { HealthPane, builderOf, suggestionsOf, useHealth } from "./workspace/HealthPane";
@@ -69,8 +69,9 @@ export default function App({ route }: { route: Route }) {
   const [mode, setMode] = useState<ApprovalMode>(() => (localStorage.getItem("lc_mode") as ApprovalMode) || "auto");
   const layoutPickerOn = () => localStorage.getItem("lc_layout_picker") !== "off";
   const neverAskLayout = () => localStorage.setItem("lc_layout_picker", "off");
-  const [pick, setPick] = useState<string>(() => localStorage.getItem("lc_model") ?? "");
+  const [selection, setPick] = useState<string | null>(() => localStorage.getItem("lc_model"));
   const [baseLedger, setBaseLedger] = useState<ChangeRecord[]>([]);
+  const [agentFrame, setAgentFrame] = useState<{ id: string; url: string }>();
   const [navigate, setNavigate] = useState<{ url: string; n: number } | undefined>();
   // Automation runs report on their run page; the chat's strip is for this person's own other chats
   const backgroundJobs = shell.background.jobs.filter((j) => !isRun(j));
@@ -125,9 +126,18 @@ export default function App({ route }: { route: Route }) {
     setLayoutState((cur) => { const next = cur === "chat" ? "split" : cur; prefsWs.setLayout(next); return next; });
   }, [setTab]);
   useEffect(() => {
-    setLinkOpener((url) => { showTab("browser"); setOpenUrl({ url, n: Date.now() }); });
+    setLinkOpener((url) => {
+      showTab("browser");
+      setAgentFrame(undefined);
+      const base = sites.find((s) => s.id === siteId)?.url.replace(/\/+$/, "");
+      if (!URL.canParse(url)) return;
+      const target = new URL(url);
+      const sameSite = base && (target.origin + target.pathname === base || (target.origin + target.pathname).startsWith(base + "/"));
+      if (sameSite && !driver) setNavigate({ url: target.href, n: Date.now() });
+      else setOpenUrl({ url: target.href, n: Date.now() });
+    });
     return () => setLinkOpener(null);
-  }, [showTab]);
+  }, [showTab, sites, siteId, driver]);
   useEffect(() => { try { localStorage.setItem("lc_device", device); } catch { /* ignore */ } }, [device]);
   // The address bar says where the workspace is, so a link (or a reload) opens the same view.
   useEffect(() => {
@@ -195,14 +205,21 @@ export default function App({ route }: { route: Route }) {
   }, [setLayout, setTab, showTab]);
 
   useEffect(() => {
+    setAgentFrame(undefined); setOpenUrl(undefined); setNavigate(undefined);
     setEvents([]); setBaseLedger([]);
     if (!jobId) return;
     api.job(jobId).then((j) => { setBaseLedger(j.changes ?? []); if (j.approvalMode) setMode(j.approvalMode); }).catch(() => {});
     let browserShown = false;
     return followJob(jobId, (e) => {
       setEvents((cur) => [...cur, e]);
-      if (e.type === "status") { refreshJobs(); if (e.data?.status === "done" && Date.now() - new Date(e.ts || Date.now()).getTime() < 15_000) setMoreReloads((n) => n + 1); }
+      if (e.type === "status") { refreshJobs(); if (e.data?.status === "completed" && Date.now() - new Date(e.ts || Date.now()).getTime() < 15_000) setMoreReloads((n) => n + 1); }
       if (!fresh(e.ts)) return;
+      const frame = e.type === "browser_frame" ? e.data : e.type === "tool_end" && e.data.ok && e.data.ui?.browserStep ? e.data.ui : null;
+      if (frame && /^shot_[a-f0-9]+$/.test(frame.screenshotId) && /^https?:\/\//i.test(frame.url)) {
+        setAgentFrame({ id: frame.screenshotId, url: frame.url });
+        if (!browserShown) { browserShown = true; showTab("browser"); }
+      }
+      if (e.type === "status" && e.data.status !== "running") setAgentFrame(undefined);
       if (e.type === "tool_end" && e.data.tool === "show_in_workspace" && e.data.ok) applyShow(e.data.ui);
       // The assistant's browser: wp-admin tools, or OpenCode's own browser in a sandbox chat (steel_browser_*).
       // A sign-in handed to the person always brings the browser up: they have to act in it.
@@ -217,7 +234,6 @@ export default function App({ route }: { route: Route }) {
       }
       else if (e.type === "status" && (e.data.status === "completed" || e.data.status === "failed") && browserShown) {
         browserShown = false;
-        setTab("preview");
       }
     }, setLive);
   }, [jobId, refreshJobs, refreshSites, applyShow, setTab, showTab]);
@@ -244,18 +260,9 @@ export default function App({ route }: { route: Route }) {
     if (was !== null && deployedSeqs.length > was && site)
       notify({ siteId: site.id, section: "changes", title: "The assistant deployed your changes", body: `${site.name}: they are live. It is in the release history.`, url: linkTo(site.id, jobId || undefined, "changes") });
   }, [deployedSeqs.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The preview reloads after each change, when the assistant asks (show_in_workspace reload) and when a reply ends: an
-  // agent in a sandbox changes the site from its own shell too, which no change event announces.
   const [moreReloads, setMoreReloads] = useState(0);
   // A link in the chat opens in a new tab of the Browser pane (Markdown.tsx); Ctrl/Cmd-click still opens a browser tab.
   const [openUrl, setOpenUrl] = useState<{ url: string; n: number } | undefined>();
-  const reloadKey = useMemo(() => writeCount(timeline) + events.filter((e) => e.type === "change_update").length + moreReloads, [timeline, events, moreReloads]);
-  const browserFrames = useMemo<BrowserFrame[]>(() => events.filter((e) => e.type === "browser_frame" && typeof e.data.screenshotId === "string").map((e) => ({
-    seq: e.seq, ts: e.ts, screenshotId: e.data.screenshotId, url: String(e.data.url ?? ""), title: e.data.title ? String(e.data.title) : undefined,
-    viewport: e.data.viewport, scrollY: typeof e.data.scrollY === "number" ? e.data.scrollY : undefined, scrollHeight: typeof e.data.scrollHeight === "number" ? e.data.scrollHeight : undefined,
-    action: e.data.action, click: e.data.click, label: e.data.label ? String(e.data.label) : undefined, device: e.data.device ? String(e.data.device) : undefined,
-    liveViewUrl: e.data.liveViewUrl ? String(e.data.liveViewUrl) : undefined,
-  })), [events]);
   const subagents = useMemo<SubagentRun[]>(() => {
     const map = new Map<string, SubagentRun>();
     for (const e of events) {
@@ -287,13 +294,14 @@ export default function App({ route }: { route: Route }) {
   const [stopping, setStopping] = useState(false);
   useEffect(() => { if (!working) setStopping(false); if (paused) setPauseKind("note"); }, [working, paused]);
   const stop = () => { setStopping(true); api.stop(jobId).catch((e) => { setStopping(false); guard(e); }); };
-  const cont = () => api.resume(jobId).catch(guard);
+  const pick = selection ?? job?.model ?? "";
+  const cont = () => api.resume(jobId, pick).catch(guard);
   const model = pick ? shortLabel(pick) : project?.model ? shortLabel(project.model) : health?.model ?? "model";
   const choose = (id: string) => { setPick(id); if (id) localStorage.setItem("lc_model", id); else localStorage.removeItem("lc_model"); };
   const title = job ? titleOf(job, titles) : "New chat";
   const chatStatus = (
     <>
-      {jobId && <Badge tone={STATUS_TONE[status] ?? "default"}>{working && <span className="spin" />}{STATUS_TEXT[status] ?? status}</Badge>}
+      {jobId && !working && <Badge tone={STATUS_TONE[status] ?? "default"}>{STATUS_TEXT[status] ?? status}</Badge>}
       {!live && jobId && <Badge tone="warning">Reconnecting</Badge>}
     </>
   );
@@ -330,7 +338,7 @@ export default function App({ route }: { route: Route }) {
     setProblem("");
     const text = replay ? prompt : commentsMessage(comments, prompt);
     try {
-      const args = { prompt: text, fileIds, pageUrl: ctx.pageUrl, selectedTarget: replay ? undefined : ctx.selectedTarget, approvalMode: mode, ...(layoutPickerOn() ? {} : { layoutPicker: false }), ...(pick ? { model: pick } : {}) };
+      const args = { prompt: text, fileIds, pageUrl: ctx.pageUrl, selectedTarget: replay ? undefined : ctx.selectedTarget, approvalMode: mode, ...(layoutPickerOn() ? {} : { layoutPicker: false }), model: pick };
       if (replay) {
         if (!jobId) throw new Error("Open the original chat to resend this message.");
         await api.message(jobId, { ...args, kind: paused ? "edit" : "new" });
@@ -360,7 +368,7 @@ export default function App({ route }: { route: Route }) {
   }
   async function revert(g: RequestGroup) {
     setProblem("");
-    try { const r = await api.revertRequest(jobId, g.requestId); say(`Reverted ${r.reverted} change${r.reverted === 1 ? "" : "s"}`); setTab("preview"); }
+    try { const r = await api.revertRequest(jobId, g.requestId); setMoreReloads(n => n + 1); say(`Reverted ${r.reverted} change${r.reverted === 1 ? "" : "s"}`); setTab("preview"); }
     catch (e) { guard(e); }
   }
   async function changeMode(m: ApprovalMode) {
@@ -473,7 +481,7 @@ export default function App({ route }: { route: Route }) {
       onAsk={(working || waiting) && jobId ? askOnTheSide : undefined}
       chips={commentChips} canSendExtra={comments.length > 0}
       notice={paused && <PausedBar kind={pauseKind} onKind={setPauseKind} onContinue={() => void cont()} />}
-      placeholder={waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Working. Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Describe what to change on the selected element(s)…" : site ? `Ask for any change on ${site.name}` : "Describe the new website, or attach a screenshot / reference URL…"}
+      placeholder={waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Describe what to change on the selected element(s)…" : site ? `Ask for any change on ${site.name}` : "Describe the new website, or attach a screenshot / reference URL…"}
       onClearContext={(k) => setCtx((c) => ({ ...c, [k]: undefined }))} onSend={(text, ids) => send(text, ids)}
       dictate={{ siteId: siteId || undefined, pageUrl: ctx.pageUrl }}
       addItems={[
@@ -482,8 +490,10 @@ export default function App({ route }: { route: Route }) {
       ]}
       footer={<>
         <ApprovalMenu mode={mode} onChange={(m) => void changeMode(m)} />
-        <ModelPicker value={pick} onChange={choose} fallback={project?.model ?? health?.model} />
-        <ContextMeter jobId={jobId} working={working} tick={job?.lastEventSeq ?? 0} />
+        <div className="composer-model">
+          <ModelPicker value={pick} onChange={choose} fallback={project?.model ?? health?.model} />
+          <ContextMeter jobId={jobId} working={working} tick={job?.lastEventSeq ?? 0} />
+        </div>
       </>} />
   );
 
@@ -524,7 +534,7 @@ export default function App({ route }: { route: Route }) {
   );
 
   const previewPane = (
-    <PreviewPane key={site?.id} siteUrl={site?.url} siteId={site?.id} pageUrl={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} device={device} onDevice={setDevice}
+    <PreviewPane key={site?.id} siteUrl={site?.url} siteId={site?.id} pageUrl={ctx.pageUrl} reloadKey={moreReloads} agentFrame={working ? agentFrame : undefined} navigate={navigate} device={device} onDevice={setDevice}
       comments={comments} onComment={addComment} onRemoveComment={removeComment} commenting={commenting} onCommenting={setCommenting}
       browserOnly={browserOnly} onToggleBrowserOnly={() => setLayout(browserOnly ? "split" : "browser")}
       onBrowse={(url) => { showTab("browser"); setOpenUrl({ url, n: Date.now() }); }}
@@ -557,7 +567,7 @@ export default function App({ route }: { route: Route }) {
       <TabsPanel value="browser" className="ws-panel">
         <AgentBrowser jobId={jobId} working={working} waiting={waiting} onDriver={setDriver} idleView={previewPane}
           onAttachScreenshot={(file, preview) => setAttachedFile({ file, preview, n: Date.now() })}
-          onSendAnnotations={(msg) => void send(msg, []).catch(() => {})} openUrl={openUrl} />
+          onSendAnnotations={(msg) => void send(msg, []).catch(() => {})} openUrl={openUrl} onOpened={() => setOpenUrl(undefined)} />
       </TabsPanel>
       {compare && <TabsPanel value="compare" className="ws-panel"><ComparePane data={compare} onAsk={ask} busy={working || waiting} /></TabsPanel>}
       <TabsPanel value="activity" className="ws-panel">
@@ -615,7 +625,7 @@ export default function App({ route }: { route: Route }) {
           <span className="ws-title-text" title={title}>{title}</span>
           {!narrow && chatStatus}
           {driver && <Badge tone={driver === "person" ? "warning" : "info"} dot><span className="ws-driver">Browser: {driver === "person" ? "you" : "assistant"}</span></Badge>}
-          {(status === "failed" || status === "interrupted") && <button type="button" className="btn ghost sm" onClick={() => api.resume(jobId).catch(guard)}><Icon.Retry size={14} />Resume</button>}
+          {(status === "failed" || status === "interrupted") && <button type="button" className="btn ghost sm" onClick={() => void cont()}><Icon.Retry size={14} />Resume</button>}
         </div>
       </HeaderSlot>
       <HeaderSlot side="right">
@@ -771,7 +781,8 @@ export default function App({ route }: { route: Route }) {
 /** Agent tools whose results change what the Health tab shows. */
 const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "mark_finding", "list_plugins"]);
 
-function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl }: {
+function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
+  onOpened: () => void;
   jobId: string; working: boolean; waiting: boolean; openUrl?: { url: string; n: number };
   onDriver: (d: "assistant" | "person" | null) => void;
   idleView?: ReactNode;
@@ -782,7 +793,7 @@ function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScr
     <div className="ab">
       <div className="ab-stage">
         <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={onDriver} idleView={idleView}
-          onAttachScreenshot={onAttachScreenshot} onSendAnnotations={onSendAnnotations} openUrl={openUrl} />
+          onAttachScreenshot={onAttachScreenshot} onSendAnnotations={onSendAnnotations} openUrl={openUrl} onOpened={onOpened} />
       </div>
     </div>
   );

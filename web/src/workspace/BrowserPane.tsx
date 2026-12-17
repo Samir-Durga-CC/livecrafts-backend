@@ -93,10 +93,11 @@ interface Annotation {
   edits: Partial<InspectedEl["styles"] & { text: string }>;
 }
 
-export function BrowserPane({ jobId, running, waiting = false, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl }: {
+export function BrowserPane({ jobId, running, waiting = false, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
   jobId: string; running: boolean; waiting?: boolean;
   /** A link to open in a new tab here (a link in the chat); n changes for each click. */
   openUrl?: { url: string; n: number };
+  onOpened?: () => void;
   /** Who drives the open browser, for the top bar; null when none is open. */
   onDriver?: (d: "assistant" | "person" | null) => void;
   idleView?: ReactNode;
@@ -165,6 +166,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
     if (!jobId || !visible) return; // a hidden page stops watching: the backend only streams while someone looks
     let stop = false, timer = 0, tries = 0, drawn = 0;
     let ws: WebSocket | null = null;
+    let activeTab = "";
 
     const retry = () => {
       if (stop) return;
@@ -191,7 +193,18 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
     };
     const event = (m: any) => {
       switch (m?.type) {
+        case "navigation_error":
+          toast.error("Unable to open the browser. Check the browser connection and try again.");
+          break;
         case "tab":
+          if (!m.tabs?.length) break;
+          if (activeTab !== m.active) {
+            activeTab = m.active;
+            ++drawn;
+            setFramed(false);
+            const c = canvas.current;
+            if (c) c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+          }
           setScreen({ active: m.active, tabs: m.tabs, list: Array.isArray(m.list) ? m.list : m.tabs.map((id: string) => ({ id, title: "", url: "" })), device: m.device, width: m.width, height: m.height });
           setOpen(true);
           break;
@@ -203,13 +216,14 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
         }
         case "control": setBy(m.by === "person" ? "person" : "assistant"); break;
         case "state":
+          if (m.state === "ready" && m.note && !m.phase) toast(String(m.note));
           setRun(m.state);
           if (m.state === "signed-out") { setSignedOut(true); if (m.note === "waiting") notify({ section: "browser", title: "Sign-in needed", body: "Livecrafts is waiting for you to sign in to wp-admin in the Browser tab.", url: `${location.pathname}${location.search.replace(/([?&])tab=[^&]*/, "$1tab=browser")}`, tone: "warn" }); }
           if (m.state === "ready") setSignedOut(false);
           if (m.state === "closed") {
             setOpen(false); setFramed(false); setAct(null); setBy("assistant");
             if (m.note === "deleted") { stop = true; setLink("gone"); ws?.close(); }
-          } else setOpen(true);
+          }
           break;
         case "act": setAct({
           kind: m.kind, x: m.x, y: m.y, w: m.w, h: m.h, label: String(m.label ?? ""), tab: m.tab, n: performance.now(),
@@ -513,7 +527,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
     setPropsOpen(false);
   };
 
-  const page = addr[screen.active] ?? { url: "", title: "" };
+  const page = addr[screen.active] ?? screen.list.find(t => t.id === screen.active) ?? { url: "", title: "" };
   /** A tab with nothing in it yet (a new tab): the Livecrafts new-tab page and an empty address bar. */
   const blankPage = open && (!page.url || page.url === "about:blank");
   useEffect(() => {
@@ -534,17 +548,31 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   const addrEl = useRef<HTMLInputElement>(null);
   // Tab actions as in any browser. While the assistant drives, using them takes control first (the server runs the
   // messages in order, so the action lands after the switch).
-  const asPerson = (m: Out) => { if (!control) return; if (!mine) takeOver(true); send(m); };
+  const asPerson = (m: Out) => { if (!control) return; if (!mine) send({ type: "control", on: true }); send(m); };
   // + : a blank tab, the cursor in the address bar.
   const newTab = () => { asPerson({ type: "newtab" }); setTyped(""); requestAnimationFrame(() => addrEl.current?.focus()); };
   // A link from the chat: a new tab at that address (once per click, as soon as the line is up).
   const opened = useRef(0);
   useEffect(() => {
-    if (!openUrl || openUrl.n === opened.current || link !== "live" || !control) return;
+    if (!openUrl || openUrl.n === opened.current) return;
+    if (!jobId || link === "gone" || (link === "live" && (!available || !control))) {
+      opened.current = openUrl.n;
+      onOpened?.();
+      toast.error(!jobId ? "Start a chat to browse external websites." : "Live browser unavailable. Check your browser connection and permissions.");
+      return;
+    }
+    if (link === "lost") {
+      opened.current = openUrl.n;
+      onOpened?.();
+      toast.error("Browser disconnected. Try again after it reconnects.");
+      return;
+    }
+    if (link !== "live") return;
     opened.current = openUrl.n;
+    onOpened?.();
     asPerson({ type: "newtab", url: openUrl.url });
-    if (!openUrl.url) { setTyped(""); if (open) requestAnimationFrame(() => addrEl.current?.focus()); else focusAddr.current = true; } // a blank tab: the cursor goes to the address bar
-  }, [openUrl, link, control]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!openUrl.url) { setTyped(""); if (open) requestAnimationFrame(() => addrEl.current?.focus()); else focusAddr.current = true; }
+  }, [openUrl, link, control, available, jobId]); // eslint-disable-line react-hooks/exhaustive-deps
   // The address bar exists only once the browser shows: focus it then.
   const focusAddr = useRef(false);
   useEffect(() => {
@@ -555,6 +583,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   const tabTitle = (t: BrowserTabInfo) => {
     const a = addr[t.id];
     const title = a?.title || t.title;
+    if (a?.url === "about:blank" || (!a && t.url === "about:blank")) return "New tab";
     if (title) return title.replace(/\s+[‹«|-]\s+[^‹«|-]*WordPress\s*$/, "").replace(/\s+[‹«]\s+.*$/, "") || title;
     const { path } = splitUrl(a?.url || t.url);
     return t.id === "admin" ? "wp-admin" : path || "New tab";
@@ -580,7 +609,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
       action={control ? <button type="button" className="btn sm" onClick={() => void openAdmin()} disabled={opening}><Icon.Window size={14} /> Open wp-admin</button> : undefined} />;
   }
 
-  if ((!jobId || (!open && !opening && run !== "starting" && known && link === "live")) && idleView) {
+  if ((!jobId || (!open && !opening)) && idleView) {
     return <>{idleView}</>;
   }
 
@@ -667,7 +696,6 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
             <svg width="20" height="24" viewBox="0 0 18 22"><path d="M2 1.6v17.1l4.5-4.3 3.1 6.5 3-1.4-3.1-6.4h6.3z" fill="#16181b" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg>
             {here?.label && <span className={cx("bp-label", label && "on")}>Livecrafts · {here.label}</span>}
           </div>
-          {open && !framed && <div className="bp-wait" role="status"><span className="spin" /> Loading the page…</div>}
           {annotations.map((a) => (
             <div key={a.id} className="bp-pin-box" style={{ left: a.el.box.x * fit, top: a.el.box.y * fit, width: Math.max(12, a.el.box.w * fit), height: Math.max(12, a.el.box.h * fit) }}>
               <span className="bp-pin-num">{a.n}</span>

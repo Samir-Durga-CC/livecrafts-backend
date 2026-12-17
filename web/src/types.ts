@@ -248,6 +248,7 @@ export interface ConnectorInfo {
   machine?: string;
   platform?: string;
   version?: string;
+  codex?: { installed: boolean; loggedIn: boolean; version?: string; error?: string; fix?: string };
   claude?: { installed: boolean; loggedIn: boolean; version?: string; authMethod?: string; error?: string; fix?: string };
   running: number;
 }

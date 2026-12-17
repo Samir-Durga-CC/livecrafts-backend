@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import os from "node:os";
+import fs from "node:fs/promises";
+import path from "node:path";
 import type {
   LanguageModelV4,
   LanguageModelV4CallOptions,
@@ -12,7 +14,17 @@ import type {
 import { parseReply, brokenNote, render, stdinFor, type CliJob, type CliStatus, type Run, type RunOpts } from "./claudeCli.js";
 import { connector } from "./connector.js";
 
-export const CODEX_CLI_MODELS = ["default", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "o3"];
+export const CODEX_CLI_MODELS = ["default"];
+
+// Only expose visible slugs, never the rest of the CLI cache. New installs can always use the CLI default.
+async function visibleModels(): Promise<string[]> {
+  try {
+    const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+    const cache = JSON.parse(await fs.readFile(path.join(home, "models_cache.json"), "utf8"));
+    return cache.models.filter((m: any) => m?.visibility === "list" && typeof m.slug === "string" && /^[\w.-]{1,80}$/.test(m.slug))
+      .map((m: any) => m.slug).slice(0, 64);
+  } catch { return []; }
+}
 
 const id = (p: string) => `${p}${crypto.randomBytes(8).toString("hex")}`;
 
@@ -147,7 +159,9 @@ function parseCodexStdout(stdout: string, stderr: string, code: number | null) {
     } catch { /* ignore non-JSON lines */ }
   }
   if (!text && (code !== 0 || errMsg)) {
-    throw new Error(errMsg || stderr.trim() || `Codex CLI exited with code ${code ?? "null"}`);
+    const reason = errMsg || stderr.trim() || `Codex CLI exited with code ${code ?? "null"}`;
+    if (/model is not supported/i.test(reason)) throw new Error(`${reason} Select Codex CLI · default and retry.`);
+    throw new Error(reason);
   }
   return { text, usage, threadId };
 }
@@ -173,6 +187,7 @@ export async function codexCliStatus(force = false): Promise<CliStatus> {
   const auth = await execOnce(bin, ["login", "status"], 5_000);
   const loggedIn = auth.code === 0;
   const s: CliStatus = {
+    models: loggedIn ? await visibleModels() : [],
     ready: loggedIn,
     installed: true,
     version,

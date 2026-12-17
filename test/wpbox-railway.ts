@@ -292,9 +292,18 @@ console.log("\n6f) which chats run in the sandbox, on which model");
   secrets.setShellSandboxSettings({ publicUrl: "https://livecrafts-staging.example.test" });
   assert.equal(sandboxWordPressAvailable(), true); assert.equal(chatModelFor(made, "gpt-5.5"), "opencode:openai/gpt-5.5"); ok("set up: a sandbox WordPress site always runs as the sandbox coding agent");
   assert.ok(newWebsiteInSandbox("gpt-5.5") && newWebsiteInSandbox("claudecli:sonnet") && newWebsiteInSandbox("claudecode:opus")); ok("a new-website chat gets a sandbox website on an API model and on a Claude Code model (Claude CLI · sonnet)");
+  assert.ok(newWebsiteInSandbox("codexcli:default"));
+  assert.equal(chatModelFor(made, "codexcli:default"), "codexcli:default");
   assert.throws(() => chatModelFor(made, "google:gemini-3.5-flash"), /cannot run there\. Pick an OpenAI, Anthropic/); ok("a model the sandbox cannot run: says which ones can");
 }
 
+secrets.setShellSandboxSettings({ sandboxAgent: "claude-code" });
+const existingSandbox = newSandboxWordPressSite(sites);
+assert.equal(chatModelFor(existingSandbox, "claudecli:sonnet"), "claudecode:sonnet");
+assert.equal(chatModelFor(existingSandbox, "codexcli:default"), "codexcli:default");
+assert.equal(chatModelFor(existingSandbox, "codexcli:gpt-5.5"), "codexcli:gpt-5.5");
+ok("switching an existing Claude sandbox to Codex default or an explicit Codex model preserves the selection");
+secrets.setShellSandboxSettings({ sandboxAgent: "opencode" });
 console.log("\n7) registering is shared with local boxes");
 {
   const log: string[] = [];
