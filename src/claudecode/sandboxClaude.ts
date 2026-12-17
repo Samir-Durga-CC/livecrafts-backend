@@ -70,6 +70,8 @@ export function claudeCodeSystem(sys: string): string {
     + "TABS: one browser, many tabs - browser_tabs (list, new, select, close); open several sites side by side and close tabs you are done with. The person sees every tab in their Browser pane and can open tabs of their own there: leave their tabs alone unless they ask. "
     + "BEFORE YOU SAY DONE: after changing the site, reload the page in your browser and look at it, then call mcp__livecraft__show_in_workspace with reload true so the person's preview shows the new site - never say it is done (or cleaned up) before you have seen the new page. "
     + "LINKS: to show the person a page, give the full https address in your answer; a click opens it in a new tab of their Browser pane. "
+    + "YOUR WEBSITE'S MACHINE: mcp__livecraft__website - status, start, restart (WordPress hung or broke), stop (save and stop after this reply). "
+    + "Your own browser down? Say so plainly and use mcp__livecraft__screenshot_page; do not install a browser in this machine. "
     + "SIGN-INS: when a page needs a login, a captcha or a code, open it in your browser and call mcp__livecraft__request_sign_in with one sentence for the person: they sign in on your page themselves and hand it back, then you continue. Never ask for passwords in chat and never type credentials yourself. "
     + "Changes to the customer's WordPress site still go through the mcp__livecraft__* tools (they keep the history and ask the person when needed).";
 }
@@ -236,12 +238,14 @@ export function claudeEventMapper(r: Pick<OpenCodeRun, "onTextDelta" | "onTool" 
 /** Runs one chat request with Claude Code in the site's sandbox. Same shape as runOpenCode, so jobs.ts can pick either. */
 export async function runClaudeCodeInSandbox(r: OpenCodeRun & { sandbox: ClaudeSandbox }): Promise<OpenCodeResult> {
   const sb = r.sandbox, p = sb.provider;
-  const { box, close } = await enterSiteBox({ provider: p, wordpress: sb.wordpress, onLog: r.onLog });
+  // WordPress (a woken site: ~8 s) and Claude Code's bridge (~4 s) start side by side.
+  const { box, close } = await enterSiteBox({ provider: p, wordpress: sb.wordpress, onLog: r.onLog, wpInBackground: true });
   let runId = "";
   let bridge: { base: string; auth: string } | null = null;
   const stopRun = () => { if (bridge && runId) void fetch(`${bridge.base}/stop/${runId}`, { method: "POST", headers: { authorization: bridge.auth }, signal: AbortSignal.timeout(8_000) }).catch(() => {}); };
   try {
-    bridge = await ensureBridge(p, box, r.onLog);
+    const [br] = await Promise.all([ensureBridge(p, box, r.onLog), box.wp]);
+    bridge = br;
     // From here on the work clock runs (if there is one).
     const signal = r.workTimeoutMs ? AbortSignal.any([r.abortSignal, AbortSignal.timeout(r.workTimeoutMs)]) : r.abortSignal;
     signal.addEventListener("abort", stopRun, { once: true });

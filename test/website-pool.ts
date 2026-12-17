@@ -11,9 +11,9 @@ import assert from "node:assert/strict";
 process.env.LC_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "lc-pool-"));
 process.env.LC_SITE_BOX_IDLE_MS = "300";
 const pool = await import("../src/opencode/sandboxPool.js");
-const { openSiteBox, siteBox } = await import("../src/opencode/sandboxHost.js");
+const { openSiteBox, siteBox, enterSiteBox, keepSiteBoxAwake, siteBoxInfo } = await import("../src/opencode/sandboxHost.js");
 const { siteNameFromPrompt, newSandboxWordPressSite, websiteSummary, sandboxWordPressFor, NO_WEBSITE_YET_NOTE } = await import("../src/wpbox/sandboxSite.js");
-const { createWebsite, listWebsites } = await import("../src/wpbox/agentTools.js");
+const { createWebsite, listWebsites, websiteControl, RESTART_WP } = await import("../src/wpbox/agentTools.js");
 const { JsonStore } = await import("../src/store.js");
 const { CLAUDE_CODE_DIR, wordpressTemplate } = await import("../src/wpbox/railwayRecipe.js");
 
@@ -134,6 +134,44 @@ console.log("\n9) summary and names");
   const s = await websiteSummary(async () => ({ exitCode: 0, stdout: "wp=7.1.4\nphp=8.3.6\ntheme=x\nplugins=\n", stderr: "", timedOut: false, truncated: false }), { id: "s", name: "N", url: "https://r.test/s/" } as any);
   assert.equal(s.url, "https://r.test/s"); assert.equal(s.plugins, undefined); ok("summary copes with no plugins and a trailing slash");
   assert.equal(siteNameFromPrompt("what is SEO?"), "What is SEO"); ok("a question gets a plain name (it is only shown if a website is made)");
+}
+
+console.log("\n10) a woken website: the agent starts while WordPress comes up; the agent controls the machine");
+{
+  pool.stopSandboxPool();
+  const s3 = newSandboxWordPressSite(sites, "Woken");
+  const w3 = sandboxWordPressFor(s3, sites)!;
+  w3.template = async () => image as any;
+  let finish!: () => void;
+  w3.start = (c: any) => new Promise((r) => { finish = () => { c.onLocalReady?.(`https://wp-${c.sandbox.id}.test`); r({}); }; });
+  const t = await Promise.race([enterSiteBox({ provider: f.p, wordpress: w3 as any, wpInBackground: true }), sleep(500).then(() => null)]);
+  assert.ok(t, "enterSiteBox waited for WordPress"); ok("with wpInBackground the chat's box is handed over before WordPress is up (agent and WordPress start side by side)");
+  assert.equal(siteBoxInfo(s3.id).state, "starting");
+  let waited = false; void t!.box.wp.then(() => { waited = true; });
+  finish(); await sleep(20);
+  assert.ok(waited); assert.equal(siteBoxInfo(s3.id).state, "running"); ok("box.wp resolves once WordPress answers; the state reads running");
+  const ex: string[] = [];
+  const realExec = f.p.exec; f.p.exec = async (id: string, c: string) => { ex.push(c); return c === RESTART_WP ? { exitCode: 0, stdout: "UP\n", stderr: "", timedOut: false, truncated: false } : realExec(id, c); };
+  const d3 = { siteId: s3.id, sites, record: deps.record };
+  const st = await websiteControl(d3, { action: "status" }) as any;
+  assert.equal(st.ok, true); assert.equal(st.state, "running"); assert.equal(st.chats, 1); ok("website status: running, one chat in it");
+  const rs = await websiteControl(d3, { action: "restart" }) as any;
+  assert.equal(rs.restarted, true); assert.ok(ex.includes(RESTART_WP)); ok("website restart: restarts WordPress's PHP server in the box");
+  const box3 = t!.box;
+  box3.lastUsed = 0;
+  assert.equal(keepSiteBoxAwake(s3.id), true); assert.ok(Date.now() - box3.lastUsed < 1000); ok("the open Livecrafts tab keeps the box awake (lastUsed now)");
+  const sp = await websiteControl(d3, { action: "stop" }) as any;
+  assert.equal(sp.ok, true); assert.equal(box3.closing, false); ok("website stop: not while the agent is still running in it");
+  t!.close(); await sleep(50);
+  assert.equal(box3.closing, true); assert.equal(siteBoxInfo(s3.id).state, "off"); ok("...it stops (saved) once the reply ends");
+  const off = await websiteControl(d3, { action: "restart" }) as any;
+  assert.equal(off.ok, false); ok("restart on a stopped machine says to start it");
+  let woke = 0;
+  const on = await websiteControl({ ...d3, wake: () => { woke++; return { ok: true }; } }, { action: "start" }) as any;
+  assert.equal(woke, 1); assert.equal(on.ok, true); ok("website start wakes it from its save");
+  const pend = newSandboxWordPressSite(sites, "Not yet", { pending: true });
+  assert.equal(((await websiteControl({ ...d3, siteId: pend.id }, { action: "status" })) as any).ok, false); ok("no website yet: says create_website first");
+  f.p.exec = realExec;
 }
 
 pool.stopSandboxPool();

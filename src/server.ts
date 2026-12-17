@@ -72,10 +72,11 @@ import { passFrom } from "./opencode/sandboxAuth.js";
 import { z } from "zod";
 import { registerWebsiteTools } from "./wpbox/agentTools.js";
 import { startSandboxPool } from "./opencode/sandboxPool.js";
-import { ensureSandboxImage, SANDBOX_OC_PORT } from "./opencode/sandboxHost.js";
+import { ensureSandboxImage, SANDBOX_OC_PORT, siteBoxInfo } from "./opencode/sandboxHost.js";
+import { isSandboxWordPressSite } from "./wpbox/sandboxSite.js";
 import { WP_SITE_PORT, wordpressTemplateNow } from "./wpbox/railwayRecipe.js";
 import { handleLlmRelay, LLM_RELAY_PREFIX } from "./opencode/llmRelay.js";
-import { handleSiteRouterLookup, SITE_ROUTER_PREFIX } from "./wpbox/siteRouter.js";
+import { handleSiteRouterLookup, SITE_ROUTER_PREFIX, wakeSandboxSite } from "./wpbox/siteRouter.js";
 import { relayCdp, requestSandboxSignIn, SANDBOX_PANE_TYPES, sandboxBrowserActive, sandboxPane, watchSandboxBrowser } from "./opencode/cdpRelay.js";
 import { connectSandboxCdp } from "./steel.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
@@ -409,6 +410,17 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         if (b.view !== "live") preview = await new Bridge(ss).previewToken().then((t) => t.token).catch(() => undefined);
         try { return send(res, 200, await snapshotPage(ss.url, { url: page, device }, { preview })); }
         catch (e) { return send(res, 502, { error: (e as Error).message }); }
+      }
+      // ---- a sandbox website's box: GET its state; POST wakes it / keeps it awake while the person has it open (the app
+      // calls it every few minutes), so the next message does not wait for the box to come back.
+      const bx = url.pathname.match(/^\/sites\/([\w-]+)\/box$/);
+      if (bx && (req.method === "GET" || req.method === "POST")) {
+        const ss = sites.get(bx[1]);
+        if (!ss || !canUseSite(caller, ss.id)) return send(res, 404, { error: "Unknown site" });
+        if (!isSandboxWordPressSite(ss)) return send(res, 200, { sandbox: false });
+        if (req.method === "GET" || ss.build?.pending) return send(res, 200, { sandbox: true, ...siteBoxInfo(ss.id) });
+        const woke = wakeSandboxSite(ss, sites, "the person opening it");
+        return send(res, woke.ok ? 200 : 503, woke.ok ? { sandbox: true, ...siteBoxInfo(ss.id) } : { sandbox: true, error: woke.error });
       }
       // ---- the Websites dashboard's picture of a site's home page (the live site, as a visitor sees it; one a day)
       const tn = url.pathname.match(/^\/sites\/([\w-]+)\/thumbnail$/);
@@ -1255,7 +1267,7 @@ window.addEventListener('message',function(e){
         // A sandbox chat's agent can hand its browser page to the person (a sign-in, a captcha, a code) and wait.
         if (mcpJobId && req.headers["x-livecrafts-sandbox"]) { // (the pass was checked above: this chat's own)
           // The agent makes its own website when the request needs one (wpbox/agentTools.ts).
-          registerWebsiteTools(mcp, { siteId: ms.id, sites, record: { start: (t, i) => runner.recordMcpToolStart(mcpJobId, t, i), end: (t, i, v, ok, err) => runner.recordMcpToolEnd(mcpJobId, t, i, v, ok, err) } });
+          registerWebsiteTools(mcp, { siteId: ms.id, sites, wake: (st) => wakeSandboxSite(st, sites, "the agent"), record: { start: (t, i) => runner.recordMcpToolStart(mcpJobId, t, i), end: (t, i, v, ok, err) => runner.recordMcpToolEnd(mcpJobId, t, i, v, ok, err) } });
           const gone = new AbortController(); // the agent stopped (Stop, a crash): the wait ends with it
           res.on("close", () => gone.abort());
           mcp.registerTool("request_sign_in", {

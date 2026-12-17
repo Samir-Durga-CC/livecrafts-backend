@@ -47,6 +47,8 @@ export interface SendArgs { prompt: string; fileIds: string[]; /** The project a
 export interface PluginRelease { ok: boolean; version: string; channel: string; lastUpdated: string; requires: string; requiresPhp: string; fileName: string }
 
 export const api = {
+  /** A sandbox website's machine: wakes it / keeps it awake while the person has it open ({ sandbox: false } for other sites). */
+  keepSiteAwake: (siteId: string) => request<{ sandbox: boolean; state?: string; sleepsInMinutes?: number }>("POST", `/sites/${siteId}/box`),
   /** A question while the chat is working: answered on the side; the running request is not interrupted. */
   askOnTheSide: (jobId: string, prompt: string) => request<{ id: string }>("POST", `/jobs/${jobId}/ask`, { prompt }),
 

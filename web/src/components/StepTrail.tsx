@@ -34,6 +34,7 @@ const WORDS: Record<string, Words> = {
   browser_screenshot: ["Capturing page", "Captured page", "captured page"],
   request_sign_in: ["Waiting for you to sign in", "You signed in", "you signed in"],
   create_website: ["Making the website", "Made the website", "made website"], list_websites: ["Listing websites", "Listed websites", "listed websites"],
+  website: ["Checking the website's machine", "Checked the website's machine", "checked the website's machine"],
   // the agent's own machine (Claude Code and OpenCode names)
   Bash: ["Running command", "Ran command", "ran command"], bash: ["Running command", "Ran command", "ran command"],
   Read: ["Reading file", "Read file", "read file"], read: ["Reading file", "Read file", "read file"],

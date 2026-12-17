@@ -5,7 +5,7 @@ import type { Site } from "../types.js";
 import { secrets } from "../secrets.js";
 import { log } from "../usage.js";
 import { shellSandboxProvider } from "../shellSandbox/index.js";
-import { openSiteBox, siteBoxRoute } from "../opencode/sandboxHost.js";
+import { keepSiteBoxAwake, openSiteBox, siteBoxRoute } from "../opencode/sandboxHost.js";
 import { isSandboxWordPressSite, sandboxWordPressFor } from "./sandboxSite.js";
 
 /**
@@ -38,12 +38,26 @@ export async function handleSiteRouterLookup(req: http.IncomingMessage, res: htt
   if (site.build?.pending && now.state !== "ready") return send(404, { error: "This website is not made yet." });
   if (now.state === "ready") return send(200, { url: now.url });
   if (now.state === "off") {
-    const provider = shellSandboxProvider();
-    const wordpress = sandboxWordPressFor(site, sites, (level, message) => log(level === "error" ? "error" : "info", "site box", { site: site.id, message }));
-    if (!provider || !wordpress?.keep) return send(503, { error: "Sandboxes are not set up on this server." });
-    log("info", "site box: a visit wakes the site", { site: site.id });
-    void openSiteBox({ provider, wordpress: wordpress as Parameters<typeof openSiteBox>[0]["wordpress"] })
-      .catch((e) => log("error", "site box: could not start", { site: site.id, error: (e as Error).message }));
+    const woke = wakeSandboxSite(site, sites, "a visit");
+    if (!woke.ok) return send(503, { error: woke.error });
   }
   return send(202, { starting: true, name: site.name });
+}
+
+/**
+ * Starts a sandbox website's box if it is off (from its saved disk), without waiting: a visit through the router, the
+ * person opening it in Livecrafts, or the agent's website tool. A box that is up is only kept awake.
+ */
+export function wakeSandboxSite(site: Site, sites: JsonStore<Site>, who: string): { ok: true; state: "running" | "starting" } | { ok: false; error: string } {
+  if (!isSandboxWordPressSite(site)) return { ok: false, error: "This website does not live in a sandbox." };
+  if (site.build?.pending) return { ok: false, error: "This website is not made yet." };
+  if (keepSiteBoxAwake(site.id)) return { ok: true, state: siteBoxRoute(site.id).state === "ready" ? "running" : "starting" };
+  if (siteBoxRoute(site.id).state === "starting") return { ok: true, state: "starting" };
+  const provider = shellSandboxProvider();
+  const wordpress = sandboxWordPressFor(site, sites, (level, message) => log(level === "error" ? "error" : "info", "site box", { site: site.id, message }));
+  if (!provider || !wordpress?.keep) return { ok: false, error: "Sandboxes are not set up on this server." };
+  log("info", `site box: ${who} wakes the site`, { site: site.id });
+  void openSiteBox({ provider, wordpress: wordpress as Parameters<typeof openSiteBox>[0]["wordpress"] })
+    .catch((e) => log("error", "site box: could not start", { site: site.id, error: (e as Error).message }));
+  return { ok: true, state: "starting" };
 }

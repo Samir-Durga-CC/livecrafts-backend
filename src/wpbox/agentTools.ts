@@ -2,15 +2,18 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { JsonStore } from "../store.js";
 import type { Site } from "../types.js";
-import { siteBox } from "../opencode/sandboxHost.js";
+import { siteBox, siteBoxInfo } from "../opencode/sandboxHost.js";
+import { RUN_AS_LC, shQuote } from "../shellSandbox/index.js";
 import { isSandboxWordPressSite, websiteSummary } from "./sandboxSite.js";
+import { WP_SITE_PORT } from "./railwayRecipe.js";
 
 /**
  * The agent's own website tools in a sandbox chat (registered on the chat's MCP endpoint, server.ts):
  *   create_website - makes the chat's website when the agent decides the request needs one: a fresh WordPress in its
  *                    own box (taken warm from the pool, sandboxPool.ts), returned as a short summary;
- *   list_websites  - this chat's website and the person's other websites.
- * Putting it on the person's screen is the existing show_in_workspace tool.
+ *   list_websites  - this chat's website and the person's other websites;
+ *   website        - its machine: status, start (wake), restart WordPress, stop (saved, once the reply ends).
+ * Putting it on the person's screen (open, reload, close) is the existing show_in_workspace tool.
  */
 
 export interface WebsiteToolDeps {
@@ -57,7 +60,49 @@ export function listWebsites(d: WebsiteToolDeps) {
   };
 }
 
-export function registerWebsiteTools(mcp: McpServer, d: WebsiteToolDeps) {
+/** Restarts the site's PHP server in the box (same start as the first one; the logins exist already, so ~1 s). */
+export const RESTART_WP = `pkill -f -- '[-]S 0.0.0.0:${WP_SITE_PORT}' >/dev/null 2>&1; sleep 0.5; `
+  + `${RUN_AS_LC} sh -c ${shQuote(`LC_BOX_URL="$(cat /state/url 2>/dev/null)" nohup lc-wp up > /home/lc/wp.log 2>&1 &`)}; `
+  + `for i in $(seq 1 300); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${WP_SITE_PORT}/wp-login.php)" = 200 ] && echo UP && exit 0; sleep 0.1; done; echo NOT_READY; tail -20 /home/lc/wp.log`;
+
+export type WebsiteAction = "status" | "start" | "restart" | "stop";
+
+/** The website's machine, for the agent: what it is doing, and start / restart / stop. */
+export async function websiteControl(d: WebsiteToolDeps & { wake?: (site: Site) => { ok: boolean; error?: string } }, args: { action?: WebsiteAction }) {
+  const site = d.sites.get(d.siteId);
+  if (!site || !isSandboxWordPressSite(site)) return { ok: false, error: "This chat works on a connected website: it has no machine of its own to control." };
+  if (site.build?.pending) return { ok: false, error: "This chat has no website yet: create_website makes one." };
+  const action = args.action ?? "status";
+  const info = () => ({ name: site.name, url: site.url, ...siteBoxInfo(d.siteId) });
+  if (action === "status") {
+    return { ok: true, ...info(), note: "It sleeps after 30 min with no chat, visit or open Livecrafts tab (saved first; it comes back from that save on the next visit or message)." };
+  }
+  if (action === "start") {
+    const box = await (d.box ?? siteBox)(d.siteId);
+    if (!box) {
+      const woke = d.wake?.(site) ?? { ok: false, error: "Waking is not available here." };
+      if (!woke.ok) return { ok: false, error: woke.error };
+    }
+    const up = await (d.box ?? siteBox)(d.siteId);
+    await up?.wp.catch(() => {});
+    return { ok: true, ...info() };
+  }
+  const box = await (d.box ?? siteBox)(d.siteId);
+  if (!box) return { ok: false, error: "The website's machine is not running: website start wakes it." };
+  if (action === "restart") {
+    const r = await box.provider.exec(box.sandboxId, RESTART_WP, 60);
+    if (!/UP/.test(r.stdout)) return { ok: false, error: `WordPress did not come back: ${r.stdout.replace("NOT_READY", "").trim().slice(-400) || r.stderr.slice(0, 200)}` };
+    box.lastUsed = Date.now();
+    return { ok: true, restarted: true, ...info(), note: "WordPress restarted (PHP server; files and database kept). Reload pages to see it." };
+  }
+  if (action === "stop") {
+    box.stopWhenFree = "the agent stopped it";
+    return { ok: true, ...info(), note: "The machine is saved and stops once this reply ends (you run in it, so not before). The website keeps its address: a visit or the next message brings it back from the save." };
+  }
+  return { ok: false, error: `Unknown action ${action}: status, start, restart or stop.` };
+}
+
+export function registerWebsiteTools(mcp: McpServer, d: WebsiteToolDeps & { wake?: (site: Site) => { ok: boolean; error?: string } }) {
   mcp.registerTool("create_website", {
     description: "Make this chat's website: a fresh, empty WordPress of its own in your sandbox (a few seconds), with Livecrafts, ACF and Elementor active. "
       + "Call it when the request needs a website and the chat has none; one per chat (a second call returns the same one). Do not call it for questions. "
@@ -67,6 +112,19 @@ export function registerWebsiteTools(mcp: McpServer, d: WebsiteToolDeps) {
     d.record.start("create_website", args ?? {});
     const out = await createWebsite(d, args ?? {});
     d.record.end("create_website", args ?? {}, out, out.ok !== false, out.ok === false ? String((out as any).error) : undefined);
+    return text(out, out.ok === false);
+  });
+  mcp.registerTool("website", {
+    description: "This chat's website machine (the sandbox it runs in, which you also run in). action: status (running or not, minutes up, "
+      + "minutes until it sleeps), start (wake it from its save if it is off, and wait), restart (restart WordPress's PHP server: after a fatal "
+      + "error, a hung page, or a PHP setting change; files and database are kept), stop (save it and stop the machine once this reply ends: "
+      + "the person asked, or the work is finished for a long time). To open, reload or close the person's view of it use show_in_workspace "
+      + "(view preview / reload true / layout chat closes the pane).",
+    inputSchema: { action: z.enum(["status", "start", "restart", "stop"]).describe("What to do") },
+  }, async (args: any) => {
+    d.record.start("website", args ?? {});
+    const out = await websiteControl(d, args ?? {});
+    d.record.end("website", args ?? {}, out, out.ok !== false, out.ok === false ? String((out as any).error) : undefined);
     return text(out, out.ok === false);
   });
   mcp.registerTool("list_websites", {

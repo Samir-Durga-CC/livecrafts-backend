@@ -139,6 +139,17 @@ export default function App({ route }: { route: Route }) {
     return () => setLinkOpener(null);
   }, [showTab, sites, siteId, driver]);
   useEffect(() => { try { localStorage.setItem("lc_device", device); } catch { /* ignore */ } }, [device]);
+  // A website that lives in a sandbox: open in this tab = its machine is woken now and kept awake (every 3 min while the
+  // tab is visible), so a message does not wait for it to come back. Other sites answer { sandbox: false }: no more calls.
+  useEffect(() => {
+    if (!siteId) return;
+    let stop = false;
+    const ping = () => { if (!stop && document.visibilityState === "visible") api.keepSiteAwake(siteId).then((r) => { if (!r.sandbox) stop = true; }).catch(() => {}); };
+    ping();
+    const t = window.setInterval(ping, 180_000);
+    document.addEventListener("visibilitychange", ping);
+    return () => { stop = true; clearInterval(t); document.removeEventListener("visibilitychange", ping); };
+  }, [siteId]);
   // The address bar says where the workspace is, so a link (or a reload) opens the same view.
   useEffect(() => {
     const q = new URLSearchParams(location.search);

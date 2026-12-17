@@ -150,6 +150,10 @@ export interface SiteBox {
   startWp?: () => Promise<unknown>;
   chats: number;
   lastUsed: number;
+  /** When the box came up (ms). */
+  startedAt: number;
+  /** Stop the box once no chat uses it any more (the agent asked: website stop); the reason. */
+  stopWhenFree?: string;
   closing: boolean;
   /** One chat at a time drives OpenCode in the box: the next waits for this. */
   turn: Promise<void>;
@@ -158,6 +162,25 @@ export interface SiteBox {
 }
 
 export const siteBoxIdleMs = () => Number(process.env.LC_SITE_BOX_IDLE_MS) || 30 * 60_000;
+
+/** The person has the website open in Livecrafts (the app calls this every few minutes): its box stays up. */
+export function keepSiteBoxAwake(key: string): boolean {
+  const b = liveBoxes.get(key);
+  if (!b || b.closing) return false;
+  b.lastUsed = Date.now();
+  return true;
+}
+
+/** What the box is doing, for the agent's website tool and the app. */
+export function siteBoxInfo(key: string): { state: "running" | "starting" | "off"; sandboxId?: string; upMinutes?: number; sleepsInMinutes?: number; chats?: number; stopWhenFree?: string } {
+  const b = liveBoxes.get(key);
+  if (!b || b.closing) return { state: boxes.has(key) ? "starting" : "off" };
+  const left = b.chats > 0 ? undefined : Math.max(0, Math.round((siteBoxIdleMs() - (Date.now() - b.lastUsed)) / 60_000));
+  return {
+    state: b.siteUrl ? "running" : "starting", sandboxId: b.sandboxId.slice(0, 8), upMinutes: Math.round((Date.now() - b.startedAt) / 60_000),
+    ...(left !== undefined ? { sleepsInMinutes: left } : {}), chats: b.chats, ...(b.stopWhenFree ? { stopWhenFree: b.stopWhenFree } : {}),
+  };
+}
 const boxes = new Map<string, Promise<SiteBox>>();
 /** Boxes that exist right now, also while they start (the site registers itself through its fixed address then). */
 const liveBoxes = new Map<string, SiteBox>();
@@ -223,7 +246,7 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
   o.onSandbox?.(created.id);
 
   const box: SiteBox = {
-    key: keep.key, sandboxId: created.id, ocBase: "", wp: Promise.resolve(), chats: 0, lastUsed: Date.now(), closing: false,
+    key: keep.key, sandboxId: created.id, ocBase: "", wp: Promise.resolve(), chats: 0, lastUsed: Date.now(), startedAt: Date.now(), closing: false,
     turn: Promise.resolve(), provider: p, stop: async () => {},
   };
   liveBoxes.set(keep.key, box);
@@ -278,8 +301,11 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
         box.startWp = startWp;
         o.onLog?.("info", `Box ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s; the website is made when the agent asks for it`);
       } else {
-        await startWp();
-        o.onLog?.("info", `Site sandbox ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s; it stays up while the site is used`);
+        // WordPress starts in the background: a chat can start its agent meanwhile (enterSiteBox waits for it unless
+        // told not to). If it does not come up, the box goes.
+        void startWp().then(
+          () => o.onLog?.("info", `Site sandbox ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s; it stays up while the site is used`),
+          (e) => { o.onLog?.("warn", `WordPress did not start in the site's sandbox: ${(e as Error).message.slice(0, 200)}`); void box.stop("WordPress did not start"); });
       }
     }
     return box;
@@ -290,7 +316,10 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
  * A chat's turn in its site's box: opens the box (or joins it), then waits until no other chat drives an agent in it.
  * close() ends the turn (the box itself stays up until it is idle).
  */
-export async function enterSiteBox(o: Parameters<typeof openSiteBox>[0]): Promise<{ box: SiteBox; close: () => void }> {
+export async function enterSiteBox(o: Parameters<typeof openSiteBox>[0] & {
+  /** Do not wait for the site's WordPress here (the caller starts its agent meanwhile, then awaits box.wp itself). */
+  wpInBackground?: boolean;
+}): Promise<{ box: SiteBox; close: () => void }> {
   const box = await openSiteBox(o);
   box.chats++;
   box.lastUsed = Date.now();
@@ -302,9 +331,11 @@ export async function enterSiteBox(o: Parameters<typeof openSiteBox>[0]): Promis
   const close = () => {
     if (released) return; released = true;
     box.chats = Math.max(0, box.chats - 1); box.lastUsed = Date.now(); release();
+    if (box.chats === 0 && box.stopWhenFree) void box.stop(box.stopWhenFree);
   };
   if (box.chats > 1) o.onLog?.("info", "Another chat is working on this site; this one starts when it finishes.");
   await before;
+  if (!o.wpInBackground) await box.wp.catch((e) => { close(); throw e; });
   return { box, close };
 }
 
