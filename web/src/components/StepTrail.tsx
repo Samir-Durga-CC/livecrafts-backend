@@ -33,6 +33,7 @@ const WORDS: Record<string, Words> = {
   browser_open: ["Opening browser", "Opened browser", "opened browser"], browser_fill: ["Typing", "Filled field", "typed"], browser_scroll: ["Scrolling", "Scrolled", "scrolled"],
   browser_screenshot: ["Capturing page", "Captured page", "captured page"],
   request_sign_in: ["Waiting for you to sign in", "You signed in", "you signed in"],
+  create_website: ["Making the website", "Made the website", "made website"], list_websites: ["Listing websites", "Listed websites", "listed websites"],
   // the agent's own machine (Claude Code and OpenCode names)
   Bash: ["Running command", "Ran command", "ran command"], bash: ["Running command", "Ran command", "ran command"],
   Read: ["Reading file", "Read file", "read file"], read: ["Reading file", "Read file", "read file"],
@@ -74,6 +75,7 @@ export function stepTarget(it: ToolItem): string {
   if (t === "WebSearch") return cut(i.query, 60);
   if (/^(Task|Agent|task)$/.test(t)) return cut(i.description, 60);
   if (t === "request_sign_in") return cut(i.reason, 80);
+  if (t === "create_website") return cut(i.name, 60);
   if (it.ui?.url && t.startsWith("browser_")) return host(it.ui.url);
   return "";
 }

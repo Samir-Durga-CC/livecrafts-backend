@@ -30,6 +30,8 @@ export interface WorkspaceShow {
   url?: string;
   device?: "desktop" | "tablet" | "mobile";
   compare?: WorkspaceCompare;
+  /** Reload what the person sees of the site (the preview). */
+  reload?: true;
   note: string;
 }
 
@@ -82,6 +84,7 @@ export function workspaceTools(o: { siteUrl: string; speed?: SpeedRuns | null; o
         layout: z.enum(WORKSPACE_LAYOUTS).optional(),
         url: z.string().optional().describe("A page of this site, for view preview"),
         device: z.enum(["desktop", "tablet", "mobile"]).optional(),
+        reload: z.boolean().optional().describe("Reload the preview (and the person's view of the site) now: do this after you change the site, BEFORE you say it is done, so they see the result and not the old page."),
         compare: z.object({
           title: z.string().optional(),
           beforeLabel: z.string().optional(),
@@ -93,7 +96,7 @@ export function workspaceTools(o: { siteUrl: string; speed?: SpeedRuns | null; o
         }).optional(),
       }),
       execute: async (a): Promise<WorkspaceShow | { ok: false; error: string }> => {
-        if (!a.view && !a.layout && !a.url && !a.compare) return { ok: false, error: "Say what to show: a view, a layout, a url or a comparison." };
+        if (!a.view && !a.layout && !a.url && !a.compare && !a.reload) return { ok: false, error: "Say what to show: a view, a layout, a url, reload or a comparison." };
         if (a.url && !sameHost(o.siteUrl, a.url)) return { ok: false, error: "Only pages of this site can be opened in the preview." };
         let compare: WorkspaceCompare | undefined;
         if (a.compare || a.view === "compare") {
@@ -117,7 +120,7 @@ export function workspaceTools(o: { siteUrl: string; speed?: SpeedRuns | null; o
         }
         const view = a.view ?? (compare ? "compare" : a.url ? "preview" : undefined);
         return {
-          ok: true, view, layout: a.layout, url: a.url, device: a.device, compare,
+          ok: true, view: view ?? (a.reload ? "preview" : undefined), layout: a.layout, url: a.url, device: a.device, compare, ...(a.reload ? { reload: true } : {}),
           note: "On the person's screen now. Refer to it in one line (\"the comparison is open beside the chat\"); do not repeat its numbers in full.",
         };
       },
@@ -130,6 +133,7 @@ export const WORKSPACE_TEXT = `THE PERSON'S SCREEN (the Livecrafts workspace)
 - The person sees this chat beside a pane with the tabs Health (speed scores, outdated plugins, ranked suggestions), Preview (the site), Changes (this chat's changes) and Browser (your live browser). show_in_workspace opens a tab, switches the layout (chat, split, browser, focus), opens a page in the preview, or shows a before / after comparison.
 - Speed work: pagespeed_report first (keep its reportId), fix, pagespeed_report again, then show_in_workspace view compare with both report ids, and say in one line what changed.
 - Design work: screenshot_page before and after, then show_in_workspace view compare with both screenshot ids.
+- After you change the site, show_in_workspace reload true (the person's preview then shows the new page) BEFORE you say it is done.
 - A request that starts from the Health tab ("Fix with Livecrafts") names the finding; fix exactly that.
 `;
 

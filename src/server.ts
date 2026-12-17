@@ -68,9 +68,13 @@ import { Dictation, DICTATE_RATE, dictateModel } from "./dictation.js";
 import { voiceSession } from "./sessions.js";
 import { passFrom } from "./opencode/sandboxAuth.js";
 import { z } from "zod";
+import { registerWebsiteTools } from "./wpbox/agentTools.js";
+import { startSandboxPool } from "./opencode/sandboxPool.js";
+import { ensureSandboxImage, SANDBOX_OC_PORT } from "./opencode/sandboxHost.js";
+import { WP_SITE_PORT, wordpressTemplateNow } from "./wpbox/railwayRecipe.js";
 import { handleLlmRelay, LLM_RELAY_PREFIX } from "./opencode/llmRelay.js";
 import { handleSiteRouterLookup, SITE_ROUTER_PREFIX } from "./wpbox/siteRouter.js";
-import { relayCdp, requestSandboxSignIn, sandboxBrowserActive, sandboxHandoffActive, sandboxInput, sandboxTakeOver, watchSandboxBrowser } from "./opencode/cdpRelay.js";
+import { relayCdp, requestSandboxSignIn, SANDBOX_PANE_TYPES, sandboxBrowserActive, sandboxPane, watchSandboxBrowser } from "./opencode/cdpRelay.js";
 import { ensureSteelSession } from "./steel.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
@@ -980,12 +984,13 @@ window.addEventListener('message',function(e){
           ...(b.sandboxAgent === "claude-code" || b.sandboxAgent === "opencode" || b.sandboxAgent === "" ? { sandboxAgent: b.sandboxAgent || undefined } : {}),
           ...(b.claudeOauthToken !== undefined ? { claudeOauthToken: str(b.claudeOauthToken) } : {}),
           ...(b.claudeModel !== undefined ? { claudeModel: str(b.claudeModel) } : {}),
+          ...(b.sandboxPool !== undefined ? { sandboxPool: Math.max(0, Math.min(5, Math.floor(Number(b.sandboxPool) || 0))) } : {}),
         });
         const p = shellSandboxProvider();
         let check: { ok: boolean; error?: string } = { ok: false, error: "not configured" };
         if (p) check = await p.listActive().then(() => ({ ok: true }), (e) => ({ ok: false, error: (e as Error).message.slice(0, 200) }));
         const s = secrets.shellSandboxSettings();
-        return send(res, 200, { ok: check.ok, error: check.error, configured: !!p, publicUrl: s.publicUrl ?? null, tokenKind: s.railwayTokenKind ?? null, siteRouterUrl: s.siteRouterUrl ?? null, siteRouterSecretSet: !!s.siteRouterSecret, sandboxAgent: s.sandboxAgent ?? "opencode", claudeModel: s.claudeModel ?? "sonnet", claudeAuth: s.claudeOauthToken ? "subscription" : "api-key" });
+        return send(res, 200, { ok: check.ok, error: check.error, configured: !!p, publicUrl: s.publicUrl ?? null, tokenKind: s.railwayTokenKind ?? null, siteRouterUrl: s.siteRouterUrl ?? null, siteRouterSecretSet: !!s.siteRouterSecret, sandboxAgent: s.sandboxAgent ?? "opencode", claudeModel: s.claudeModel ?? "sonnet", claudeAuth: s.claudeOauthToken ? "subscription" : "api-key", sandboxPool: s.sandboxPool ?? 0 });
       }
       if (route === "POST /integrations/steel/test") {
         const steel = await steelHealth();
@@ -1241,6 +1246,8 @@ window.addEventListener('message',function(e){
         });
         // A sandbox chat's agent can hand its browser page to the person (a sign-in, a captcha, a code) and wait.
         if (mcpJobId && req.headers["x-livecrafts-sandbox"]) { // (the pass was checked above: this chat's own)
+          // The agent makes its own website when the request needs one (wpbox/agentTools.ts).
+          registerWebsiteTools(mcp, { siteId: ms.id, sites, record: { start: (t, i) => runner.recordMcpToolStart(mcpJobId, t, i), end: (t, i, v, ok, err) => runner.recordMcpToolEnd(mcpJobId, t, i, v, ok, err) } });
           const gone = new AbortController(); // the agent stopped (Stop, a crash): the wait ends with it
           res.on("close", () => gone.abort());
           mcp.registerTool("request_sign_in", {
@@ -1517,10 +1524,11 @@ window.addEventListener('message',function(e){
       try { m = JSON.parse(String(raw)); } catch { return; }
       if (!m || typeof m !== "object") return;
       if (m.type === "mouse" && m.action === "move" && queued > 2) return;
-      // The agent handed its own page over (request_sign_in): the person's control and input go to that page.
-      if (sandboxHandoffActive(jobId) && !personView && ["control", "mouse", "key", "text", "nav"].includes(m.type)) {
+      // The pane shows the agent's own browser (a sandbox chat): tabs, addresses and input go to that browser - the
+      // person's tabs there, and the agent's page while it is handed to them (request_sign_in). cdpRelay.ts sandboxPane.
+      if (sandboxBrowserActive(jobId) && !personView && SANDBOX_PANE_TYPES.has(m.type)) {
         queued++;
-        chain = chain.then(() => (m.type === "control" ? sandboxTakeOver(jobId, m.on === true) : sandboxInput(jobId, m))).catch(() => {}).finally(() => { queued--; });
+        chain = chain.then(() => sandboxPane(jobId, m)).catch(() => {}).finally(() => { queued--; });
         return;
       }
       queued++;
@@ -1675,6 +1683,13 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
       console.log("WARNING: OPENAI_API_KEY is not set - jobs will fail until it is (or switch the model, e.g. LC_MODEL=claudecli:sonnet).");
     }
   };
+  // Fresh website boxes kept warm (opencode/sandboxPool.ts): nothing happens while sandboxes are off or the size is 0.
+  startSandboxPool({
+    dataDir: config.dataDir, provider: () => shellSandboxProvider(), size: () => secrets.shellSandboxSettings().sandboxPool ?? 0,
+    template: () => wordpressTemplateNow(), prepare: (p, t) => ensureSandboxImage(p, t, (_l, m) => log("info", "sandbox pool", { message: m })),
+    ports: { publicPort: SANDBOX_OC_PORT, extraPublicPorts: [WP_SITE_PORT] },
+    onLog: (level, message) => log(level, "sandbox pool", { message }),
+  });
   if (typeof config.port === "number") server.listen(config.port, config.host, onListening);
   else server.listen(config.port, onListening);
 }

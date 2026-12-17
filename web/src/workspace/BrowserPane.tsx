@@ -6,6 +6,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { ApiError, api, type BrowserStatus, type BrowserTab, type BrowserTabInfo } from "../api";
 import type { UploadedFile } from "../types";
 import { Icon, Lu } from "../icons";
+import { Mark } from "../components/shell/Shell";
 import { EmptyState, Skeleton, Tip, cx, reduceMotion, toast } from "../components/ui";
 import { curve, type Pt } from "./cursorPath";
 
@@ -24,7 +25,7 @@ interface Act { kind: string; x: number; y: number; w: number; h: number; label:
 type Out =
   | { type: "control"; on: boolean }
   | { type: "tab"; tab: BrowserTab }
-  | { type: "newtab" }
+  | { type: "newtab"; url?: string }
   | { type: "closetab"; tab: BrowserTab }
   | { type: "goto"; url: string }
   | { type: "viewport"; width: number; height: number }
@@ -92,8 +93,10 @@ interface Annotation {
   edits: Partial<InspectedEl["styles"] & { text: string }>;
 }
 
-export function BrowserPane({ jobId, running, waiting = false, onDriver, idleView, onAttachScreenshot, onSendAnnotations }: {
+export function BrowserPane({ jobId, running, waiting = false, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl }: {
   jobId: string; running: boolean; waiting?: boolean;
+  /** A link to open in a new tab here (a link in the chat); n changes for each click. */
+  openUrl?: { url: string; n: number };
   /** Who drives the open browser, for the top bar; null when none is open. */
   onDriver?: (d: "assistant" | "person" | null) => void;
   idleView?: ReactNode;
@@ -268,7 +271,8 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+    // Again once the browser opens: until then the pane may show its idle view, with no stage to measure.
+  }, [open]);
   // Like a real browser window: the page takes the pane's exact aspect ratio and size.
   useEffect(() => {
     if (!box.w || !box.h || link !== "live" || !open) return;
@@ -510,6 +514,8 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   };
 
   const page = addr[screen.active] ?? { url: "", title: "" };
+  /** A tab with nothing in it yet (a new tab): the Livecrafts new-tab page and an empty address bar. */
+  const blankPage = open && (!page.url || page.url === "about:blank");
   useEffect(() => {
     setInspecting(null);
     setPropsOpen(false);
@@ -525,9 +531,27 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   const busy = !mine && (run === "working" || run === "starting" || (running && open && run !== "closed"));
   const canSwitch = control && (mine || !running);
   const [typed, setTyped] = useState<string | null>(null); // the address bar while the person edits it
+  const addrEl = useRef<HTMLInputElement>(null);
   // Tab actions as in any browser. While the assistant drives, using them takes control first (the server runs the
   // messages in order, so the action lands after the switch).
   const asPerson = (m: Out) => { if (!control) return; if (!mine) takeOver(true); send(m); };
+  // + : a blank tab, the cursor in the address bar.
+  const newTab = () => { asPerson({ type: "newtab" }); setTyped(""); requestAnimationFrame(() => addrEl.current?.focus()); };
+  // A link from the chat: a new tab at that address (once per click, as soon as the line is up).
+  const opened = useRef(0);
+  useEffect(() => {
+    if (!openUrl || openUrl.n === opened.current || link !== "live" || !control) return;
+    opened.current = openUrl.n;
+    asPerson({ type: "newtab", url: openUrl.url });
+    if (!openUrl.url) { setTyped(""); if (open) requestAnimationFrame(() => addrEl.current?.focus()); else focusAddr.current = true; } // a blank tab: the cursor goes to the address bar
+  }, [openUrl, link, control]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The address bar exists only once the browser shows: focus it then.
+  const focusAddr = useRef(false);
+  useEffect(() => {
+    if (!open || !focusAddr.current) return;
+    focusAddr.current = false;
+    requestAnimationFrame(() => { setTyped(""); addrEl.current?.focus(); });
+  }, [open]);
   const tabTitle = (t: BrowserTabInfo) => {
     const a = addr[t.id];
     const title = a?.title || t.title;
@@ -566,7 +590,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
         <div className="bp-chrome">
           {!hideTabs && <BrowserTabs active={screen.active} tabs={list.map((t) => ({ id: t.id, title: tabTitle(t) }))}
             locked={!canSwitch} onSelect={(tab) => send({ type: "tab", tab })}
-            onAdd={control ? () => asPerson({ type: "newtab" }) : undefined}
+            onAdd={control ? newTab : undefined}
             onClose={control ? (tab) => asPerson({ type: "closetab", tab }) : undefined}
             onHide={() => setHideTabs(true)} />}
           <div className="bp-topbar" role="toolbar" aria-label="Browser controls">
@@ -583,9 +607,9 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
             </Tip>
             <form className="bp-addr" onSubmit={(e) => { e.preventDefault(); if (typed && typed.trim()) asPerson({ type: "goto", url: typed.trim() }); setTyped(null); (document.activeElement as HTMLElement | null)?.blur(); }}>
               <Icon.Lock size={11} />
-              <input className="mono" aria-label="Address" spellCheck={false} readOnly={!control}
-                value={typed ?? page.url} placeholder="Loading…"
-                onFocus={(e) => { if (control) { setTyped(page.url); requestAnimationFrame(() => e.target.select()); } }}
+              <input ref={addrEl} className="mono" aria-label="Address" spellCheck={false} readOnly={!control}
+                value={typed ?? (blankPage ? "" : page.url)} placeholder={blankPage ? "Type a website address, like google.com" : "Loading…"}
+                onFocus={(e) => { if (control) { setTyped((t) => t ?? (blankPage ? "" : page.url)); requestAnimationFrame(() => e.target.select()); } }}
                 onChange={(e) => setTyped(e.target.value)} onBlur={() => setTyped(null)}
                 onKeyDown={(e) => { if (e.key === "Escape") { setTyped(null); e.currentTarget.blur(); } }} />
             </form>
@@ -602,7 +626,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
                 <MenuTrigger render={<button type="button" className="ghost-icon xs" aria-label="Browser options" />}><Icon.More size={14} /></MenuTrigger>
                 <MenuContent align="end" sideOffset={4}>
                   <MenuItem onSelect={() => setHideTabs(!hideTabs)}><Icon.Window size={14} />{hideTabs ? "Show tabs" : "Hide tabs"}</MenuItem>
-                  {control && <MenuItem onSelect={() => asPerson({ type: "newtab" })}><Icon.Plus size={14} />New tab</MenuItem>}
+                  {control && <MenuItem onSelect={newTab}><Icon.Plus size={14} />New tab</MenuItem>}
                   {page.url && <MenuItem onSelect={() => { void navigator.clipboard?.writeText(page.url); toast("Address copied"); }}><Icon.Copy size={14} />Copy page address</MenuItem>}
                   {page.url && <MenuItem onSelect={() => window.open(page.url, "_blank", "noopener")}><Icon.External size={14} />Open in new tab</MenuItem>}
                 </MenuContent>
@@ -619,6 +643,14 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
       )}
 
       <div className="bp-stage" ref={stage}>
+        {blankPage && (
+          <div className="bp-blank">
+            <span className="bp-blank-mark" aria-hidden="true"><Mark size={28} /></span>
+            <b>New tab</b>
+            <span>Type an address in the bar above and press Enter.</span>
+            {control && <button type="button" className="btn sm" onClick={() => { setTyped(""); addrEl.current?.focus(); }}>Type an address</button>}
+          </div>
+        )}
         <div ref={screenEl} className={cx("bp-screen", annotating && "picking", mine && "is-mine", !mine && control && open && "can-take")} hidden={!open} style={{ width: dw, height: dh }}
           onPointerEnter={() => setHovering(true)} onPointerLeave={() => setHovering(false)}
           onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerMove={onPointerMove}

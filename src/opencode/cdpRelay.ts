@@ -1,5 +1,6 @@
 import { WebSocket } from "ws";
 import type { WpMessage } from "../wpadmin.js";
+import { assertPublic } from "../net.js";
 
 /**
  * The browser relay for OpenCode in a sandbox. OpenCode's browser is Playwright MCP running in the sandbox; it reaches
@@ -15,10 +16,25 @@ import type { WpMessage } from "../wpadmin.js";
  */
 
 type Listener = (m: WpMessage) => void;
+/** One page of the agent's browser, as the pane shows it: "t3", what it shows, and whether the person opened it. */
+interface Tab { tab: string; targetId: string; context?: string; url: string; title: string; mine: boolean }
 interface Relay { jobId: string; watchers: Set<Listener>; pageSessions: Set<string>; active: string | null; casting: string | null;
   url: string; title: string; width: number; height: number; send(msg: object): void; startCast(): void;
-  /** Sends one of our own commands and waits for its answer (never passed to Playwright). */
-  ask(method: string, params?: object): Promise<any> }
+  /** Sends one of our own commands and waits for its answer (never passed to Playwright). sessionId null: the browser. */
+  ask(method: string, params?: object, sessionId?: string | null): Promise<any>;
+  /** Every page, by CDP session; tabs the person opens (targets) are theirs. */
+  tabs: Map<string, Tab>; seq: number; mineTargets: Set<string>;
+  /** Shows this page in the pane (and makes it the one the person's input goes to). */
+  select(sid: string | undefined): void }
+
+/** The pane's tab line for this relay. */
+const tabMsg = (r: Relay) => {
+  const list = [...r.tabs.values()].map((t) => ({ id: t.tab, title: t.title, url: t.url }));
+  const active = (r.active && r.tabs.get(r.active)?.tab) || list[0]?.id || "t1";
+  return { type: "tab", active, tabs: list.map((t) => t.id), list, device: "desktop", width: r.width, height: r.height } as any as WpMessage;
+};
+/** Is the page in front the person's to use: a tab they opened, or the agent's page it handed them (request_sign_in)? */
+const personHas = (r: Relay) => !!r.active && (!!r.tabs.get(r.active)?.mine || !!handoffs.get(r.jobId)?.person);
 
 const relays = new Map<string, Relay>();
 const waiting = new Map<string, Set<Listener>>();
@@ -42,9 +58,10 @@ function leave(jobId: string, l: Listener) {
 function join(r: Relay, l: Listener) {
   r.watchers.add(l);
   l({ type: "state", state: "working", note: "The agent's browser" });
-  if (r.active) l({ type: "tab", active: "t1", tabs: ["t1"], list: [{ id: "t1", title: r.title, url: r.url }], device: "desktop", width: r.width, height: r.height } as any);
+  if (r.active) l(tabMsg(r));
   const h = handoffs.get(r.jobId);
-  if (h) { l({ type: "state", state: "signed-out", note: h.reason, phase: "Waiting for sign-in…" } as WpMessage); l({ type: "control", by: h.person ? "person" : "assistant" }); }
+  if (h) { l({ type: "state", state: "signed-out", note: h.reason, phase: "Waiting for sign-in…" } as WpMessage); }
+  l({ type: "control", by: personHas(r) ? "person" : "assistant" });
   r.startCast();
 }
 
@@ -92,6 +109,59 @@ export function sandboxTakeOver(jobId: string, on: boolean) {
   h.done({ done: true, url: r?.url ?? "", title: r?.title ?? "" });
 }
 
+/** An address the person typed: "google.com" becomes https://google.com; only public http(s) websites. */
+async function publicUrl(raw: string): Promise<string | null> {
+  const t = raw.trim();
+  if (!t || t === "about:blank") return "about:blank";
+  let u: URL;
+  try { u = new URL(/^[a-z][\w+.-]*:\/\//i.test(t) ? t : `https://${t}`); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  try { await assertPublic(u); } catch { return null; }
+  return u.href;
+}
+
+/** The pane's tab line and address bar on the agent's browser: what the person can do there. */
+export const SANDBOX_PANE_TYPES = new Set(["tab", "newtab", "closetab", "goto", "nav", "mouse", "key", "text", "control"]);
+
+/**
+ * What the person does in the pane while it shows the agent's browser (server.ts watchBrowser):
+ *   tab: show that page; newtab: a tab of their own (blank, or at an address) in the same browser - the agent sees it
+ *   too (browser_tabs); goto: in their own tab it goes there, on one of the agent's pages it opens a new tab instead
+ *   (never pulls the agent's page away); closetab: their own tabs; nav / mouse / keys: their own tabs, or the agent's
+ *   page while it is handed to them (request_sign_in); control: the sign-in handoff.
+ */
+export async function sandboxPane(jobId: string, m: any): Promise<void> {
+  const r = relays.get(jobId);
+  if (!r) return;
+  const sidOf = (tab: unknown) => [...r.tabs.entries()].find(([, t]) => t.tab === tab)?.[0];
+  if (m.type === "control") { if (handoffs.has(jobId)) sandboxTakeOver(jobId, m.on === true); return; }
+  if (m.type === "tab") { r.select(sidOf(m.tab)); return; }
+  if (m.type === "newtab" || (m.type === "goto" && !personHas(r))) {
+    const url = await publicUrl(typeof m.url === "string" ? m.url : "");
+    if (url === null) { emitTo(jobId, { type: "state", state: "ready", note: "That is not a public website address." } as WpMessage); return; }
+    if (r.tabs.size >= 10) { emitTo(jobId, { type: "state", state: "ready", note: "10 tabs are open: close one first." } as WpMessage); return; }
+    const context = (r.active && r.tabs.get(r.active)?.context) || [...r.tabs.values()][0]?.context;
+    const made = await r.ask("Target.createTarget", { url, ...(context ? { browserContextId: context } : {}) }, null);
+    const target = String(made?.targetId ?? "");
+    const have = [...r.tabs.entries()].find(([, t]) => t.targetId === target);
+    if (have) { have[1].mine = true; r.select(have[0]); } else if (target) r.mineTargets.add(target);
+    return;
+  }
+  if (m.type === "goto") {
+    const url = await publicUrl(String(m.url ?? ""));
+    if (url === null) { emitTo(jobId, { type: "state", state: "ready", note: "That is not a public website address." } as WpMessage); return; }
+    await r.ask("Page.navigate", { url });
+    return;
+  }
+  if (m.type === "closetab") {
+    const sid = sidOf(m.tab), t = sid ? r.tabs.get(sid) : undefined;
+    if (!t?.mine) { emitTo(jobId, { type: "state", state: "ready", note: "That tab is the agent's: it closes its own tabs." } as WpMessage); return; }
+    await r.ask("Target.closeTarget", { targetId: t.targetId }, null);
+    return;
+  }
+  await sandboxInput(jobId, m);
+}
+
 /** CDP names for the keys the pane sends ("Enter", "Control+a"). */
 const KEYS: Record<string, [code: string, vk: number, text?: string]> = {
   Enter: ["Enter", 13, "\r"], Backspace: ["Backspace", 8], Tab: ["Tab", 9], Escape: ["Escape", 27], Delete: ["Delete", 46],
@@ -102,8 +172,8 @@ const MODS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 
 /** The person's input on the agent's page while they have it (the pane's mouse / key / text / nav messages). */
 export async function sandboxInput(jobId: string, m: any): Promise<void> {
-  const h = handoffs.get(jobId), r = relays.get(jobId);
-  if (!h?.person || !r?.active) return;
+  const r = relays.get(jobId);
+  if (!r?.active || !personHas(r)) return;
   const x = Math.max(0, Math.min(r.width, Number(m.x) || 0)), y = Math.max(0, Math.min(r.height, Number(m.y) || 0));
   const button = m.button === "right" ? "right" : m.button === "middle" ? "middle" : "left";
   const clickCount = Math.max(1, Math.min(3, Number(m.count) || 1));
@@ -163,13 +233,16 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) 
       const id = ++ownSeq; own.add(id);
       r.send({ id, sessionId: r.active, method: "Page.startScreencast", params: { format: "jpeg", quality: 70, maxWidth: 1600, maxHeight: 1000, everyNthFrame: 1 } });
     },
-    ask: (method, params) => new Promise((resolve, reject) => {
-      if (!r.active) return reject(new Error("no page"));
+    ask: (method, params, sessionId) => new Promise((resolve, reject) => {
+      const sid = sessionId === undefined ? r.active : sessionId;
+      if (sessionId === undefined && !sid) return reject(new Error("no page"));
       const id = ++ownSeq; own.add(id);
       answers.set(id, (m) => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
       setTimeout(() => { if (answers.delete(id)) reject(new Error("timed out")); }, 10_000);
-      r.send({ id, sessionId: r.active, method, params });
+      r.send({ id, ...(sid ? { sessionId: sid } : {}), method, params });
     }),
+    tabs: new Map(), seq: 0, mineTargets: new Set(),
+    select: (sid) => setActive(sid),
   };
   relays.get(jobId)?.watchers.forEach((l) => r.watchers.add(l));
   relays.set(jobId, r);
@@ -178,8 +251,12 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) 
   const emit = (m: WpMessage) => { for (const l of r.watchers) { try { l(m); } catch { /* a closed pane must not stop the work */ } } };
   const setActive = (sid: string | undefined) => {
     if (!sid || !r.pageSessions.has(sid) || r.active === sid) return;
+    const was = r.active ? personHas(r) : null;
     r.active = sid;
-    emit({ type: "tab", active: "t1", tabs: ["t1"], list: [{ id: "t1", title: r.title, url: r.url }], device: "desktop", width: r.width, height: r.height } as any);
+    const t = r.tabs.get(sid);
+    if (t) { r.url = t.url; r.title = t.title; }
+    emit(tabMsg(r));
+    if (was !== personHas(r)) emit({ type: "control", by: personHas(r) ? "person" : "assistant" });
     r.startCast();
   };
 
@@ -220,18 +297,29 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string) 
     if (m.method === "Target.attachedToTarget") {
       const info = m.params?.targetInfo ?? {};
       if (info.type === "page") {
-        r.pageSessions.add(m.params.sessionId);
-        targetOf.set(m.params.sessionId, info.targetId);
-        if (!r.active) { r.url = info.url ?? ""; r.title = info.title ?? ""; setActive(m.params.sessionId); }
+        const sid = m.params.sessionId as string;
+        r.pageSessions.add(sid);
+        targetOf.set(sid, info.targetId);
+        const mine = r.mineTargets.delete(info.targetId);
+        r.tabs.set(sid, { tab: `t${++r.seq}`, targetId: info.targetId, context: info.browserContextId, url: info.url ?? "", title: info.title ?? "", mine });
+        if (!r.active || mine) setActive(sid); else emit(tabMsg(r));
       }
     } else if (m.method === "Target.detachedFromTarget") {
       r.pageSessions.delete(m.params?.sessionId);
+      r.tabs.delete(m.params?.sessionId);
       if (r.active === m.params?.sessionId) { r.active = null; r.casting = null; setActive([...r.pageSessions].at(-1)); }
+      if (r.active) emit(tabMsg(r));
     } else if (m.method === "Target.targetInfoChanged") {
       const info = m.params?.targetInfo ?? {};
-      if (r.active && targetOf.get(r.active) === info.targetId && info.url) {
-        r.url = info.url; r.title = info.title ?? "";
-        emit({ type: "url", url: r.url, title: r.title, tab: "t1" } as any);
+      const t = [...r.tabs.values()].find((x) => x.targetId === info.targetId);
+      if (t && info.url) {
+        const titleChanged = t.title !== (info.title ?? "");
+        t.url = info.url; t.title = info.title ?? "";
+        if (r.active && targetOf.get(r.active) === info.targetId) {
+          r.url = t.url; r.title = t.title;
+          emit({ type: "url", url: r.url, title: r.title, tab: t.tab } as any);
+        }
+        if (titleChanged) emit(tabMsg(r));
       }
     }
     if (client.readyState === WebSocket.OPEN) client.send(text);

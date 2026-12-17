@@ -1,3 +1,4 @@
+import { setLinkOpener } from "./components/Markdown";
 import { ErrorNote } from "./components/ErrorNote";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
@@ -123,6 +124,10 @@ export default function App({ route }: { route: Route }) {
     if (t === "health" || t === "changes" || t === "browser") markRead(t);
     setLayoutState((cur) => { const next = cur === "chat" ? "split" : cur; prefsWs.setLayout(next); return next; });
   }, [setTab]);
+  useEffect(() => {
+    setLinkOpener((url) => { showTab("browser"); setOpenUrl({ url, n: Date.now() }); });
+    return () => setLinkOpener(null);
+  }, [showTab]);
   useEffect(() => { try { localStorage.setItem("lc_device", device); } catch { /* ignore */ } }, [device]);
   // The address bar says where the workspace is, so a link (or a reload) opens the same view.
   useEffect(() => {
@@ -184,6 +189,7 @@ export default function App({ route }: { route: Route }) {
     if (ui.compare) setCompare(ui.compare as CompareData);
     if (ui.device === "desktop" || ui.device === "tablet" || ui.device === "mobile") setDevice(ui.device);
     if (typeof ui.url === "string" && ui.url) setNavigate({ url: ui.url, n: Date.now() });
+    if (ui.reload === true) setMoreReloads((n) => n + 1);
     if (isLayout(ui.layout)) setLayout(ui.layout);
     if (isPaneTab(ui.view)) { if (isLayout(ui.layout)) { setTab(ui.view); setMobilePane(ui.layout !== "chat"); } else showTab(ui.view); }
   }, [setLayout, setTab, showTab]);
@@ -195,7 +201,7 @@ export default function App({ route }: { route: Route }) {
     let browserShown = false;
     return followJob(jobId, (e) => {
       setEvents((cur) => [...cur, e]);
-      if (e.type === "status") refreshJobs();
+      if (e.type === "status") { refreshJobs(); if (e.data?.status === "done" && Date.now() - new Date(e.ts || Date.now()).getTime() < 15_000) setMoreReloads((n) => n + 1); }
       if (!fresh(e.ts)) return;
       if (e.type === "tool_end" && e.data.tool === "show_in_workspace" && e.data.ok) applyShow(e.data.ui);
       // The assistant's browser: wp-admin tools, or OpenCode's own browser in a sandbox chat (steel_browser_*).
@@ -238,7 +244,12 @@ export default function App({ route }: { route: Route }) {
     if (was !== null && deployedSeqs.length > was && site)
       notify({ siteId: site.id, section: "changes", title: "The assistant deployed your changes", body: `${site.name}: they are live. It is in the release history.`, url: linkTo(site.id, jobId || undefined, "changes") });
   }, [deployedSeqs.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  const reloadKey = useMemo(() => writeCount(timeline) + events.filter((e) => e.type === "change_update").length, [timeline, events]);
+  // The preview reloads after each change, when the assistant asks (show_in_workspace reload) and when a reply ends: an
+  // agent in a sandbox changes the site from its own shell too, which no change event announces.
+  const [moreReloads, setMoreReloads] = useState(0);
+  // A link in the chat opens in a new tab of the Browser pane (Markdown.tsx); Ctrl/Cmd-click still opens a browser tab.
+  const [openUrl, setOpenUrl] = useState<{ url: string; n: number } | undefined>();
+  const reloadKey = useMemo(() => writeCount(timeline) + events.filter((e) => e.type === "change_update").length + moreReloads, [timeline, events, moreReloads]);
   const browserFrames = useMemo<BrowserFrame[]>(() => events.filter((e) => e.type === "browser_frame" && typeof e.data.screenshotId === "string").map((e) => ({
     seq: e.seq, ts: e.ts, screenshotId: e.data.screenshotId, url: String(e.data.url ?? ""), title: e.data.title ? String(e.data.title) : undefined,
     viewport: e.data.viewport, scrollY: typeof e.data.scrollY === "number" ? e.data.scrollY : undefined, scrollHeight: typeof e.data.scrollHeight === "number" ? e.data.scrollHeight : undefined,
@@ -516,6 +527,7 @@ export default function App({ route }: { route: Route }) {
     <PreviewPane key={site?.id} siteUrl={site?.url} siteId={site?.id} pageUrl={ctx.pageUrl} reloadKey={reloadKey} navigate={navigate} device={device} onDevice={setDevice}
       comments={comments} onComment={addComment} onRemoveComment={removeComment} commenting={commenting} onCommenting={setCommenting}
       browserOnly={browserOnly} onToggleBrowserOnly={() => setLayout(browserOnly ? "split" : "browser")}
+      onBrowse={(url) => { showTab("browser"); setOpenUrl({ url, n: Date.now() }); }}
       onAttachScreenshot={(file, preview) => setAttachedFile({ file, preview, n: Date.now() })}
       onPage={(u) => setCtx((c) => (c.pageUrl === u ? c : { ...c, pageUrl: u }))} />
   );
@@ -545,7 +557,7 @@ export default function App({ route }: { route: Route }) {
       <TabsPanel value="browser" className="ws-panel">
         <AgentBrowser jobId={jobId} working={working} waiting={waiting} onDriver={setDriver} idleView={previewPane}
           onAttachScreenshot={(file, preview) => setAttachedFile({ file, preview, n: Date.now() })}
-          onSendAnnotations={(msg) => void send(msg, []).catch(() => {})} />
+          onSendAnnotations={(msg) => void send(msg, []).catch(() => {})} openUrl={openUrl} />
       </TabsPanel>
       {compare && <TabsPanel value="compare" className="ws-panel"><ComparePane data={compare} onAsk={ask} busy={working || waiting} /></TabsPanel>}
       <TabsPanel value="activity" className="ws-panel">
@@ -759,8 +771,8 @@ export default function App({ route }: { route: Route }) {
 /** Agent tools whose results change what the Health tab shows. */
 const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "mark_finding", "list_plugins"]);
 
-function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScreenshot, onSendAnnotations }: {
-  jobId: string; working: boolean; waiting: boolean;
+function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl }: {
+  jobId: string; working: boolean; waiting: boolean; openUrl?: { url: string; n: number };
   onDriver: (d: "assistant" | "person" | null) => void;
   idleView?: ReactNode;
   onAttachScreenshot?: (file: UploadedFile, previewUrl: string) => void;
@@ -770,7 +782,7 @@ function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScr
     <div className="ab">
       <div className="ab-stage">
         <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={onDriver} idleView={idleView}
-          onAttachScreenshot={onAttachScreenshot} onSendAnnotations={onSendAnnotations} />
+          onAttachScreenshot={onAttachScreenshot} onSendAnnotations={onSendAnnotations} openUrl={openUrl} />
       </div>
     </div>
   );

@@ -434,12 +434,16 @@ class WpAdminManager {
       await this.pageFor(s, id);
       s.free.add(id);
       this.switchTo(s, id);
+      // A link from the chat opens straight at its address (a new tab from + stays blank, its address bar ready).
+      if (m.url) await this.personTab(jobId, { type: "goto", url: m.url });
     } else if (m.type === "closetab" && typeof m.tab === "string") {
       if (this.tabs(s).length <= 1) return; // a browser keeps one tab
       await s.pages[m.tab]?.close().catch(() => {});
     } else if (m.type === "goto" && typeof m.url === "string") {
       let u: URL;
-      try { u = new URL(/^https?:\/\//i.test(m.url) ? m.url : `${this.base(s)}/${m.url.replace(/^\/+/, "")}`); } catch { return; }
+      // "google.com" is a website; "/about" or "about" a page of this site.
+      const domain = !m.url.startsWith("/") && /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/.test(m.url.trim());
+      try { u = new URL(/^https?:\/\//i.test(m.url) ? m.url : domain ? `https://${m.url.trim()}` : `${this.base(s)}/${m.url.replace(/^\/+/, "")}`); } catch { return; }
       if (!/^https?:$/.test(u.protocol)) return;
       if (!this.onSite(s, u.href)) {
         // Another website: fine for the person, never the server's own network.

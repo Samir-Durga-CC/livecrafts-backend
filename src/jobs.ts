@@ -36,7 +36,7 @@ import { parseOpenCodeModel } from "./opencode/config.js";
 import { sandboxOpenCodeConfig, sandboxOpenCodeHost } from "./opencode/sandboxHost.js";
 import { signSandboxPass } from "./opencode/sandboxAuth.js";
 import { SANDBOX_PATHS, shellSandboxProvider } from "./shellSandbox/index.js";
-import { chatModelFor, newSandboxWordPressSite, sandboxEngineModel, sandboxWordPressAvailable, sandboxWordPressFor, withSandboxSiteUrl, WP_SANDBOX_NOTE } from "./wpbox/sandboxSite.js";
+import { chatModelFor, claudeCodeModelFor, NO_WEBSITE_YET_NOTE, newSandboxWordPressSite, siteNameFromPrompt, sandboxEngineModel, sandboxWordPressAvailable, sandboxWordPressFor, withSandboxSiteUrl, WP_SANDBOX_NOTE } from "./wpbox/sandboxSite.js";
 import { voiceSession, type SiteCache } from "./sessions.js";
 import { wpAdmin } from "./wpadmin.js";
 import { cleanPlan, healthLines } from "./workspace.js";
@@ -892,7 +892,10 @@ export class JobRunner {
     this.live.set(jobId, job);
     // A "New website" chat gets a WordPress of its own in the sandbox, when sandboxes are set up here (src/wpbox/).
     if (!job.siteId && !this.openCodeHost && sandboxWordPressAvailable() && sandboxEngineModel(job.model || secrets.defaultModel())) {
-      job.siteId = newSandboxWordPressSite(this.sites).id;
+      // Its own website, named after the ask. With Claude Code the agent makes it itself (create_website) when the request
+      // needs one: the site is only reserved here, and its box comes up without WordPress.
+      const agentMakesIt = !!claudeCodeModelFor(job.model || secrets.defaultModel());
+      job.siteId = newSandboxWordPressSite(this.sites, siteNameFromPrompt(job.prompt), { pending: agentMakesIt }).id;
       this.jobs.put(job);
     }
     const storedSite = job.siteId ? this.sites.get(job.siteId) : undefined;
@@ -942,7 +945,7 @@ export class JobRunner {
         actorToken: job.actorToken,
         pageUrl: job.pageUrl,
         ref: `${job.id}#${job.requestSeq ?? 1}`,
-        siteContext: (await siteContext(new Bridge(site, job.actorToken), job.pageUrl, cache, site.id)) + this.othersNote(job),
+        siteContext: (site.build?.pending ? "" : await siteContext(new Bridge(site, job.actorToken), job.pageUrl, cache, site.id)) + this.othersNote(job),
         voice: job.voice,
         cache,
         shouldStop: () => ctl.stop,
@@ -1086,10 +1089,11 @@ export class JobRunner {
           // Once its WordPress is up: the real address everywhere in the prompt, and the site's status read from it.
           ...(wpSandbox ? { refreshSystem: async (system: string) => {
             const fresh = this.sites.get(site.id) ?? site;
+            if (fresh.build?.pending) return system; // no website yet: nothing to read
             const freshCtx = await siteContext(new Bridge(fresh, job.actorToken), undefined, null, fresh.id).catch(() => "");
             return withSandboxSiteUrl(ctx.siteContext && freshCtx ? system.split(ctx.siteContext).join(freshCtx) : system, site.url, fresh.url);
           } } : {}),
-          system: claudeCode ? claudeCodeSystem(sys + (wpSandbox ? WP_SANDBOX_NOTE : "")) : inSandbox ? sys + (wpSandbox ? WP_SANDBOX_NOTE : "") + "\n\nYOUR MACHINE: you work on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet). Use your own tools there: bash, read/edit/write files, webfetch. " +
+          system: claudeCode ? claudeCodeSystem(sys + (wpSandbox ? (site.build?.pending ? NO_WEBSITE_YET_NOTE : WP_SANDBOX_NOTE) : "")) : inSandbox ? sys + (wpSandbox ? WP_SANDBOX_NOTE : "") + "\n\nYOUR MACHINE: you work on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet). Use your own tools there: bash, read/edit/write files, webfetch. " +
             "For independent pieces of work, start subagents with the task tool - they run in parallel. Your browser is the steel_browser_* tools (a real Chromium; the person watches it live): use it to look at sites and check your work. " +
             "Changes to the customer's WordPress site still go through the livecraft_* tools (they keep the history and ask the person when needed)." : sys, title: `${site.name}: ${lastRequestText(job).slice(0, 60)}`,
           mcpUrl: `${this.localServerUrl}/mcp/${site.id}?jobId=${encodeURIComponent(job.id)}`,
@@ -1316,7 +1320,7 @@ function failReason(v: any): string {
 
 function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | undefined {
   if (!v || typeof v !== "object" || v.ok === false) return undefined;
-  if (tool === "show_in_workspace") return { view: v.view, layout: v.layout, url: v.url, device: v.device, compare: v.compare };
+  if (tool === "show_in_workspace") return { view: v.view, layout: v.layout, url: v.url, device: v.device, compare: v.compare, reload: v.reload };
   if (tool === "screenshot_page" && v.screenshotId) return { screenshotId: v.screenshotId, device: v.device, target: v.target };
   if (tool === "create_blog_post") {
     return { changeId: v.changeId, summary: v.change?.summary, status: "draft", id: v.id, link: v.preview, preview: v.preview, edit: v.edit, words: v.words, image: v.featured_media?.url,

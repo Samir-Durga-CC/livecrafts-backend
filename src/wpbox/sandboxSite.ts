@@ -107,9 +107,13 @@ export function sandboxWordPressFor(site: Site, sites: JsonStore<Site>, onLog?: 
   return {
     template: () => wordpressTemplateNow(), port: WP_SITE_PORT,
     start: async (c) => {
-      const r = await startSandboxSite({ ...c, ...deps, sites, siteId: site.id, name: site.name, onLog, fixedUrl: fixedSiteUrl(site.id), onLocalReady: c.onLocalReady });
+      const now = sites.get(site.id) ?? site; // the agent may have named it since (create_website)
+      const r = await startSandboxSite({ ...c, ...deps, sites, siteId: site.id, name: now.name, onLog, fixedUrl: fixedSiteUrl(site.id), onLocalReady: c.onLocalReady });
+      const made = sites.get(site.id);
+      if (made?.build?.pending) { const { pending: _, ...build } = made.build; sites.put({ ...made, build }); }
       onReady?.(r.url); return r;
     },
+    deferStart: () => !!sites.get(site.id)?.build?.pending,
     // The site's WordPress (and the agent's files) carry over to the next chat: its sandbox disk is saved when a chat ends.
     keep: {
       key: site.id,
@@ -125,6 +129,32 @@ export function sandboxWordPressFor(site: Site, sites: JsonStore<Site>, onLog?: 
 export function withSandboxSiteUrl(system: string, oldUrl: string, url: string) {
   const out = oldUrl ? system.split(oldUrl.replace(/\/+$/, "")).join(url) : system;
   return out.split("{SITE_URL}").join(url);
+}
+
+/**
+ * Added instead of WP_SANDBOX_NOTE while the chat's website is not made yet: the agent decides whether the request
+ * needs one, and makes it with create_website (a fresh WordPress in seconds).
+ */
+export const NO_WEBSITE_YET_NOTE = "\n\nNO WEBSITE YET: this chat has no website so far. You decide: if the request needs a website "
+  + "(build, design, a page, a shop...), call livecraft_create_website with a short name (\"Coffee shop\") - it makes a fresh, empty "
+  + "WordPress of its own in your sandbox in a few seconds and returns its address and setup. If the request is only a question, "
+  + "just answer and make nothing. One website per chat. After making it, the site is on YOUR machine: folder /site, WP-CLI "
+  + "`lc-wp wp <command>`, SQLite, Livecrafts + ACF + Elementor active; never install WordPress, MySQL or a web server. Open it "
+  + "in your browser (steel_browser_navigate) - the person watches your browser live - and use livecraft_show_in_workspace "
+  + "(view preview or browser) to put it on their screen. Build pages, themes and settings with the livecraft_* tools.";
+
+/** What the agent gets back from create_website: the website and its setup, read in one call to the box. */
+export async function websiteSummary(exec: (command: string, timeoutSec?: number) => Promise<ExecResult>, site: Site) {
+  const r = await exec(`${RUN_AS_LC} sh -c ${shQuote("cd /site && echo \"wp=$(wp core version 2>/dev/null)\"; echo \"php=$(php -r 'echo PHP_VERSION;')\"; echo \"theme=$(wp theme list --status=active --field=name 2>/dev/null)\"; echo \"plugins=$(wp plugin list --status=active --field=name 2>/dev/null | tr '\\n' ' ')\"")}`, 60).catch(() => null);
+  const kv = Object.fromEntries((r?.stdout ?? "").split("\n").map((l) => l.split("=")).filter((x) => x.length >= 2).map(([k, ...v]) => [k.trim(), v.join("=").trim()]));
+  const url = site.url.replace(/\/+$/, "");
+  return {
+    ok: true, siteId: site.id, name: site.name, url, adminUrl: `${url}/wp-admin/`,
+    wordpress: kv.wp || undefined, php: kv.php || undefined, theme: kv.theme || undefined, plugins: kv.plugins ? kv.plugins.split(/\s+/).filter(Boolean) : undefined,
+    files: "/site", wpCli: "lc-wp wp <command>", database: "SQLite",
+    logins: "Handled by Livecraft: the livecraft_* tools act as the site's admin, and wp-admin sign-in is never needed from you.",
+    next: "Open url in your browser (steel_browser_navigate), and livecraft_show_in_workspace {view: \"browser\"} so the person sees it. Then build.",
+  };
 }
 
 /** Added to the agent's instructions when its site is the WordPress in its own sandbox. */
@@ -186,14 +216,30 @@ export function chatModelFor(site: Site, spec: string): string {
   return oc;
 }
 
+/**
+ * A name for a new website from the chat's first message, so every new website is told apart in the sidebar and the
+ * site switcher ("Coffee shop" for "Make a one-page website for a coffee shop, then..."), instead of all being
+ * "New website". Falls back to the first words, then to "New website".
+ */
+export function siteNameFromPrompt(prompt: string): string {
+  const p = String(prompt ?? "").replace(/\s+/g, " ").trim();
+  const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+  const clean = (t: string) => t.split(/,|\.|;|!|\?| then | and then | with | that | which /i)[0].replace(/^(an?|the|my|our)\s+/i, "").trim();
+  const m = /\b(?:web ?site|site|page|landing page|store|shop|blog|portfolio)\s+(?:for|about|of)\s+(.+)/i.exec(p);
+  const named = m ? clean(m[1]) : "";
+  if (named && named.split(" ").length <= 6) return cap(named).slice(0, 60);
+  const words = clean(p.replace(/^(please\s+)?(make|build|create|design|set up|start)\s+(me\s+)?/i, "")).split(" ").slice(0, 5).join(" ");
+  return words ? cap(words).slice(0, 60) : "New website";
+}
+
 /** A new site whose WordPress starts with each sandbox chat (the address is set when it comes up). */
-export function newSandboxWordPressSite(sites: JsonStore<Site>, name = "New website"): Site {
+export function newSandboxWordPressSite(sites: JsonStore<Site>, name = "New website", o: { pending?: boolean } = {}): Site {
   const id = newId("site");
   const now = new Date().toISOString();
   const site: Site = {
     // With the site router the address is known now and never changes (it shows "starting" until the sandbox is up).
     id, name: name.trim().slice(0, 60) || "New website", url: fixedSiteUrl(id) ?? "https://sandbox-pending.invalid", username: "lc", appPassword: "pending",
-    createdAt: now, build: { sandboxId: `wprw:${id}`, since: now },
+    createdAt: now, build: { sandboxId: `wprw:${id}`, since: now, ...(o.pending ? { pending: true } : {}) },
   };
   sites.put(site);
   return site;

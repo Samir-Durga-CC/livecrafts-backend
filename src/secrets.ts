@@ -86,6 +86,11 @@ export interface ShellSandboxSettings {
   claudeOauthToken?: string;
   /** Claude Code's model in the sandbox ("sonnet", "opus", "haiku" or a full model id); default sonnet. */
   claudeModel?: string;
+  /**
+   * Fresh website boxes kept started and warmed up, so a new website takes seconds (opencode/sandboxPool.ts). Each one
+   * costs Railway time while it waits. 0 or unset: none.
+   */
+  sandboxPool?: number;
 }
 
 interface Secrets {
@@ -221,6 +226,7 @@ export const secrets = {
       sandboxAgent: (process.env.LC_SANDBOX_AGENT as ShellSandboxSettings["sandboxAgent"]) || saved.sandboxAgent,
       claudeOauthToken: process.env.LC_CLAUDE_OAUTH_TOKEN || saved.claudeOauthToken,
       claudeModel: process.env.LC_CLAUDE_MODEL || saved.claudeModel,
+      sandboxPool: process.env.LC_SANDBOX_POOL ? Number(process.env.LC_SANDBOX_POOL) || 0 : saved.sandboxPool,
     };
   },
   setShellSandboxSettings(v: ShellSandboxSettings) {

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { takePooledBox } from "./sandboxPool.js";
 import { createOpencodeClient, type Config } from "@opencode-ai/sdk/v2/client";
 import { RUN_AS_LC, SANDBOX_PATHS, SHELL_TEMPLATE, shQuote, type ExecResult, type ShellSandbox, type ShellSandboxProvider, type TemplateRecipe } from "../shellSandbox/index.js";
 import type { OpenCodeHost, StartOpenCodeHost } from "./engine.js";
@@ -52,6 +53,11 @@ export interface SandboxWordPress {
   /** Runs while OpenCode starts; the chat begins when both are ready. onLocalReady: the sandbox's own address answers. */
   start: (c: { sandbox: ShellSandbox; exec: (command: string, timeoutSec?: number) => Promise<ExecResult>; onLocalReady?: (url: string) => void }) => Promise<unknown>;
   /**
+   * The website is not made yet (a chat's reserved site): the box comes up without starting WordPress, and the agent
+   * starts it when it decides to (box.startWp, the create_website tool).
+   */
+  deferStart?: () => boolean;
+  /**
    * The site the sandbox belongs to. Its sandbox stays up between chats (siteBox below) and its disk is kept: saved
    * when the sandbox finally stops, booted from the next time. `live` remembers the running sandbox, so a backend
    * restart picks it up again instead of starting another one.
@@ -82,6 +88,12 @@ const preparedImages = new Map<string, Promise<string>>();
 async function prepareImage(p: ShellSandboxProvider, wordpress: SandboxWordPress | undefined, onLog: SandboxHostOptions["onLog"]): Promise<TemplateRecipe> {
   if (!wordpress) return SHELL_TEMPLATE;
   const template = await wordpress.template();
+  await ensureSandboxImage(p, template, onLog);
+  return template;
+}
+
+/** Makes sure the image exists at the host, once per process (also used by the pool). */
+export async function ensureSandboxImage(p: ShellSandboxProvider, template: TemplateRecipe, onLog?: SandboxHostOptions["onLog"]): Promise<void> {
   const key = template.name + template.instructions.length;
   let ready = preparedImages.get(key);
   if (!ready) {
@@ -91,7 +103,6 @@ async function prepareImage(p: ShellSandboxProvider, wordpress: SandboxWordPress
     ready.catch(() => preparedImages.delete(key));
   }
   await ready;
-  return template;
 }
 
 /** Starts OpenCode's server in a running sandbox and waits until it answers at its public address. */
@@ -135,6 +146,8 @@ export interface SiteBox {
   siteUrl?: string;
   /** WordPress started (and registered). */
   wp: Promise<unknown>;
+  /** Starts WordPress now, once (a box whose site was not made yet). Undefined once it is started. */
+  startWp?: () => Promise<unknown>;
   chats: number;
   lastUsed: number;
   closing: boolean;
@@ -196,7 +209,10 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
     if (!adopted) keep.setLive?.(undefined);
   }
   let created: ShellSandbox;
+  // A new website: a fresh box already started and warmed up, when the pool has one (sandboxPool.ts).
+  const pooled = !adopted && !keep.disk() ? await takePooledBox(p, template).catch(() => null) : null;
   if (adopted) created = adopted;
+  else if (pooled) { created = pooled; o.onLog?.("info", `Took a fresh, warmed-up box from the pool (${pooled.id.slice(0, 8)})`); keep.setLive?.(created.id); }
   else {
     const disk = keep.disk();
     created = disk
@@ -242,7 +258,7 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
   };
 
   try {
-    const sb = adopted ?? await p.waitRunning(created.id, 180_000);
+    const sb = adopted ?? pooled ?? await p.waitRunning(created.id, 180_000);
     const ocBase = sb.domains?.find((d) => d.port === SANDBOX_OC_PORT)?.url;
     const wpBase = sb.domains?.find((d) => d.port === o.wordpress.port)?.url?.replace(/\/+$/, "");
     if (!ocBase) throw new Error("The sandbox came up without its public address.");
@@ -251,11 +267,20 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
       box.siteUrl = wpBase;
       o.onLog?.("info", `Picked up the site's running sandbox ${created.id.slice(0, 8)}`);
     } else {
-      box.wp = o.wordpress.start({ sandbox: sb, exec: (command, timeoutSec) => p.exec(created.id, command, timeoutSec), onLocalReady: (url) => { box.siteUrl = url; } })
-        .then((r) => { siteUp = true; box.siteUrl ??= wpBase; return r; });
-      box.wp.catch(() => {}); // awaited by whoever needs it
-      await box.wp;
-      o.onLog?.("info", `Site sandbox ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s; it stays up while the site is used`);
+      const startWp = () => {
+        box.startWp = undefined;
+        box.wp = o.wordpress.start({ sandbox: sb, exec: (command, timeoutSec) => p.exec(created.id, command, timeoutSec), onLocalReady: (url) => { box.siteUrl = url; } })
+          .then((r) => { siteUp = true; box.siteUrl ??= wpBase; return r; });
+        box.wp.catch(() => {}); // awaited by whoever needs it
+        return box.wp;
+      };
+      if (o.wordpress.deferStart?.()) {
+        box.startWp = startWp;
+        o.onLog?.("info", `Box ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s; the website is made when the agent asks for it`);
+      } else {
+        await startWp();
+        o.onLog?.("info", `Site sandbox ${created.id.slice(0, 8)} ready in ${((Date.now() - t0) / 1000).toFixed(1)}s; it stays up while the site is used`);
+      }
     }
     return box;
   } catch (e) { await box.stop("it did not start"); throw e; }

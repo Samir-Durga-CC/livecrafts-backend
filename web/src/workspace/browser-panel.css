@@ -108,3 +108,14 @@
 }
 .connection-notice strong { font-size: 17px; color: var(--fg); }
 .connection-notice button { margin-top: 6px; }
+
+/* A new tab (blank page): the Livecrafts new-tab page over the empty screen. */
+.bp-blank {
+  z-index: 2;
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  background: var(--surface); color: var(--fg-3); font-size: 13px; text-align: center; padding: 24px;
+  animation: rise var(--dur, .2s) var(--ease-out, ease-out);
+}
+.bp-blank b { color: var(--fg); font-size: 15px; font-weight: 600; }
+.bp-blank-mark { width: 52px; height: 52px; display: grid; place-items: center; border-radius: var(--r-lg, 10px); background: var(--primary-soft); color: var(--primary); margin-bottom: 4px; }
+.bp-blank .btn { margin-top: 6px; }

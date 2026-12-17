@@ -22,7 +22,7 @@ const withBust = (url: string, n: number) => { try { const u = new URL(url); u.s
  * Comment mode uses a sandboxed HTML copy. Proposed changes go with the next chat message.
  */
 export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, device, onDevice, comments, onComment, onRemoveComment,
-  commenting, onCommenting, browserOnly, onToggleBrowserOnly, onPage, onOpenAdmin, onAttachScreenshot }: {
+  commenting, onCommenting, browserOnly, onToggleBrowserOnly, onPage, onOpenAdmin, onAttachScreenshot, onBrowse }: {
   siteUrl?: string; siteId?: string; pageUrl?: string; reloadKey: number; navigate?: { url: string; n: number };
   device: Device; onDevice: (d: Device) => void;
   comments: ElementComment[];
@@ -34,6 +34,11 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   onPage?: (url: string) => void;
   onOpenAdmin?: () => void;
   onAttachScreenshot?: (file: UploadedFile, previewUrl: string) => void;
+  /**
+   * Open a real browser tab (the Browser tab's live browser): + gives a blank one, ready to type an address, and an
+   * address of another website (google.com) opens there - the preview itself only shows this site.
+   */
+  onBrowse?: (url: string) => void;
 }) {
   const origin = siteUrl ? siteUrl.replace(/\/+$/, "") : "";
   const [tabs, setTabs] = useState([{ id: 1, list: ["/"], at: 0 }]);
@@ -53,6 +58,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
     onCommenting(false);
   };
   const newTab = () => {
+    if (onBrowse) { onBrowse(""); return; }
     const id = ++nextId.current;
     setTabs((all) => [...all, { id, list: ["/"], at: 0 }]);
     setHideTabs(false);
@@ -77,10 +83,12 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
   const [boxH, setBoxH] = useState(600);
 
   const go = (p: string) => {
+    // Another website ("google.com", "https://example.org/x"): a real browser tab, when there is one to open.
+    if (onBrowse && !p.startsWith("/") && !/^https?:/i.test(p) && /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/.test(p)) { onBrowse(`https://${p}`); return; }
     if (/^https?:/i.test(p)) {
       try {
         const address = new URL(p);
-        if (address.origin !== new URL(origin).origin) { toast.error("Enter an address on this site."); return; }
+        if (address.origin !== new URL(origin).origin) { if (onBrowse) { onBrowse(address.href); return; } toast.error("Enter an address on this site."); return; }
         p = address.pathname + address.search + address.hash;
       } catch { toast.error("Check the page address."); return; }
     }
@@ -245,7 +253,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, navigate, dev
             <Menu>
               <MenuTrigger render={<button type="button" className="ghost-icon xs" aria-label="More options" />}><Icon.More size={14} /></MenuTrigger>
               <MenuContent side="bottom" align="end" sideOffset={6}>
-                <MenuItem onSelect={newTab}><Icon.Plus size={15} />New preview tab</MenuItem>
+                <MenuItem onSelect={newTab}><Icon.Plus size={15} />{onBrowse ? "New tab" : "New preview tab"}</MenuItem>
                 <MenuItem onSelect={() => setHideTabs(!hideTabs)}><Icon.Window size={15} />{hideTabs ? "Show tabs" : "Hide tabs"}</MenuItem>
                 <MenuItem onSelect={openTab}><Icon.External size={15} />Open in a new tab</MenuItem>
                 <MenuItem onSelect={onToggleBrowserOnly}><Icon.Sidebar size={15} />{browserOnly ? "Show the chat" : "Browser only"}</MenuItem>

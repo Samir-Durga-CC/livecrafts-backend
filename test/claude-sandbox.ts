@@ -213,6 +213,79 @@ console.log("\n6) sign-in handoff: the person uses the agent's own page, then ha
   pw.close(); up.close(); pair.close();
 }
 
+console.log("\n7) tabs: the agent's tabs show in the pane; the person opens, uses and closes their own");
+{
+  const { WebSocketServer, WebSocket } = await import("ws");
+  const relay = await import("../src/opencode/cdpRelay.js");
+  const got: any[] = [];
+  let up: any;
+  const chrome = new WebSocketServer({ port: 0 });
+  await new Promise((r) => chrome.on("listening", r));
+  let n = 1;
+  const attach = (ws: any, tid: string, url: string) => ws.send(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: `S${tid}`, targetInfo: { type: "page", targetId: tid, url, title: url, browserContextId: "CTX" } } }));
+  chrome.on("connection", (ws) => {
+    up = ws;
+    attach(ws, "A1", "https://site.example/");
+    ws.on("message", (raw) => {
+      const m = JSON.parse(String(raw)); got.push(m);
+      if (!m.id) return;
+      if (m.method === "Target.createTarget") { const tid = `P${++n}`; ws.send(JSON.stringify({ id: m.id, result: { targetId: tid } })); setTimeout(() => attach(ws, tid, m.params.url), 5); return; }
+      if (m.method === "Target.closeTarget") { ws.send(JSON.stringify({ id: m.id, result: { success: true } })); ws.send(JSON.stringify({ method: "Target.detachedFromTarget", params: { sessionId: `S${m.params.targetId}` } })); return; }
+      ws.send(JSON.stringify({ id: m.id, result: {} }));
+    });
+  });
+  const pair = new WebSocketServer({ port: 0 });
+  await new Promise((r) => pair.on("listening", r));
+  const joined = new Promise<void>((r) => pair.on("connection", (server) => { relay.relayCdp(server as any, "job_t", `ws://127.0.0.1:${(chrome.address() as any).port}`); r(); }));
+  const pw = new WebSocket(`ws://127.0.0.1:${(pair.address() as any).port}`);
+  await joined;
+  const seen: any[] = [];
+  relay.watchSandboxBrowser("job_t", (m: any) => seen.push(m));
+  for (let i = 0; i < 80 && (!up || !relay.sandboxBrowserActive("job_t")); i++) await new Promise((r) => setTimeout(r, 25));
+  await new Promise((r) => setTimeout(r, 60));
+  const lastTabs = () => [...seen].reverse().find((m) => m.type === "tab");
+  const lastControl = () => [...seen].reverse().find((m) => m.type === "control")?.by;
+  attach(up, "A2", "https://docs.example/");
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(lastTabs().list.map((t: any) => t.url), ["https://site.example/", "https://docs.example/"]); ok("the agent opens a second tab: both show in the pane");
+  await relay.sandboxPane("job_t", { type: "tab", tab: lastTabs().list[1].id });
+  assert.equal(lastTabs().active, lastTabs().list[1].id); ok("clicking a tab shows it");
+  const before = got.length;
+  await relay.sandboxPane("job_t", { type: "mouse", action: "down", x: 5, y: 5 });
+  assert.equal(got.slice(before).filter((m) => m.method?.startsWith("Input.")).length, 0); ok("the agent's own tab is not the person's to click");
+  await relay.sandboxPane("job_t", { type: "closetab", tab: lastTabs().list[0].id });
+  assert.ok(!got.some((m) => m.method === "Target.closeTarget")); ok("the person cannot close the agent's tabs");
+  await relay.sandboxPane("job_t", { type: "newtab" });
+  await new Promise((r) => setTimeout(r, 60));
+  const made = got.find((m) => m.method === "Target.createTarget");
+  assert.equal(made.params.url, "about:blank"); assert.equal(made.params.browserContextId, "CTX"); assert.equal(made.sessionId, undefined);
+  ok("+ opens a blank tab in the agent's browser (its context: the agent can see it)");
+  assert.equal(lastTabs().list.length, 3); assert.equal(lastTabs().active, lastTabs().list[2].id); assert.equal(lastControl(), "person"); ok("the new tab is shown, and it is the person's");
+  await relay.sandboxPane("job_t", { type: "goto", url: "1.1.1.1" });
+  const nav = got.find((m) => m.method === "Page.navigate");
+  assert.equal(nav.params.url, "https://1.1.1.1/"); assert.equal(nav.sessionId, "SP2"); ok("typing 1.1.1.1 in it goes to https://1.1.1.1/ in that tab");
+  const b2 = got.length;
+  await relay.sandboxPane("job_t", { type: "text", text: "hello" });
+  assert.equal(got.slice(b2).find((m) => m.method === "Input.insertText")?.sessionId, "SP2"); ok("the person can click and type in their own tab");
+  const b3 = got.length;
+  await relay.sandboxPane("job_t", { type: "goto", url: "http://127.0.0.1:8080/" });
+  assert.ok(!got.slice(b3).some((m) => m.method === "Page.navigate" || m.method === "Target.createTarget")); ok("a private address is refused");
+  await relay.sandboxPane("job_t", { type: "tab", tab: lastTabs().list[0].id });
+  assert.equal(lastControl(), "assistant"); ok("back on the agent's tab: the pane only watches");
+  await relay.sandboxPane("job_t", { type: "goto", url: "https://9.9.9.9/" });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(!got.some((m) => m.method === "Page.navigate" && m.sessionId === "SA1")); assert.equal(lastTabs().list.length, 4);
+  ok("an address typed on the agent's tab opens a new tab instead of pulling the agent's page away");
+  const own = lastTabs().list[2].id;
+  await relay.sandboxPane("job_t", { type: "closetab", tab: own });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(got.some((m) => m.method === "Target.closeTarget" && m.params.targetId === "P2")); assert.equal(lastTabs().list.length, 3); ok("the person closes their own tab");
+  await relay.sandboxPane("job_t", { type: "newtab", url: "https://8.8.8.8/page" });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(lastTabs().list.at(-1).url, "https://8.8.8.8/page"); assert.equal(lastTabs().active, lastTabs().list.at(-1).id); ok("a link from the chat opens in a new tab");
+  pw.close(); chrome.close(); pair.close();
+}
+
 for (const b of bridges) b.kill();
 console.log(`\nALL GOOD: ${passed} claude-sandbox checks passed.`);
 process.exit(0);

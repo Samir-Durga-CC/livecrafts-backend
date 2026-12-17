@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { CLAUDE_CODE_DIR } from "../wpbox/railwayRecipe.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,8 +25,8 @@ import type { OpenCodeResult, OpenCodeRun } from "../opencode/engine.js";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_SRC = path.resolve(HERE, "../../docker/claudebox/bridge.mjs");
 const BRIDGE_PATH = "/opt/lc/claude-bridge.mjs";
-/** Claude Code, installed into the box the first time (kept on the site's saved disk). */
-const CC_DIR = "/opt/cc";
+/** Claude Code: baked into the image (railwayRecipe.ts); installed into the box the first time if an older image lacks it. */
+const CC_DIR = CLAUDE_CODE_DIR;
 const CC_BIN = process.env.LC_CLAUDE_BIN || `${CC_DIR}/node_modules/.bin/claude`;
 const CC_PACKAGE = process.env.LC_CLAUDE_CODE_PACKAGE || "@anthropic-ai/claude-code";
 
@@ -66,6 +67,9 @@ export function claudeCodeSystem(sys: string): string {
     + "YOUR BROWSER is the mcp__steel__browser_* tools: a real Chromium the person watches live. Use it like a person would: browser_navigate, browser_snapshot to read the page (prefer it over screenshots), "
     + "browser_click / browser_type / browser_press_key / browser_hover, scroll with browser_press_key (PageDown, End) or browser_evaluate (window.scrollBy), browser_take_screenshot when you need to see the layout, "
     + "browser_tabs for tabs, browser_wait_for for slow pages. Check your work in it before you say something is done. "
+    + "TABS: one browser, many tabs - browser_tabs (list, new, select, close); open several sites side by side and close tabs you are done with. The person sees every tab in their Browser pane and can open tabs of their own there: leave their tabs alone unless they ask. "
+    + "BEFORE YOU SAY DONE: after changing the site, reload the page in your browser and look at it, then call mcp__livecraft__show_in_workspace with reload true so the person's preview shows the new site - never say it is done (or cleaned up) before you have seen the new page. "
+    + "LINKS: to show the person a page, give the full https address in your answer; a click opens it in a new tab of their Browser pane. "
     + "SIGN-INS: when a page needs a login, a captcha or a code, open it in your browser and call mcp__livecraft__request_sign_in with one sentence for the person: they sign in on your page themselves and hand it back, then you continue. Never ask for passwords in chat and never type credentials yourself. "
     + "Changes to the customer's WordPress site still go through the mcp__livecraft__* tools (they keep the history and ask the person when needed).";
 }

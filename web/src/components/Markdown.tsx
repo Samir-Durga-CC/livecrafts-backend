@@ -19,6 +19,13 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
+/**
+ * Where a link in an answer opens: the chat page registers its Browser pane (a new tab there), so a link the assistant
+ * gives opens beside the chat. Ctrl/Cmd/Shift-click, or no pane (the widget), opens a browser tab as usual.
+ */
+let linkOpener: ((url: string) => void) | null = null;
+export function setLinkOpener(f: ((url: string) => void) | null) { linkOpener = f; }
+
 /** The bot's answer: Markdown (bold, lists, links, tables, code), no raw HTML, with a typing caret while it streams. */
 export function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
   return (
@@ -27,7 +34,11 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
         remarkPlugins={[remarkGfm]}
         components={{
           pre: CodeBlock,
-          a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noreferrer" />,
+          a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noreferrer" onClick={(e) => {
+            const href = String(p.href ?? "");
+            if (!linkOpener || !/^https?:\/\//i.test(href) || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault(); linkOpener(href);
+          }} title={linkOpener && /^https?:\/\//i.test(String(p.href ?? "")) ? "Opens in the Browser tab (Ctrl-click: a new browser tab)" : undefined} />,
           table: ({ node: _n, ...p }) => <div className="table-wrap"><table {...p} /></div>,
         }}
       >

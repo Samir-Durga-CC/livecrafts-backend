@@ -16,6 +16,8 @@ import { bakedPlugins } from "./plugins.js";
 
 export const WP_CORE_VERSION = "7.1.4";
 export const WP_SITE_PORT = 8080;
+/** Where Claude Code lives in the box (baked into the image). */
+export const CLAUDE_CODE_DIR = "/opt/cc";
 export const SQLITE_PLUGIN_URL = "https://downloads.wordpress.org/plugin/sqlite-database-integration.latest-stable.zip";
 
 const DOCKER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../docker/wpbox");
@@ -48,6 +50,8 @@ export function wordpressTemplate(plugin: PluginRelease): TemplateRecipe {
       // SQLite and what WordPress media work wants beyond the v2 packages.
       "export DEBIAN_FRONTEND=noninteractive && apt-get update -q && apt-get install -y -q --no-install-recommends php-sqlite3 php-intl php-imagick "
         + "&& rm -rf /var/lib/apt/lists/*",
+      // Claude Code, where the box looks for it (claudecode/sandboxClaude.ts): baked in, so no chat waits for the install.
+      `mkdir -p ${CLAUDE_CODE_DIR} && cd ${CLAUDE_CODE_DIR} && npm i --no-audit --no-fund @anthropic-ai/claude-code >/tmp/cc-install.log 2>&1 && chmod -R a+rX ${CLAUDE_CODE_DIR} && ${CLAUDE_CODE_DIR}/node_modules/.bin/claude --version`,
       ...SCRIPTS.map((s) => putFile(s.file, s.dest, s.mode)),
       // WordPress core where bake.sh expects it, the SQLite plugin, and the Livecrafts plugin (version in the step: a new
       // release is a new image).
