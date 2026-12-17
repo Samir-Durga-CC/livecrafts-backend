@@ -56,3 +56,6 @@
 .trail-collapse:hover { background: var(--hover); color: var(--fg-2); }
 
 @media (pointer: coarse) { .trail-row, .trail-line { min-height: 44px; } }
+/* The agent waits for the person: the one thing to do, in the brand colour. */
+.trail-signin { border-color: var(--primary); background: var(--primary); color: var(--primary-ink); }
+.trail-signin:hover { background: var(--primary-hover); border-color: var(--primary-hover); }

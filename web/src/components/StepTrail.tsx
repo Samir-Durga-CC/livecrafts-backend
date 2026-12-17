@@ -32,6 +32,7 @@ const WORDS: Record<string, Words> = {
   browser_console_messages: ["Reading console", "Read console", "read console"], browser_network_requests: ["Reading network", "Read network", "read network"],
   browser_open: ["Opening browser", "Opened browser", "opened browser"], browser_fill: ["Typing", "Filled field", "typed"], browser_scroll: ["Scrolling", "Scrolled", "scrolled"],
   browser_screenshot: ["Capturing page", "Captured page", "captured page"],
+  request_sign_in: ["Waiting for you to sign in", "You signed in", "you signed in"],
   // the agent's own machine (Claude Code and OpenCode names)
   Bash: ["Running command", "Ran command", "ran command"], bash: ["Running command", "Ran command", "ran command"],
   Read: ["Reading file", "Read file", "read file"], read: ["Reading file", "Read file", "read file"],
@@ -72,6 +73,7 @@ export function stepTarget(it: ToolItem): string {
   if (/^(WebFetch|webfetch)$/.test(t)) return host(i.url);
   if (t === "WebSearch") return cut(i.query, 60);
   if (/^(Task|Agent|task)$/.test(t)) return cut(i.description, 60);
+  if (t === "request_sign_in") return cut(i.reason, 80);
   if (it.ui?.url && t.startsWith("browser_")) return host(it.ui.url);
   return "";
 }
@@ -137,6 +139,7 @@ export function StepTrail({ items, onBrowser }: { items: ToolItem[]; onBrowser?:
   const failed = items.filter((i) => i.state === "failed").length;
   const lastShot = [...items].reverse().find((i) => i.ui?.screenshotId)?.ui?.screenshotId;
   const browser = items.some((i) => baseTool(i.tool).startsWith("browser_"));
+  const signIn = items.some((i) => i.state === "running" && baseTool(i.tool) === "request_sign_in");
   return (
     <div className={`trail ${running ? "live" : ""}`}>
       <div className="trail-head">
@@ -146,7 +149,9 @@ export function StepTrail({ items, onBrowser }: { items: ToolItem[]; onBrowser?:
           <Icon.ChevronRight size={13} className={`trail-chev ${open ? "open" : ""}`} />
         </button>
         {!open && lastShot && <button type="button" className="trail-peek" onClick={() => setOpen(true)} aria-label="Show the steps"><Mini id={String(lastShot)} /></button>}
-        {running && browser && onBrowser && <button type="button" className="trail-watch" onClick={onBrowser}><Icon.Window size={12} /> Watch live</button>}
+        {signIn && onBrowser
+          ? <button type="button" className="trail-watch trail-signin" onClick={onBrowser}><Icon.Window size={12} /> Open the browser to sign in</button>
+          : running && browser && onBrowser && <button type="button" className="trail-watch" onClick={onBrowser}><Icon.Window size={12} /> Watch live</button>}
       </div>
       {open && (
         <ol className="trail-list">

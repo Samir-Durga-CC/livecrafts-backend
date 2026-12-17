@@ -199,7 +199,9 @@ export default function App({ route }: { route: Route }) {
       if (!fresh(e.ts)) return;
       if (e.type === "tool_end" && e.data.tool === "show_in_workspace" && e.data.ok) applyShow(e.data.ui);
       // The assistant's browser: wp-admin tools, or OpenCode's own browser in a sandbox chat (steel_browser_*).
-      else if (e.type === "tool_start" && /^(wp_admin_|steel_browser_)/.test(String(e.data.tool)) && !browserShown) { browserShown = true; showTab("browser"); }
+      // A sign-in handed to the person always brings the browser up: they have to act in it.
+      else if (e.type === "tool_start" && String(e.data.tool) === "request_sign_in") { browserShown = true; showTab("browser"); }
+      else if (e.type === "tool_start" && /^(wp_admin_|steel_browser_|mcp__steel__browser_)/.test(String(e.data.tool)) && !browserShown) { browserShown = true; showTab("browser"); }
       // A WordPress in the chat's sandbox came up at a new address: reload the site (the Preview follows it) and show the browser.
       // A new site is marked seen first, so it does not land on Health instead of the browser.
       else if (e.type === "site_ready") { refreshSites(); if (e.data.siteId) { const id = String(e.data.siteId); prefsWs.markSeen(id); setSiteId(id); } if (!browserShown) { browserShown = true; showTab("browser"); } }

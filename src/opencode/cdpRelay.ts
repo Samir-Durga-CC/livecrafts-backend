@@ -41,9 +41,93 @@ function leave(jobId: string, l: Listener) {
 }
 function join(r: Relay, l: Listener) {
   r.watchers.add(l);
-  l({ type: "state", state: "working", note: "OpenCode's browser" });
+  l({ type: "state", state: "working", note: "The agent's browser" });
   if (r.active) l({ type: "tab", active: "t1", tabs: ["t1"], list: [{ id: "t1", title: r.title, url: r.url }], device: "desktop", width: r.width, height: r.height } as any);
+  const h = handoffs.get(r.jobId);
+  if (h) { l({ type: "state", state: "signed-out", note: h.reason, phase: "Waiting for sign-in…" } as WpMessage); l({ type: "control", by: h.person ? "person" : "assistant" }); }
   r.startCast();
+}
+
+// ---- handing the agent's page to the person (a sign-in, a captcha, a code) -------------------------------------------
+
+/**
+ * The agent asked the person to sign in on its page (the request_sign_in tool). While this lasts the Browser pane shows
+ * "Sign-in needed": the person takes control, uses the agent's own page (clicks, typing, keys - passwords go to the page
+ * only, never to the agent), and "Return to agent" ends it. The agent's call then returns and it carries on, signed in.
+ */
+interface Handoff { reason: string; person: boolean; done: (r: { done: boolean; url: string; title: string }) => void }
+const handoffs = new Map<string, Handoff>();
+const emitTo = (jobId: string, m: WpMessage) => {
+  const ls = new Set([...(relays.get(jobId)?.watchers ?? []), ...(waiting.get(jobId) ?? [])]);
+  for (const l of ls) { try { l(m); } catch { /* a closed pane */ } }
+};
+export const sandboxHandoffActive = (jobId: string) => handoffs.has(jobId);
+
+/** Waits until the person hands the page back (or the time is up: done false). */
+export function requestSandboxSignIn(jobId: string, reason: string, timeoutMs = 10 * 60_000, signal?: AbortSignal): Promise<{ done: boolean; url: string; title: string }> {
+  handoffs.get(jobId)?.done({ done: false, url: "", title: "" });
+  return new Promise((resolve) => {
+    const finish = (res: { done: boolean; url: string; title: string }) => {
+      if (handoffs.get(jobId) !== h) return;
+      handoffs.delete(jobId); clearTimeout(timer);
+      emitTo(jobId, { type: "control", by: "assistant" });
+      emitTo(jobId, { type: "state", state: "ready", note: res.done ? "Signed in. The agent carries on." : "The agent carries on.", phase: res.done ? "Signed in · resuming…" : "" } as WpMessage);
+      resolve(res);
+    };
+    const h: Handoff = { reason, person: false, done: finish };
+    handoffs.set(jobId, h);
+    const timer = setTimeout(() => { const r = relays.get(jobId); finish({ done: false, url: r?.url ?? "", title: r?.title ?? "" }); }, timeoutMs);
+    timer.unref?.();
+    signal?.addEventListener("abort", () => finish({ done: false, url: "", title: "" }), { once: true });
+    emitTo(jobId, { type: "state", state: "signed-out", note: reason, phase: "Waiting for sign-in…" } as WpMessage);
+  });
+}
+
+/** The person takes the page (on) or gives it back (off: the handoff ends, the agent resumes). */
+export function sandboxTakeOver(jobId: string, on: boolean) {
+  const h = handoffs.get(jobId);
+  if (!h) return;
+  if (on) { h.person = true; emitTo(jobId, { type: "control", by: "person" }); return; }
+  const r = relays.get(jobId);
+  h.done({ done: true, url: r?.url ?? "", title: r?.title ?? "" });
+}
+
+/** CDP names for the keys the pane sends ("Enter", "Control+a"). */
+const KEYS: Record<string, [code: string, vk: number, text?: string]> = {
+  Enter: ["Enter", 13, "\r"], Backspace: ["Backspace", 8], Tab: ["Tab", 9], Escape: ["Escape", 27], Delete: ["Delete", 46],
+  ArrowLeft: ["ArrowLeft", 37], ArrowUp: ["ArrowUp", 38], ArrowRight: ["ArrowRight", 39], ArrowDown: ["ArrowDown", 40],
+  Home: ["Home", 36], End: ["End", 35], PageUp: ["PageUp", 33], PageDown: ["PageDown", 34], " ": ["Space", 32, " "],
+};
+const MODS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+
+/** The person's input on the agent's page while they have it (the pane's mouse / key / text / nav messages). */
+export async function sandboxInput(jobId: string, m: any): Promise<void> {
+  const h = handoffs.get(jobId), r = relays.get(jobId);
+  if (!h?.person || !r?.active) return;
+  const x = Math.max(0, Math.min(r.width, Number(m.x) || 0)), y = Math.max(0, Math.min(r.height, Number(m.y) || 0));
+  const button = m.button === "right" ? "right" : m.button === "middle" ? "middle" : "left";
+  const clickCount = Math.max(1, Math.min(3, Number(m.count) || 1));
+  if (m.type === "mouse") {
+    if (m.action === "move") await r.ask("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    else if (m.action === "down" || m.action === "up") await r.ask("Input.dispatchMouseEvent", { type: m.action === "down" ? "mousePressed" : "mouseReleased", x, y, button, clickCount });
+    else if (m.action === "wheel") await r.ask("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: Number(m.dx) || 0, deltaY: Number(m.dy) || 0 });
+  } else if (m.type === "key" && typeof m.key === "string" && m.key.length <= 40) {
+    const parts = m.key.split("+");
+    const key = parts.pop()!;
+    const modifiers = parts.reduce((a: number, p: string) => a | (MODS[p] ?? 0), 0);
+    const known = KEYS[key];
+    const ch = key.length === 1 ? key : undefined;
+    const code = known?.[0] ?? (ch && /[a-z]/i.test(ch) ? `Key${ch.toUpperCase()}` : ch && /\d/.test(ch) ? `Digit${ch}` : key);
+    const vk = known?.[1] ?? (ch ? ch.toUpperCase().charCodeAt(0) : 0);
+    const text = modifiers & (MODS.Control | MODS.Meta | MODS.Alt) ? undefined : known?.[2] ?? ch;
+    await r.ask("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code, windowsVirtualKeyCode: vk, modifiers, ...(text ? { text } : {}) });
+    await r.ask("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, modifiers });
+  } else if (m.type === "text" && typeof m.text === "string") {
+    await r.ask("Input.insertText", { text: m.text.slice(0, 2000) });
+  } else if (m.type === "nav") {
+    if (m.action === "reload") await r.ask("Page.reload", {});
+    else if (m.action === "back" || m.action === "forward") await r.ask("Runtime.evaluate", { expression: m.action === "back" ? "history.back()" : "history.forward()" });
+  }
 }
 export const sandboxBrowserActive = (jobId: string) => relays.has(jobId);
 

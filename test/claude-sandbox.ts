@@ -161,6 +161,58 @@ console.log("\n5) the bridge: a cut connection reads on from its last line; no p
   ok("reading again from line 3 gives exactly the rest, up to the exit");
 }
 
+console.log("\n6) sign-in handoff: the person uses the agent's own page, then hands it back");
+{
+  const { WebSocketServer, WebSocket } = await import("ws");
+  const relay = await import("../src/opencode/cdpRelay.js");
+  // a fake Chromium: records commands, answers screenshots, announces one page
+  const got: any[] = [];
+  const up = new WebSocketServer({ port: 0 });
+  await new Promise((r) => up.on("listening", r));
+  up.on("connection", (ws) => {
+    ws.send(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "S1", targetInfo: { type: "page", targetId: "T1", url: "https://accounts.example/login", title: "Sign in" } } }));
+    ws.on("message", (raw) => { const m = JSON.parse(String(raw)); got.push(m); if (m.id) ws.send(JSON.stringify({ id: m.id, result: m.method === "Page.captureScreenshot" ? { data: Buffer.from("PNG").toString("base64") } : {} })); });
+  });
+  // the relay's client side (Playwright MCP's connection), seen from the relay
+  const pair = new WebSocketServer({ port: 0 });
+  await new Promise((r) => pair.on("listening", r));
+  const joined = new Promise<void>((r) => pair.on("connection", (server) => { relay.relayCdp(server as any, "job_h", `ws://127.0.0.1:${(up.address() as any).port}`); r(); }));
+  const pw = new WebSocket(`ws://127.0.0.1:${(pair.address() as any).port}`);
+  await joined;
+  const seen: any[] = [];
+  relay.watchSandboxBrowser("job_h", (m: any) => seen.push(m));
+  for (let i = 0; i < 40 && !relay.sandboxBrowserActive("job_h"); i++) await new Promise((r) => setTimeout(r, 25));
+  await new Promise((r) => setTimeout(r, 150));
+
+  const shot = await relay.sandboxBrowserShot("job_h");
+  assert.equal(shot?.png.toString(), "PNG"); assert.equal(shot?.url, "https://accounts.example/login"); ok("a picture of the agent's page after a browser step");
+
+  const wait = relay.requestSandboxSignIn("job_h", "Sign in to your Google account.");
+  assert.ok(seen.some((m) => m.type === "state" && m.state === "signed-out" && m.note === "Sign in to your Google account.")); ok("the pane shows: sign-in needed, with the agent's reason");
+  const before = got.length;
+  await relay.sandboxInput("job_h", { type: "mouse", action: "down", x: 10, y: 10 });
+  assert.equal(got.length, before); ok("no input reaches the page before the person takes control");
+  relay.sandboxTakeOver("job_h", true);
+  assert.ok(seen.some((m) => m.type === "control" && m.by === "person")); ok("take control: the pane is theirs");
+  await relay.sandboxInput("job_h", { type: "mouse", action: "down", x: 100, y: 200 });
+  await relay.sandboxInput("job_h", { type: "mouse", action: "up", x: 100, y: 200 });
+  await relay.sandboxInput("job_h", { type: "text", text: "me@example.com" });
+  await relay.sandboxInput("job_h", { type: "key", key: "Enter" });
+  await relay.sandboxInput("job_h", { type: "key", key: "Control+a" });
+  const sent = got.slice(before).filter((m) => m.method?.startsWith("Input."));
+  assert.deepEqual(sent.map((m) => `${m.method}:${m.params.type ?? ""}`), ["Input.dispatchMouseEvent:mousePressed", "Input.dispatchMouseEvent:mouseReleased", "Input.insertText:", "Input.dispatchKeyEvent:keyDown", "Input.dispatchKeyEvent:keyUp", "Input.dispatchKeyEvent:rawKeyDown", "Input.dispatchKeyEvent:keyUp"]);
+  assert.ok(sent.every((m) => m.sessionId === "S1")); assert.equal(sent[3].params.text, "\r"); assert.equal(sent[5].params.modifiers, 2);
+  ok("their clicks, typing and keys go to the agent's own page");
+  relay.sandboxTakeOver("job_h", false);
+  const r = await wait;
+  assert.equal(r.done, true); assert.equal(relay.sandboxHandoffActive("job_h"), false);
+  assert.ok(seen.some((m) => m.type === "control" && m.by === "assistant") && seen.some((m) => m.type === "state" && m.state === "ready"));
+  ok("Return to agent: the agent's call returns, signed in, and the pane goes back to watching");
+  const late = await relay.requestSandboxSignIn("job_h", "Again", 60);
+  assert.equal(late.done, false); ok("nobody signs in within the time: the agent hears so and carries on");
+  pw.close(); up.close(); pair.close();
+}
+
 for (const b of bridges) b.kill();
 console.log(`\nALL GOOD: ${passed} claude-sandbox checks passed.`);
 process.exit(0);

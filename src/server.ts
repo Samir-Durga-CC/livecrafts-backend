@@ -67,9 +67,10 @@ import { speak, siteWordsFromMap, transcribe, voiceInfo } from "./voice.js";
 import { Dictation, DICTATE_RATE, dictateModel } from "./dictation.js";
 import { voiceSession } from "./sessions.js";
 import { passFrom } from "./opencode/sandboxAuth.js";
+import { z } from "zod";
 import { handleLlmRelay, LLM_RELAY_PREFIX } from "./opencode/llmRelay.js";
 import { handleSiteRouterLookup, SITE_ROUTER_PREFIX } from "./wpbox/siteRouter.js";
-import { relayCdp, sandboxBrowserActive, watchSandboxBrowser } from "./opencode/cdpRelay.js";
+import { relayCdp, requestSandboxSignIn, sandboxBrowserActive, sandboxHandoffActive, sandboxInput, sandboxTakeOver, watchSandboxBrowser } from "./opencode/cdpRelay.js";
 import { ensureSteelSession } from "./steel.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
@@ -1238,6 +1239,28 @@ window.addEventListener('message',function(e){
           onToolEnd: mcpJobId ? (t, inp, val, ok, err) => runner.recordMcpToolEnd(mcpJobId, t, inp, val, ok, err) : undefined,
           gate: mcpJobId ? (t, inp) => runner.gateToolCall(mcpJobId, t, inp ?? {}) : undefined,
         });
+        // A sandbox chat's agent can hand its browser page to the person (a sign-in, a captcha, a code) and wait.
+        if (mcpJobId && req.headers["x-livecrafts-sandbox"]) { // (the pass was checked above: this chat's own)
+          const gone = new AbortController(); // the agent stopped (Stop, a crash): the wait ends with it
+          res.on("close", () => gone.abort());
+          mcp.registerTool("request_sign_in", {
+            description: "Hand YOUR browser page (the steel browser) to the person so they can sign in, solve a captcha or enter a code themselves, then wait until they give it back. "
+              + "Use it when a page needs credentials or a human check: never ask for passwords in chat and never type them. Open the sign-in page first, then call this. "
+              + "When it returns, take a fresh browser_snapshot (the page changed) and carry on with your task.",
+            inputSchema: { reason: z.string().describe("One short sentence for the person: what to do, e.g. 'Sign in to your Google account so I can open Search Console.'") },
+            annotations: { readOnlyHint: true },
+          }, async (args: any) => {
+            const reason = String(args?.reason ?? "Please sign in on this page.").slice(0, 300);
+            if (!sandboxBrowserActive(mcpJobId)) return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: "Your browser is not open: open the sign-in page with browser_navigate first." }) }], isError: true };
+            runner.recordMcpToolStart(mcpJobId, "request_sign_in", { reason });
+            const r = await requestSandboxSignIn(mcpJobId, reason, 10 * 60_000, gone.signal);
+            const out = r.done
+              ? { ok: true, signedIn: true, url: r.url, title: r.title, note: "The person gave the page back. Take a browser_snapshot to see where it is now, then continue." }
+              : { ok: false, signedIn: false, url: r.url, note: "The person did not finish within the time. Tell them in your answer what you need, or call request_sign_in again." };
+            runner.recordMcpToolEnd(mcpJobId, "request_sign_in", { reason }, out, r.done, r.done ? undefined : "No sign-in yet");
+            return { content: [{ type: "text", text: JSON.stringify(out) }] };
+          });
+        }
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         res.on("close", () => { void transport.close().catch(() => {}); void mcp.close().catch(() => {}); });
         await mcp.connect(transport);
@@ -1494,6 +1517,12 @@ window.addEventListener('message',function(e){
       try { m = JSON.parse(String(raw)); } catch { return; }
       if (!m || typeof m !== "object") return;
       if (m.type === "mouse" && m.action === "move" && queued > 2) return;
+      // The agent handed its own page over (request_sign_in): the person's control and input go to that page.
+      if (sandboxHandoffActive(jobId) && !personView && ["control", "mouse", "key", "text", "nav"].includes(m.type)) {
+        queued++;
+        chain = chain.then(() => (m.type === "control" ? sandboxTakeOver(jobId, m.on === true) : sandboxInput(jobId, m))).catch(() => {}).finally(() => { queued--; });
+        return;
+      }
       queued++;
       if (m.type === "start" || m.type === "newtab" || m.type === "goto" || (m.type === "control" && m.on === true)) personView = true;
       if (m.type === "control" && m.on === false) personView = false;

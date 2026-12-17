@@ -66,6 +66,7 @@ export function claudeCodeSystem(sys: string): string {
     + "YOUR BROWSER is the mcp__steel__browser_* tools: a real Chromium the person watches live. Use it like a person would: browser_navigate, browser_snapshot to read the page (prefer it over screenshots), "
     + "browser_click / browser_type / browser_press_key / browser_hover, scroll with browser_press_key (PageDown, End) or browser_evaluate (window.scrollBy), browser_take_screenshot when you need to see the layout, "
     + "browser_tabs for tabs, browser_wait_for for slow pages. Check your work in it before you say something is done. "
+    + "SIGN-INS: when a page needs a login, a captcha or a code, open it in your browser and call mcp__livecraft__request_sign_in with one sentence for the person: they sign in on your page themselves and hand it back, then you continue. Never ask for passwords in chat and never type credentials yourself. "
     + "Changes to the customer's WordPress site still go through the mcp__livecraft__* tools (they keep the history and ask the person when needed).";
 }
 
@@ -85,7 +86,7 @@ export function claudeInvocation(o: { model: string; system: string; mcpFile: st
     XDG_CACHE_HOME: "/home/lc/.cache", XDG_CONFIG_HOME: "/home/lc/.config",
     DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     // A browser tool call (a slow page) may take a while.
-    MCP_TOOL_TIMEOUT: "180000", MCP_TIMEOUT: "60000",
+    MCP_TOOL_TIMEOUT: "660000", MCP_TIMEOUT: "60000", // (a sign-in handed to the person waits up to 10 min)
   };
   if (o.oauthToken) env.CLAUDE_CODE_OAUTH_TOKEN = o.oauthToken;
   else { env.ANTHROPIC_BASE_URL = `${o.publicUrl.replace(/\/+$/, "")}/sandbox/llm/anthropic`; env.ANTHROPIC_API_KEY = o.pass; }
