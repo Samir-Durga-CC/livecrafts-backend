@@ -1386,6 +1386,7 @@ export const wpAdmin = new WpAdminManager();
  * server starts; the Hostinger-hosted backend has none, and the assistant is then not given the wp-admin tools.
  */
 let browserOk: boolean | null = null;
+let failedSteelProbe = false;
 let browserErr = "";
 let checkedAt = 0;
 let checking: Promise<boolean> | null = null;
@@ -1393,16 +1394,19 @@ let checking: Promise<boolean> | null = null;
  * Whether a browser can be had. A "no" is looked at again (in the background, at most every 2 minutes) once someone
  * needs it, so fixing the Steel settings or a Steel outage ending brings the browser back without a restart.
  */
-export function browserState() {
+export function browserState(steelConnected = false) {
+  // A fresh healthy API probe supersedes a failed startup probe, never a failed Chromium launch.
+  if (steelConnected && failedSteelProbe && !checking) markBrowser(true);
   if (browserOk === false && !checking && Date.now() - checkedAt > 120_000) void checkBrowser();
   return browserOk;
 }
 /** Set the state without starting a browser (Steel answered, or did not). */
-export function markBrowser(ok: boolean, why = ""): boolean { browserOk = ok; browserErr = ok ? "" : why; checkedAt = Date.now(); return ok; }
+export function markBrowser(ok: boolean, why = ""): boolean { failedSteelProbe = !ok; browserOk = ok; browserErr = ok ? "" : why; checkedAt = Date.now(); return ok; }
 /** Why the last check found no browser (keys removed), for the settings page. */
 export function browserError() { return browserOk === false ? browserErr : ""; }
 export function checkBrowser(): Promise<boolean> {
   checking ??= (async () => {
+    failedSteelProbe = false;
     try { await getBrowser(); browserOk = true; browserErr = ""; }
     catch (e) { browserOk = false; browserErr = String((e as Error)?.message ?? e).replace(/(apiKey=|api[_-]?key["':\s]+)[^&\s"',)]+/gi, "$1…").slice(0, 300); }
     checkedAt = Date.now();

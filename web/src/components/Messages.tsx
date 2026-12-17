@@ -797,7 +797,7 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
           <div className="turn bot">
             <div className="stopped-row" role="status">
               <Icon.Pause size={14} />
-              <span>{status === "failed" ? "This request stopped with a problem before it finished." : "This request stopped before it finished."}</span>
+              <span>{status === "failed" ? "This request stopped with a problem before it finished." : "The server restarted and lost contact with this task. Check its progress before retrying."}</span>
               <button type="button" className="btn sm" disabled={sending || !!editing} onClick={retry}><Icon.Retry size={14} />Retry</button>
             </div>
           </div>

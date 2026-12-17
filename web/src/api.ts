@@ -469,6 +469,7 @@ const PLAN_TOOLS = /^(?:mcp__livecrafts__|livecraft_)?(?:update_plan|todowrite|t
 /** Raw events -> the list of things the chat draws. */
 export function buildTimeline(events: JobEvent[]): TimelineItem[] {
   const items: TimelineItem[] = [];
+  let ended = false;
   for (const e of events) {
     const d = e.data;
     switch (e.type) {
@@ -523,7 +524,9 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
       case "status": {
         // A job that ended (stopped, failed, interrupted by a server restart) never sends tool_end for the step it was
         // in, so that step would spin forever. Once the job is over, nothing is running any more.
-        if (d.status === "paused" || d.status === "completed" || d.status === "failed" || d.status === "interrupted") {
+        if (ended) closeUntrackedSteps();
+        ended = ["paused", "completed", "failed", "interrupted"].includes(String(d.status));
+        if (ended) {
           for (const it of items) if (it.kind === "tool" && it.state === "running") { it.state = "failed"; it.error = "Stopped before it finished."; }
         }
         break;
@@ -534,8 +537,18 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
   // Text written between two steps (OpenCode sends one finished text for the whole reply, at the end) stays marked
   // as being written, so every such paragraph blinked. Only the newest item can still be being written, and nothing
   // is once the job has stopped.
-  const ended = (() => { for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "status") { const st = events[i].data.status; return st === "paused" || st === "completed" || st === "failed" || st === "interrupted"; } return false; })();
-  items.forEach((it, i) => { if (it.kind === "assistant" && it.streaming && (ended || i < items.length - 1)) it.streaming = false; });
+  items.forEach((it, i) => {
+    if (it.kind === "assistant" && it.streaming && (ended || i < items.length - 1)) it.streaming = false;
+  });
+  // A remote sandbox can send more events after this server lost the run.
+  // Reconcile them at the end of the stream and before a new run begins.
+  function closeUntrackedSteps() {
+    for (const it of items) if (it.kind === "tool" && it.state === "running") {
+      it.state = "failed";
+      it.error = "The chat stopped tracking this step. Its result is unknown.";
+    }
+  }
+  if (ended) closeUntrackedSteps();
   return items;
 }
 

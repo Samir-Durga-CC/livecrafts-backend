@@ -104,12 +104,16 @@ export async function steelHealth(): Promise<{
     let res = await fetch(`${cfg.apiUrl}/v1/health`, {
       headers: cfg.apiKey ? { "Steel-Api-Key": cfg.apiKey } : undefined,
       signal: AbortSignal.timeout(5_000),
-    });
+    }).catch(() => null);
+    // A restart can drop the first request before there is even an HTTP response.
+    // Use the same read-only fallback as for 5xx. Never create a session to test health.
     // Steel's cloud (api.steel.dev) has no /v1/health - it answers 421/404 there. Listing sessions checks the URL and
     // the key in one go instead (401 = the key was refused).
-    if (!res.ok && res.status !== 401 && res.status !== 403) {
+    if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
+      await res?.body?.cancel().catch(() => {});
       res = await fetch(`${cfg.apiUrl}/v1/sessions`, { headers: headers(cfg.apiKey), signal: AbortSignal.timeout(8_000) });
     }
+    await res.body?.cancel().catch(() => {});
     if (res.status === 401 || res.status === 403) {
       return { configured: true, connected: false, apiUrl: cfg.apiUrl, source: cfg.source, activeSessions: activeSessions.size,
         error: cfg.apiKey ? "Steel refused the API key (HTTP " + res.status + "). Paste the key again from app.steel.dev." : "Steel needs an API key for this URL." };

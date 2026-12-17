@@ -36,6 +36,17 @@ const steel = await import("../src/steel.js");
 process.env.STEEL_API_URL = "https://steel-production.example.up.railway.app";
 process.env.STEEL_API_KEY = "k";
 {
+  const original = globalThis.fetch;
+  let probes = 0;
+  globalThis.fetch = async (url, opts) => {
+    probes++;
+    if (String(url).endsWith("/v1/health")) throw new DOMException("Timeout", "TimeoutError");
+    return original(url, opts);
+  };
+  ok((await steel.steelHealth()).connected && probes === 2, "a timed out health check falls back to a read-only session list");
+  globalThis.fetch = async () => { probes++; return new Response("", { status: 401 }); };
+  ok(!(await steel.steelHealth()).connected && probes === 3, "authentication failures are not retried");
+  globalThis.fetch = original;
   ok(steel.isSingleSessionSteel(process.env.STEEL_API_URL) && !steel.isSingleSessionSteel("https://api.steel.dev"), "railway Steel is one-browser, Steel cloud is not");
   const a = await steel.ensureSteelSession("shared-browser", { timeoutMs: 6 * 3_600_000 });
   const b = await steel.ensureSteelSession("job_chat_1", { width: 390, height: 844 });

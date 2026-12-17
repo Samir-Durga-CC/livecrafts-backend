@@ -340,6 +340,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       }
 
       if (route === "GET /health") {
+        const steel = await steelHealth().catch(() => ({ configured: false, connected: false, source: "none", activeSessions: 0 }));
         const effFull = secrets.fullAccess();
         return send(res, 200, {
           ok: true,
@@ -351,8 +352,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           themeWrites: config.allowThemeWrites || effFull,
           allowCli: config.allowCli || effFull,
           fullAccessSource: secrets.fullAccessSource(),
-          browser: browserState(),
-          steel: await steelHealth().catch(() => ({ configured: false, connected: false, source: "none", activeSessions: 0 })),
+          browser: browserState(steel.connected),
+          steel,
         });
       }
       // The connector program itself: public, it is only code - what it may do is decided by the token it is started with.
