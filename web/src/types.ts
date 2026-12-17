@@ -215,7 +215,7 @@ export interface UploadedFile { id: string; filename: string; mime: string; byte
 
 /** What the chat actually draws, built from the raw job events. */
 export type TimelineItem =
-  | { kind: "user"; seq: number; text: string; fileIds: string[]; requestId?: number }
+  | { kind: "user"; seq: number; text: string; edited?: boolean; fileIds: string[]; requestId?: number }
   | { kind: "assistant"; seq: number; text: string; streaming?: boolean }
   | { kind: "tool"; seq: number; tool: string; input: any; state: "running" | "ok" | "failed"; error?: string; ui?: Record<string, any>; changeId?: string }
   | { kind: "approval"; seq: number; approvalId: string; tool: string; input: any; current?: unknown; answer?: { approved: boolean; reason?: string } }

@@ -396,17 +396,14 @@
 .tc-collapsed { padding: 8px 12px; }
 .tc-collapsed .tc-foot { margin-top: 0; padding-top: 0; border-top: 0; }
 .tc-toggle { flex: none; margin: -2px -4px 0 0; }
-.tc-pin { position: sticky; bottom: 8px; z-index: 2; }
-.tc-pin .tc { box-shadow: var(--shadow-pop); }
 @media (prefers-reduced-motion: reduce) { .tc-mark.doing, .tc-pulse { animation: none; } }
 
 /* ---------------------------------------------------------------- a question asked while the assistant works */
-.side-qa { align-self: stretch; display: flex; flex-direction: column; gap: 6px; max-width: 560px; margin: 2px 0; padding: 10px 12px; border-left: 2px solid var(--line-strong); background: var(--inset); border-radius: 0 var(--r-md) var(--r-md) 0; font-size: 13px; }
-.side-q { color: var(--fg); font-weight: 500; display: flex; flex-direction: column; gap: 2px; }
-.side-tag { font-size: 11.5px; font-weight: 500; color: var(--fg-3); }
-.side-a { color: var(--fg-2); }
+.side-qa { display: flex; flex-direction: column; align-self: stretch; min-width: 0; gap: 22px; overflow-wrap: anywhere; }
+.side-tag { display: flex; align-items: center; gap: 7px; color: var(--fg-3); font-size: 12px; }
+.side-tag::before { content: ""; width: 14px; height: 2px; background: var(--primary); border-radius: 2px; }
 .side-a.error { color: var(--danger); }
-.side-a .md, .side-a .md p { margin: 0; font-size: 13px; line-height: 1.5; }
+.message-edited { display: block; text-align: right; margin-top: 3px; color: var(--fg-3); font-size: 11px; line-height: 1.25; }
 
 /* ---------------------------------------------------------------- background work: the inspector (BackgroundPanel.tsx) */
 .bgp-list { display: flex; flex-direction: column; gap: 12px; }

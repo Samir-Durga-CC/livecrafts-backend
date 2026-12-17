@@ -472,7 +472,7 @@ export function buildTimeline(events: JobEvent[]): TimelineItem[] {
   for (const e of events) {
     const d = e.data;
     switch (e.type) {
-      case "user": items.push({ kind: "user", seq: e.seq, text: (d.kind === "edit" ? "✏️ Correction: " : d.kind === "note" ? "📝 Note: " : "") + String(d.text ?? ""), fileIds: Array.isArray(d.fileIds) ? d.fileIds : [], requestId: typeof d.requestId === "number" ? d.requestId : undefined }); break;
+      case "user": items.push({ kind: "user", seq: e.seq, edited: d.kind === "edit", text: (d.kind === "note" ? "📝 Note: " : "") + String(d.text ?? ""), fileIds: Array.isArray(d.fileIds) ? d.fileIds : [], requestId: typeof d.requestId === "number" ? d.requestId : undefined }); break;
       case "text_delta": {
         const lastItem = items[items.length - 1];
         if (lastItem && lastItem.kind === "assistant" && lastItem.streaming) lastItem.text += String(d.text ?? "");

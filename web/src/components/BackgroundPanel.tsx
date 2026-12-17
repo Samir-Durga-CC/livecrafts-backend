@@ -5,7 +5,7 @@ import type { SpeedRunSummary } from "../speed";
 import type { JobSummary } from "../types";
 import { doingLabel } from "./Messages";
 import { TaskCard, elapsed, useTick } from "./TaskCard";
-import { ago } from "../util";
+import { ago, titleOf } from "../util";
 import { Badge, EmptyState, MiniMeter, SidePanel, toast, usePoll } from "./ui";
 import { useShell } from "./shell/ShellContext";
 
@@ -37,7 +37,7 @@ export function BackgroundPanel({ initial, titles, currentJobId, onOpen, onClose
   // an Automation run is named by its website first (every site of a routine shares the routine's name)
   const name = (j: JobSummary) => j.origin
     ? `${siteName(j.siteId) || "Website"} · ${j.origin.title}`
-    : titles[j.id] || (j.prompt.length > 60 ? j.prompt.slice(0, 59) + "…" : j.prompt);
+    : titleOf(j, titles);
   const stop = async (id: string) => {
     setStopping((s) => ({ ...s, [id]: true }));
     try { await api.stop(id); toast("Stopping after the current step"); }

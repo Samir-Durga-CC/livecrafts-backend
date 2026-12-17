@@ -238,12 +238,14 @@ export default function App({ route }: { route: Route }) {
       else if (e.type === "tool_start" && /^(wp_admin_|steel_browser_|mcp__steel__browser_)/.test(String(e.data.tool)) && !browserShown) { browserShown = true; showTab("browser"); }
       // A WordPress in the chat's sandbox came up at a new address: reload the site (the Preview follows it) and show the browser.
       // A new site is marked seen first, so it does not land on Health instead of the browser.
+      else if (e.type === "plan" && e.data.websiteName) refreshSites();
       else if (e.type === "site_ready") { refreshSites(); if (e.data.siteId) { const id = String(e.data.siteId); prefsWs.markSeen(id); setSiteId(id); } if (!browserShown) { browserShown = true; showTab("browser"); } }
       else if (e.type === "tool_end" && e.data.ok && WRITE_TOOLS.includes(String(e.data.tool)) && e.data.tool !== "wp_admin_save") {
         setTab("preview");
         if ((e.data.tool === "create_page" || e.data.tool === "create_post" || e.data.tool === "create_blog_post") && e.data.ui?.link) setNavigate({ url: String(e.data.ui.link), n: Date.now() });
       }
-      else if (e.type === "status" && (e.data.status === "completed" || e.data.status === "failed") && browserShown) {
+      else if (e.type === "status" && (e.data.status === "completed" || e.data.status === "failed")) {
+        if (browserShown) refreshSites();
         browserShown = false;
       }
     }, setLive);
@@ -828,7 +830,7 @@ function RenameDialog({ current, onClose, onSave }: { current: string; onClose: 
 /** What runs while the person is in this chat: other chats and speed tests. One line, each item opens its chat. */
 function BackgroundStrip({ jobs, speedRuns, titles, onOpen, onInspect }: { jobs: JobSummary[]; speedRuns: SpeedRunSummary[]; titles: Record<string, string>; onOpen: (id: string) => void; onInspect: () => void }) {
   if (!jobs.length && !speedRuns.length) return null;
-  const name = (j: JobSummary) => titles[j.id] || (j.prompt.length > 40 ? j.prompt.slice(0, 39) + "…" : j.prompt);
+  const name = (j: JobSummary) => titleOf(j, titles);
   return (
     <div className="bg-strip" role="status" aria-label="Running in the background">
       <button type="button" className="bg-chip bg-inspect" onClick={onInspect} title="Inspect everything running in the background">Background <span className="num">{jobs.length + speedRuns.length}</span><Icon.ChevronRight size={12} /></button>

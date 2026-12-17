@@ -72,7 +72,7 @@ export function claudeCodeSystem(sys: string): string {
     + "LINKS: to show the person a page, give the full https address in your answer; a click opens it in a new tab of their Browser pane. "
     + "YOUR WEBSITE'S MACHINE: mcp__livecraft__website - status, start, restart (WordPress hung or broke), stop (save and stop after this reply). "
     + "Your own browser down? Say so plainly and use mcp__livecraft__screenshot_page; do not install a browser in this machine. "
-    + "SIGN-INS: when a page needs a login, a captcha or a code, open it in your browser and call mcp__livecraft__request_sign_in with one sentence for the person: they sign in on your page themselves and hand it back, then you continue. Never ask for passwords in chat and never type credentials yourself. "
+    + "SIGN-INS: For sandbox wp-admin, call mcp__livecraft__request_sign_in on the login page for automatic sign-in. Never ask the person for sandbox credentials. For other sites, when a page needs a login, a captcha or a code, open it in your browser and call mcp__livecraft__request_sign_in with one sentence for the person: they sign in on your page themselves and hand it back, then you continue. Never ask for passwords in chat and never type credentials yourself. "
     + "Changes to the customer's WordPress site still go through the mcp__livecraft__* tools (they keep the history and ask the person when needed).";
 }
 
@@ -235,11 +235,38 @@ export function claudeEventMapper(r: Pick<OpenCodeRun, "onTextDelta" | "onTool" 
   };
 }
 
+// A separate CLI process uses the live bridge without acquiring the website's turn lock.
+type SideAgent = (system: string, prompt: string, signal: AbortSignal, usage: OpenCodeRun["onUsage"]) => Promise<string>;
+const sideAgents = new Map<string, SideAgent>();
+export const activeClaudeSideAgent = (jobId: string) => sideAgents.get(jobId);
+
+export function claudeSideAgent(bridge: { base: string; auth: string }, model: string, env: Record<string, string>): SideAgent {
+  return async (system, prompt, signal, onUsage) => {
+    const headers = { authorization: bridge.auth, "content-type": "application/json" };
+    const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", model,
+      "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--system-prompt", system];
+    const res = await fetch(bridge.base + "/side", { method: "POST", headers, signal,
+      body: JSON.stringify({ bin: CC_BIN, args, cwd: SANDBOX_PATHS.work, env, stdin: prompt }) });
+    if (!res.ok) throw new Error("The sandbox could not start a side question.");
+    const { id } = await res.json() as { id: string };
+    const map = claudeEventMapper({ onUsage });
+    try {
+      for await (const line of runLines(bridge, id, signal)) map.handle(line);
+      signal.throwIfAborted();
+      if (!map.result?.text.trim()) throw new Error("No answer from the sandbox.");
+      return map.result.text.trim();
+    } finally {
+      if (!map.result) void fetch(bridge.base + "/stop/" + id, { method: "POST", headers, signal: AbortSignal.timeout(5000) }).catch(() => {});
+    }
+  };
+}
+
 /** Runs one chat request with Claude Code in the site's sandbox. Same shape as runOpenCode, so jobs.ts can pick either. */
 export async function runClaudeCodeInSandbox(r: OpenCodeRun & { sandbox: ClaudeSandbox }): Promise<OpenCodeResult> {
   const sb = r.sandbox, p = sb.provider;
   // WordPress (a woken site: ~8 s) and Claude Code's bridge (~4 s) start side by side.
   const { box, close } = await enterSiteBox({ provider: p, wordpress: sb.wordpress, onLog: r.onLog, wpInBackground: true });
+  let side: SideAgent | undefined;
   let runId = "";
   let bridge: { base: string; auth: string } | null = null;
   const stopRun = () => { if (bridge && runId) void fetch(`${bridge.base}/stop/${runId}`, { method: "POST", headers: { authorization: bridge.auth }, signal: AbortSignal.timeout(8_000) }).catch(() => {}); };
@@ -255,6 +282,8 @@ export async function runClaudeCodeInSandbox(r: OpenCodeRun & { sandbox: ClaudeS
     const wrote = await p.exec(box.sandboxId, `${RUN_AS_LC} sh -c ${shQuote(`umask 077; echo ${mcp} | base64 -d > ${mcpFile} && echo ok`)}`, 30);
     if (!/ok/.test(wrote.stdout)) throw new Error(`Could not write Claude Code's MCP settings in the sandbox: ${(wrote.stderr || wrote.stdout).slice(0, 200)}`);
     const inv = claudeInvocation({ model: sb.model, system, mcpFile, publicUrl: sb.publicUrl, pass: sb.pass, oauthToken: sb.oauthToken });
+    side = claudeSideAgent(bridge, sb.model, inv.env);
+    sideAgents.set(sb.jobId, side);
     const started = await fetch(`${bridge.base}/run`, { method: "POST", headers: { authorization: bridge.auth, "content-type": "application/json" }, body: JSON.stringify({ ...inv, stdin: r.prompt }), signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
     if (!started.ok) throw new Error(`The sandbox bridge refused the run (HTTP ${started.status}).`);
     runId = String(((await started.json()) as any).id ?? "");
@@ -266,6 +295,7 @@ export async function runClaudeCodeInSandbox(r: OpenCodeRun & { sandbox: ClaudeS
     if (!done) throw new Error("Claude Code ended without an answer.");
     return { text: done.text.trim(), sessionID: done.sessionId, usage: map.usage() };
   } finally {
+    if (side && sideAgents.get(sb.jobId) === side) sideAgents.delete(sb.jobId);
     if (r.abortSignal.aborted) stopRun();
     close();
   }

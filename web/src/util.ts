@@ -22,7 +22,10 @@ const BOARD_CONTEXT = /^This request comes from the Livecrafts task board/i;
 export function titleOf(j: JobSummary, titles: Record<string, string>) {
   if (titles[j.id]?.trim()) return titles[j.id];
   if (j.origin?.title) return j.origin.title;
-  const fallback = j.title && !BOARD_CONTEXT.test(j.title) ? j.title : "New chat";
+  const greeting = /^(?:hi|hello|hey|yo|hiya|good (?:morning|afternoon|evening))[\s!.,?]*$/i;
+  if (j.title && !BOARD_CONTEXT.test(j.title) && !greeting.test(j.title)) return j.title;
+  if (greeting.test(j.prompt.trim())) return "Greetings";
+  const fallback = "New chat";
   const prompt = j.prompt.split("Comments on elements of the page")[0]
     .replace(/\[(?:Attached|Page)[^\]]*\]/gi, " ")
     .split("\n").filter((line) => !BOARD_CONTEXT.test(line)).join(" ")

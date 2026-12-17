@@ -77,7 +77,7 @@ import { isSandboxWordPressSite } from "./wpbox/sandboxSite.js";
 import { WP_SITE_PORT, wordpressTemplateNow } from "./wpbox/railwayRecipe.js";
 import { handleLlmRelay, LLM_RELAY_PREFIX } from "./opencode/llmRelay.js";
 import { handleSiteRouterLookup, SITE_ROUTER_PREFIX, wakeSandboxSite } from "./wpbox/siteRouter.js";
-import { relayCdp, requestSandboxSignIn, SANDBOX_PANE_TYPES, sandboxBrowserActive, sandboxPane, watchSandboxBrowser } from "./opencode/cdpRelay.js";
+import { relayCdp, signInManagedWordPress, requestSandboxSignIn, SANDBOX_PANE_TYPES, sandboxBrowserActive, sandboxPane, watchSandboxBrowser } from "./opencode/cdpRelay.js";
 import { connectSandboxCdp } from "./steel.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
@@ -1271,7 +1271,7 @@ window.addEventListener('message',function(e){
           const gone = new AbortController(); // the agent stopped (Stop, a crash): the wait ends with it
           res.on("close", () => gone.abort());
           mcp.registerTool("request_sign_in", {
-            description: "Hand YOUR browser page (the steel browser) to the person so they can sign in, solve a captcha or enter a code themselves, then wait until they give it back. "
+            description: "On a managed WordPress wp-login.php page this signs you in automatically. Otherwise hand YOUR browser page (the steel browser) to the person so they can sign in, solve a captcha or enter a code themselves, then wait until they give it back. "
               + "Use it when a page needs credentials or a human check: never ask for passwords in chat and never type them. Open the sign-in page first, then call this. "
               + "When it returns, take a fresh browser_snapshot (the page changed) and carry on with your task.",
             inputSchema: { reason: z.string().describe("One short sentence for the person: what to do, e.g. 'Sign in to your Google account so I can open Search Console.'") },
@@ -1280,6 +1280,18 @@ window.addEventListener('message',function(e){
             const reason = String(args?.reason ?? "Please sign in on this page.").slice(0, 300);
             if (!sandboxBrowserActive(mcpJobId)) return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: "Your browser is not open: open the sign-in page with browser_navigate first." }) }], isError: true };
             runner.recordMcpToolStart(mcpJobId, "request_sign_in", { reason });
+            const managed = sites.get(ms.id);
+            if (managed) {
+              const url = await signInManagedWordPress(mcpJobId, managed, redirect =>
+                new Bridge(managed).adminLogin({ redirect, actor: "Livecrafts", job: mcpJobId })
+              ).catch(() => false as const);
+              if (url !== null) {
+                const out = url ? { ok: true, signedIn: true, url, note: "Sandbox signed in. Take a fresh browser_snapshot and continue." }
+                  : { ok: false, signedIn: false, note: "Automatic sandbox sign-in failed. Use the Livecrafts WordPress tools instead. Do not ask for a password." };
+                runner.recordMcpToolEnd(mcpJobId, "request_sign_in", { reason }, out, !!url, url ? undefined : out.note);
+                return { content: [{ type: "text", text: JSON.stringify(out) }] };
+              }
+            }
             const r = await requestSandboxSignIn(mcpJobId, reason, 10 * 60_000, gone.signal);
             const out = r.done
               ? { ok: true, signedIn: true, url: r.url, title: r.title, note: "The person gave the page back. Take a browser_snapshot to see where it is now, then continue." }

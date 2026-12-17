@@ -55,19 +55,21 @@ export function workspaceTools(o: { siteUrl: string; speed?: SpeedRuns | null; o
   return {
     update_plan: tool({
       description:
-        "Show the person a live task list for this request, pinned in the chat: what you will do, in order, and which step you are on. Use it for any " +
+        "Show the person a live task list for this request, in the chat: what you will do, in order, and which step you are on. Use it for any " +
         "request with 3 or more steps (building a page, a speed fix, several changes, research then a change). First call: the whole list, the first " +
-        "step in_progress, the rest pending, plus `intro` (one short sentence of what you are about to do). Then call it again with the same list each " +
+        "step in_progress, the rest pending, plus `sessionTopic` (a short chat title), `websiteName` for an untitled new site, and `intro` (one short sentence). Then call it again with the same list each " +
         "time a step finishes (completed) and the next starts (in_progress). Keep exactly one in_progress while working, none when everything is done. " +
         "Steps are short imperative phrases (at most ~7 words, no numbering). If the plan changes, send the new whole list. Nothing on the site changes.",
       inputSchema: z.object({
+        sessionTopic: z.string().max(48).optional().describe("On the first plan, give the session a distinctive 2–6 word title about the goal, e.g. Heritage Stay homepage. Avoid copying the request."),
+        websiteName: z.string().max(60).optional().describe("For a new untitled sandbox website, suggest a short project or brand name."),
         intro: z.string().optional().describe("One short sentence: what you are about to do (shown above the list)."),
         items: z.array(z.object({ content: z.string(), status: z.enum(PLAN_STATUSES) })).min(1).max(12),
       }),
       execute: async (a) => {
         const plan = cleanPlan(a.intro, a.items);
         if (!plan) return { ok: false, error: "Give at least one step with some text." };
-        o.onProgress?.("plan", { ...plan, source: "agent" });
+        o.onProgress?.("plan", { ...plan, source: "agent", ...(a.sessionTopic && { sessionTopic: a.sessionTopic }), ...(a.websiteName && { websiteName: a.websiteName }) });
         const left = plan.items.filter((i) => i.status === "pending" || i.status === "in_progress").length;
         return { ok: true, steps: plan.items.length, left, note: "The list is on the person's screen. Do not repeat it in your text." };
       },

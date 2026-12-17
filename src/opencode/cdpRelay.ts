@@ -18,7 +18,7 @@ import { assertPublic } from "../net.js";
 type Listener = (m: WpMessage) => void;
 /** One page of the agent's browser, as the pane shows it: "t3", what it shows, and whether the person opened it. */
 interface Tab { tab: string; targetId: string; context?: string; url: string; title: string; mine: boolean }
-interface Relay { jobId: string; watchers: Set<Listener>; pageSessions: Set<string>; active: string | null; casting: string | null;
+interface Relay { contexts: Set<string>; jobId: string; watchers: Set<Listener>; pageSessions: Set<string>; active: string | null; casting: string | null;
   url: string; title: string; width: number; height: number; send(msg: object): void; startCast(): void;
   /** Sends one of our own commands and waits for its answer (never passed to Playwright). sessionId null: the browser. */
   ask(method: string, params?: object, sessionId?: string | null): Promise<any>;
@@ -199,6 +199,55 @@ export async function sandboxInput(jobId: string, m: any): Promise<void> {
     else if (m.action === "back" || m.action === "forward") await r.ask("Runtime.evaluate", { expression: m.action === "back" ? "history.back()" : "history.forward()" });
   }
 }
+/** Only a managed site's own WordPress login, in an isolated context created by this relay.
+ * Redeem the single-use link server-side so it never appears in browser history, frames or tool results. */
+export async function signInManagedWordPress(jobId: string, site: import("../types.js").Site,
+  issue: (redirect: string) => Promise<{ url: string }>): Promise<string | null> {
+  if (!/^(wprw|box):/.test(site.build?.sandboxId ?? "")) return null;
+  const r = relays.get(jobId), sid = r?.active;
+  if (!r || !sid) return null;
+  const tab = r.tabs.get(sid);
+  if (!tab || tab.mine || !tab.context || !r.contexts.has(tab.context)) return null;
+  const base = new URL(site.url.replace(/\/+$/, "") + "/");
+  const login = new URL("wp-login.php", base), admin = new URL("wp-admin/", base);
+  const current = new URL(tab.url);
+  if (current.origin !== login.origin || current.pathname !== login.pathname) return null;
+  const target = new URL(current.searchParams.get("redirect_to") || admin.href, base);
+  const safe = target.origin === admin.origin && target.pathname.startsWith(admin.pathname) && !target.username && !target.password;
+  const redirect = safe ? "/wp-admin/" + target.pathname.slice(admin.pathname.length) + target.search : "/wp-admin/";
+  const link = new URL((await issue(redirect)).url);
+  if (link.origin !== login.origin || link.pathname !== login.pathname || !link.searchParams.get("lc_login")) throw Error("Invalid login link");
+  const response = await fetch(link, { redirect: "manual", signal: AbortSignal.timeout(12000) });
+  const dest = new URL(response.headers.get("location") || "/", base);
+  if (response.status !== 302 || dest.origin !== admin.origin || !dest.pathname.startsWith(admin.pathname)) throw Error("Login refused");
+  const cookies = response.headers.getSetCookie().flatMap(line => {
+    const match = /^(wordpress_(?:sec_|logged_in_)?[a-f0-9]{32})=([^;]+)/i.exec(line);
+    if (!match) return [];
+    return [{ name: match[1], value: match[2], url: base.href, path: match[1].startsWith("wordpress_logged_in_") ? base.pathname : admin.pathname,
+      secure: base.protocol === "https:", httpOnly: true, sameSite: "Lax" }];
+  });
+  if (!cookies.length || relays.get(jobId) !== r || r.tabs.get(sid) !== tab || tab.url !== current.href) throw Error("Login unavailable");
+  await r.ask("Storage.setCookies", { cookies, browserContextId: tab.context }, null);
+  const nav = await r.ask("Page.navigate", { url: dest.href }, sid);
+  if (nav.errorText) throw Error("Admin navigation failed");
+  let retriedEditor = false;
+  for (let i = 0; i < 50; i++) {
+    if (relays.get(jobId) !== r || r.tabs.get(sid) !== tab) break;
+    if (tab.url.startsWith(admin.href)) {
+      const opened = new URL(tab.url);
+      // A freshly installed Elementor may divert the first editor request to onboarding.
+      if (!retriedEditor && dest.pathname === admin.pathname + "post-new.php" &&
+          opened.pathname === admin.pathname + "admin.php" && opened.searchParams.get("page") === "elementor-app") {
+        retriedEditor = true;
+        const retry = await r.ask("Page.navigate", { url: dest.href }, sid);
+        if (retry.errorText) throw Error("Editor navigation failed");
+      } else if (!retriedEditor || opened.pathname === dest.pathname) return opened.origin + opened.pathname;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw Error("Admin did not open");
+}
+
 export const sandboxBrowserActive = (jobId: string) => relays.has(jobId);
 
 /**
@@ -223,7 +272,7 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string |
   const answers = new Map<number, (m: any) => void>();
   const contexts = new Set<string>();
   const targetOf = new Map<string, string>(); // sessionId → targetId
-  const r: Relay = {
+  const r: Relay = { contexts,
     jobId, watchers: new Set(), pageSessions: new Set(), active: null, casting: null, url: "", title: "", width: 1280, height: 800,
     send: (msg) => { const s = JSON.stringify(msg); if (up.readyState === WebSocket.OPEN) up.send(s); else pendingToUp.push(s); },
     startCast: () => {
@@ -237,8 +286,15 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string |
       const sid = sessionId === undefined ? r.active : sessionId;
       if (sessionId === undefined && !sid) return reject(new Error("no page"));
       const id = ++ownSeq; own.add(id);
-      answers.set(id, (m) => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
-      setTimeout(() => { if (answers.delete(id)) reject(new Error("timed out")); }, 10_000);
+      // A cold WordPress editor can take longer than ordinary CDP commands.
+      const timer = setTimeout(() => {
+        if (answers.delete(id)) reject(new Error(method + " timed out"));
+      }, method === "Page.navigate" ? 60_000 : 10_000);
+      answers.set(id, (m) => {
+        clearTimeout(timer);
+        if (m.error) reject(new Error(m.error.message));
+        else resolve(m.result);
+      });
       r.send({ id, ...(sid ? { sessionId: sid } : {}), method, params });
     }),
     tabs: new Map(), seq: 0, mineTargets: new Set(),

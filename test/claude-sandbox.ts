@@ -21,6 +21,12 @@ fs.writeFileSync(fakeJs, `
 let prompt = ""; process.stdin.on("data", (d) => prompt += d); process.stdin.on("end", async () => {
   const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (prompt === "BACKGROUND") await wait(800);
+  if (prompt.includes("QUESTION: SIDE")) {
+    const args = process.argv.slice(2);
+    if (!args.includes("--tools") || args[args.indexOf("--tools")+1] !== "" || args.includes("--mcp-config")) process.exit(2);
+    out({type:"result", subtype:"success", result:"Still working."}); return;
+  }
   if (prompt.includes("SLOW")) { out({ type: "system", subtype: "init" }); await wait(60000); }
   out({ type: "system", subtype: "init", session_id: "s1" });
   out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Looking " } } });
@@ -44,7 +50,7 @@ let prompt = ""; process.stdin.on("data", (d) => prompt += d); process.stdin.on(
 fs.writeFileSync(fake, `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`, { mode: 0o755 });
 process.env.LC_CLAUDE_BIN = fake;
 
-const { claudeEventMapper, claudeInvocation, claudeMcpConfig, claudeCodeSystem, runClaudeCodeInSandbox } = await import("../src/claudecode/sandboxClaude.js");
+const { activeClaudeSideAgent, claudeEventMapper, claudeInvocation, claudeMcpConfig, claudeCodeSystem, runClaudeCodeInSandbox } = await import("../src/claudecode/sandboxClaude.js");
 const { claudeCodeModelFor } = await import("../src/wpbox/sandboxSite.js");
 const { secrets } = await import("../src/secrets.js");
 const { siteBox } = await import("../src/opencode/sandboxHost.js");
@@ -132,6 +138,22 @@ const bridges: ChildProcess[] = [];
   assert.equal(r.text, "The header is fixed."); ok("a request runs in the box and its answer comes back");
   assert.ok(tools.some((t) => t.tool === "mcp__steel__browser_navigate" && t.phase === "end" && t.ok)); ok("its browser step reached the chat");
   assert.ok(execs.some((c) => c.includes("runuser -u lc") && c.includes(".lc-mcp-job_cc.json")), "MCP settings written as lc"); ok("its MCP settings are written in the box, private to lc");
+  const { JobRunner } = await import("../src/jobs.js");
+  const { JsonStore } = await import("../src/store.js");
+  const jobs = new JsonStore<any>(path.join(tmp, "jobs"));
+  const sites = new JsonStore<any>(path.join(tmp, "sites"));
+  jobs.put({ id: "job_cc", siteId: "site_cc", model: "claudecli:sonnet", status: "running", events: [], messages: [] });
+  const runner = new JobRunner(jobs, sites, () => { throw Error("Unexpected main run"); });
+  const main = run({ prompt: "BACKGROUND" });
+  for (let i = 0; i < 100 && !activeClaudeSideAgent("job_cc"); i++) await new Promise(r => setTimeout(r, 10));
+  const { id: qid } = runner.ask("job_cc", "SIDE");
+  const answer = () => runner.get("job_cc")!.events.find(e => e.type === "side_answer" && e.data.id === qid);
+  for (let i = 0; i < 100 && !answer(); i++) await new Promise(r => setTimeout(r, 20));
+  assert.equal(answer()?.data.text, "Still working.");
+  assert.ok(activeClaudeSideAgent("job_cc"));
+  assert.equal((await main).text, "The header is fixed.");
+  assert.equal(activeClaudeSideAgent("job_cc"), undefined);
+  ok("a tool-free side agent answers without terminating the foreground CLI");
   const b1 = execs.filter((c) => c.includes("LC_BRIDGE_PASSWORD")).length;
   await run();
   assert.equal(execs.filter((c) => c.includes("LC_BRIDGE_PASSWORD")).length, b1); ok("the next message reuses the running bridge (no new start)");

@@ -1,6 +1,7 @@
 // Livecrafts: runs Claude Code inside a site's sandbox and lets the backend follow it.
 //
 //   POST /run            {bin, args, env, cwd, stdin}  -> {id}       starts one run (a second one stops the first)
+//   POST /side           same body, independent of the main run
 //   GET  /events/:id?from=N                             -> NDJSON    the run's stdout lines from line N, live, then
 //                                                                     {"_bridge":"exit","code":..} when it ends
 //   POST /stop/:id                                                    stops it (the whole process group)
@@ -26,17 +27,18 @@ const send = (res, code, body) => { res.writeHead(code, { "content-type": "appli
 const wake = (r) => { const ws = [...r.wake]; r.wake.clear(); for (const w of ws) w(); };
 function stop(r) { if (r && !r.done && r.child?.pid) { try { process.kill(-r.child.pid, "SIGTERM"); } catch {} setTimeout(() => { try { process.kill(-r.child.pid, "SIGKILL"); } catch {} }, 4000).unref(); } }
 
-function start(spec) {
-  for (const r of runs.values()) stop(r);
+function start(spec, side) {
+  // A new foreground request supersedes only the previous foreground request.
+  if (!side) for (const r of runs.values()) if (!r.side) stop(r);
   const id = crypto.randomBytes(8).toString("hex");
-  const r = { lines: [], done: false, code: null, child: null, wake: new Set() };
+  const r = { side, lines: [], done: false, code: null, child: null, wake: new Set() };
   runs.set(id, r);
-  for (const [k, old] of runs) if (k !== id && old.done) runs.delete(k); // keep only the last finished run around
+  const expire = () => setTimeout(() => runs.delete(id), 120_000).unref();
   const push = (s) => { if (r.lines.length < MAX_LINES) r.lines.push(s); wake(r); };
   let child;
   try {
     child = spawn(spec.bin, spec.args ?? [], { cwd: spec.cwd && fs.existsSync(spec.cwd) ? spec.cwd : process.cwd(), env: { PATH: "/usr/local/bin:/usr/bin:/bin", HOME: process.env.HOME, ...(spec.env ?? {}) }, detached: true, stdio: ["pipe", "pipe", "pipe"] });
-  } catch (e) { push(JSON.stringify({ _bridge: "exit", code: -1, error: String(e.message) })); r.done = true; return id; }
+  } catch (e) { push(JSON.stringify({ _bridge: "exit", code: -1, error: String(e.message) })); r.done = true; expire(); return id; }
   r.child = child;
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; let i; while ((i = out.indexOf("\n")) >= 0) { const l = out.slice(0, i).trim(); out = out.slice(i + 1); if (l) push(l); } });
@@ -45,7 +47,7 @@ function start(spec) {
   child.on("close", (code) => {
     if (out.trim()) push(out.trim());
     if (err.trim()) push(JSON.stringify({ _bridge: "stderr", text: err.trim().slice(0, 2000) }));
-    r.code = code; r.done = true; push(JSON.stringify({ _bridge: "exit", code }));
+    r.code = code; r.done = true; expire(); push(JSON.stringify({ _bridge: "exit", code }));
   });
   child.stdin.on("error", () => {});
   child.stdin.end(spec.stdin ?? "");
@@ -58,10 +60,11 @@ http.createServer((req, res) => {
   const given = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!given || !same(given, PASSWORD)) return send(res, 401, { error: "Not allowed." });
 
-  if (req.method === "POST" && url.pathname === "/run") {
+  if (req.method === "POST" && (url.pathname === "/run" || url.pathname === "/side")) {
+    if (url.pathname === "/side" && [...runs.values()].filter(r => r.side && !r.done).length >= 3) return send(res, 429, { error: "Too many concurrent questions." });
     let body = "";
     req.on("data", (d) => { body += d; if (body.length > 20e6) req.destroy(); });
-    req.on("end", () => { let spec; try { spec = JSON.parse(body); } catch { return send(res, 400, { error: "Bad JSON." }); } send(res, 200, { id: start(spec) }); });
+    req.on("end", () => { let spec; try { spec = JSON.parse(body); } catch { return send(res, 400, { error: "Bad JSON." }); } send(res, 200, { id: start(spec, url.pathname === "/side") }); });
     return;
   }
   const m = url.pathname.match(/^\/(events|stop)\/([a-f0-9]+)$/);

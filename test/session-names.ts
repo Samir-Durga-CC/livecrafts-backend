@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lc-names-"));
+process.env.LC_DATA_DIR = dir;
+const { JsonStore } = await import("../src/store.js");
+const { JobRunner } = await import("../src/jobs.js");
+const { projects } = await import("../src/projects.js");
+const { newSandboxWordPressSite } = await import("../src/wpbox/sandboxSite.js");
+const { titleOf } = await import(new URL("../web/src/util.ts", import.meta.url).href);
+const jobs = new JsonStore<any>(path.join(dir, "jobs"));
+const sites = new JsonStore<any>(path.join(dir, "sites"));
+const runner = new JobRunner(jobs, sites, () => { throw Error("Unexpected model request"); });
+// Exercise queued titles without starting a model or network service.
+Object.assign(runner, { kick: () => {} });
+const site = newSandboxWordPressSite(sites, "Untitled");
+const create = (text: string) => runner.create(site.id, text);
+assert.equal(create("hi").title, "Greetings");
+assert.equal(create("Hello!").title, "Greetings (2)");
+assert.equal(create("Please update the hero title to Welcome").title, "Hero title update");
+assert.equal(create("Make a website for a bakery").title, "Bakery website");
+const job = create("Please recreate https://stayflh.com");
+assert.equal(job.title, "Stayflh.com redesign");
+assert.equal(projects.defaultFor(site).name, "Untitled");
+jobs.put({ ...job, reservedWebsite: true });
+runner.emitExternal(job.id, "plan", { items: [], sessionTopic: "Heritage Stay homepage", websiteName: "Heritage Stay" });
+const named = runner.get(job.id)!;
+assert.equal(titleOf(named as any, {}), "Heritage Stay homepage");
+assert.equal(titleOf(named as any, { [job.id]: "My custom title" }), "My custom title");
+assert.equal(projects.defaultFor(sites.get(site.id)).name, "Heritage Stay");
+runner.emitExternal(job.id, "plan", { items: [], sessionTopic: "Other", websiteName: "Other" });
+assert.equal(runner.get(job.id)?.title, "Heritage Stay homepage");
+assert.equal(sites.get(site.id).name, "Heritage Stay");
+console.log("PASS session topics, greetings, duplicate titles, manual names and website naming");

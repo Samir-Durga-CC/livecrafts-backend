@@ -14,7 +14,7 @@ const { FileStore } = await import("../src/files.js");
 const { JobRunner } = await import("../src/jobs.js");
 const { createApp } = await import("../src/server.js");
 const { signSandboxPass } = await import("../src/opencode/sandboxAuth.js");
-const { watchSandboxBrowser } = await import("../src/opencode/cdpRelay.js");
+const { signInManagedWordPress, watchSandboxBrowser } = await import("../src/opencode/cdpRelay.js");
 const { ensureSteelSession } = await import("../src/steel.js");
 const sites = new JsonStore<any>(path.join(tmp, "sites"));
 const jobs = new JsonStore<any>(path.join(tmp, "jobs"));
@@ -51,6 +51,29 @@ try {
   for (let i = 0; i < 40 && !events.some(m => m.type === "frame"); ++i) await new Promise(r => setTimeout(r, 100));
   assert.ok(events.some(m => m.type === "frame"));
   assert.ok(events.some(m => m.type === "url" && m.url.includes("Recovery")));
+  const wp = http.createServer((req, res) => {
+    if (req.url === "/demo/wp-login.php?lc_login=single-use") {
+      res.writeHead(302, { location: "/demo/wp-admin/post-new.php", "set-cookie": "wordpress_sec_" + "a".repeat(32) + "=session; Path=/demo/wp-admin/; HttpOnly" });
+    }
+    res.end(req.headers.cookie?.includes("=session") ? "Signed in" : "Login");
+  });
+  try {
+    const url = (await listen(wp)) + "/demo";
+    const site = { id: siteId, url, build: { sandboxId: "wprw:" + siteId } } as any;
+    const login = url + "/wp-login.php";
+    const issue = async (redirect: string) => {
+      assert.equal(redirect, "/wp-admin/post-new.php");
+      return { url: login + "?lc_login=single-use" };
+    };
+    await page.goto(login + "?redirect_to=" + encodeURIComponent(url + "/wp-admin/post-new.php"));
+    assert.equal(await signInManagedWordPress(jobId, { ...site, build: undefined }, issue), null);
+    assert.equal(await signInManagedWordPress(jobId, { ...site, url: url + "2" }, issue), null);
+    assert.equal(await signInManagedWordPress(jobId, site, issue), url + "/wp-admin/post-new.php");
+    await page.getByText("Signed in").waitFor({ timeout: 3000 });
+    assert.ok(!events.some(e => e.url?.includes("single-use")));
+    assert.equal((await context.cookies(url + "/wp-admin/")).length, 0);
+    console.log("PASS managed WordPress sign-in in the agent context only");
+  } finally { wp.close(); }
   await browser.close();
   off();
   const [a, b] = await Promise.all([ensureSteelSession("a"), ensureSteelSession("b")]);

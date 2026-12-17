@@ -48,7 +48,11 @@ export class Projects {
   defaultFor(site: Site): Project {
     const id = defaultProjectId(site.id);
     const have = this.store.get(id);
-    if (have) return have;
+    if (have) {
+      if (have.isDefault && have.name === "Untitled" && site.build?.sandboxId?.startsWith("wprw:") && site.name && site.name !== have.name)
+        return this.update(id, { name: site.name });
+      return have;
+    }
     const now = new Date().toISOString();
     return this.store.put({ id, name: site.name || site.url.replace(/^https?:\/\//, ""), siteId: site.id, isDefault: true, createdAt: now, updatedAt: now });
   }

@@ -154,7 +154,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       if (!was && j.status !== "completed" && j.status !== "failed" && j.status !== "waiting_approval") continue;
       const looking = j.id === openJobId && !document.hidden && document.hasFocus();
       if (looking) continue;
-      const name = titles[j.id] || j.prompt.split("\n")[0].slice(0, 60) || "A session";
+      const name = titleOf(j, titles);
       const url = j.siteId ? `/?site=${encodeURIComponent(j.siteId)}&job=${encodeURIComponent(j.id)}` : `/?job=${encodeURIComponent(j.id)}`;
       // an Automation run says which website and which routine, and opens its run page
       if (j.origin?.kind === "automation") {

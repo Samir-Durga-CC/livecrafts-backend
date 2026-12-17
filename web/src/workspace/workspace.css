@@ -338,8 +338,8 @@
 @container (max-width: 620px) { .composer .c-hint { display: none; } }
 .ws-divider { flex: none; position: relative; z-index: 2; width: 9px; margin: 0 -1px; cursor: col-resize; touch-action: none; outline: none; }
 .ws-divider::before { content: ""; position: absolute; inset: 12px 4px; border-radius: 2px; background: transparent; transition: background-color var(--dur-fast) var(--ease-out); }
-.ws-divider:hover::before { background: var(--fg-4); box-shadow: 0 0 0 1px var(--fg-4); }
-.ws-divider:focus-visible::before { background: var(--ring); box-shadow: 0 0 0 1.5px var(--ring); transition: none; }
+.ws-divider:is(:hover, :focus-visible, :active)::before,
+body.ws-dragging .ws-divider::before { background: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
 body.ws-dragging { cursor: col-resize; user-select: none; }
 body.ws-dragging iframe { pointer-events: none; }
 

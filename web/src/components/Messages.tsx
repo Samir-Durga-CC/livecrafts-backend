@@ -495,7 +495,7 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
   });
   const [pending, setPending] = useState<{ target: number; after: number; text: string } | null>(null);
   const replacement = pending && items.find(i => i.kind === "user" && i.seq > pending.after &&
-    i.text.replace(/^(?:✏️ Correction|📝 Note): /, "").trim() === pending.text.trim());
+    i.text.replace(/^📝 Note: /, "").trim() === pending.text.trim());
   const revisions = pending && replacement
     ? { ...slots, [replacement.seq]: slots[pending.target] ?? pending.target } : slots;
   useEffect(() => {
@@ -611,7 +611,7 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
       setSending(false);
     }
   }
-  const promptText = (text: string) => text.replace(/^(?:✏️ Correction|📝 Note): /, "");
+  const promptText = (text: string) => text.replace(/^📝 Note: /, "");
   const retry = () => {
     if (canRetry && !editing) void resend(promptText(lastUser.text), lastUser.fileIds);
   };
@@ -670,6 +670,7 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
             case "user": {
               const marker = "Comments on elements of the page (one change per comment, in this order):\n";
               const idx = b.item.text.indexOf(marker);
+              const edited = b.item.edited || revisions[b.item.seq] !== undefined;
               const mainText = idx >= 0 ? b.item.text.slice(0, idx).trim() : b.item.text;
               const rawProps = idx >= 0 ? b.item.text.slice(idx + marker.length).trim() : "";
               const elemLines = rawProps ? rawProps.split("\n").filter((l) => /^\d+\.\s/.test(l)) : [];
@@ -698,6 +699,7 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
                         </ul>
                       </details>
                     )}
+                    {edited && <small className="message-edited">edited</small>}
                   </div>}
                   {editing?.seq === b.item.seq ? (
                     <div className="row-actions">
@@ -775,16 +777,19 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
             case "side":
               return (
                 <div key={b.key} className="side-qa" role="group" aria-label="Asked while working">
-                  <div className="side-q"><span className="side-tag">Asked while working</span>{b.item.question}</div>
-                  <div className={b.item.error ? "side-a error" : "side-a"}>
-                    {b.item.error ?? (b.item.answer !== undefined ? <Markdown text={b.item.answer} /> : <span className="shimmer">Answering on the side…</span>)}
+                  <div className="turn user"><div className="u-bubble">{b.item.question}</div></div>
+                  <div className="turn bot" aria-live="polite">
+                    <span className="side-tag">Asked while working</span>
+                    <div className={b.item.error ? "side-a error" : "side-a"}>
+                      {b.item.error ?? (b.item.answer !== undefined ? <Markdown text={b.item.answer} /> : <span className="shimmer">Answering…</span>)}
+                    </div>
                   </div>
                 </div>
               );
           }
         })}
         {livePlan && (
-          <div className="turn bot tc-pin">
+          <div className="turn bot">
             <TaskCard plan={livePlan.plan} live startedAt={livePlan.startedAt} activity={runningTool ? doingLabel(runningTool.tool) : undefined} />
           </div>
         )}
