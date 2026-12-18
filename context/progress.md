@@ -583,3 +583,16 @@ when no Chrome/Edge is installed — say so if that happens.
   Steel was saved in settings, even with LC_BROWSER=server. Now skipped when the server's Chrome is on; page slots = 2
   with the server's Chrome. server-chrome test check 6 (fails without the fix). Not pushed yet. Railway project transfer
   to the Communication Crafts workspace (Pro) not done yet: that workspace only has an empty project "Livecrafts".
+- 2026-12-18: 6127a9e deployed on Railway; the `steel` service's deployment removed (`railway down -s steel`, its address
+  now 404; redeploy the service in Railway to bring it back). Backend browser = server's Chrome only, healthy.
+- 2026-12-18: Railway project `livecrafts` transferred to the Communication Crafts workspace (Pro). Backend memory limit
+  4 GB (billed by use). Live on Railway: elementor.com study 5.9s / capture 24.1s, advancedcustomfields.com 10s / 13s,
+  no OOM, peak 1.79 GB at a 1.9 GB limit (test ran a second node process). Disk still 500 MB: grow it in the dashboard
+  (volume → live resize). Website boxes broke: the saved Railway token was the personal workspace's ("Not Authorized").
+  Set LC_RAILWAY_TOKEN_KIND=project + LC_RAILWAY_ENVIRONMENT_ID on `backend`; Samir to add LC_RAILWAY_TOKEN (a project
+  token, livecrafts → Settings → Tokens, production) himself in the dashboard.
+- 2026-12-18: LC_RAILWAY_TOKEN (project token, added by Samir) live: website-box image reachable again (ready). Volume
+  backend-data resized to 5 GB (4.4 GB usable). Only the `livecrafts` project may be touched in the Communication Crafts
+  workspace (company projects live there). Left: stop the Hostinger staging Node.js app; revoke the old personal-workspace
+  Railway token; Samir's workspace role back to Member (his call).
+  Empty duplicate project "Livecrafts" (cd1a1284…) deleted 2026-12-18 at Samir's request (Railway removes it fully after 2 days).
