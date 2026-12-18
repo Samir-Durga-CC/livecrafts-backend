@@ -7,7 +7,7 @@ import { bakedPlugins } from "./plugins.js";
 /**
  * The Railway sandbox image WITH WordPress: the shell image (php, wp-cli, OpenCode, Playwright MCP) plus a ready WordPress
  * (core + SQLite + the Livecrafts plugin + ACF and Elementor, docker/wpbox/plugins.txt) baked at /opt/site-template, exactly like the local Docker image in
- * docker/wpbox/. The scripts are the same files (lc-wp, router.php, lc-sandbox.php, wp-config-extra.php, bake.sh), so a
+ * docker/wpbox/. The scripts are the same files (lc-wp, lc-elementor-mcp, router.php, lc-sandbox.php, wp-config-extra.php, bake.sh), so a
  * local box and a sandbox cannot drift apart.
  *
  * The recipe is a list of shell steps run once in a plain sandbox; its disk is saved as a checkpoint named after a hash
@@ -18,11 +18,14 @@ export const WP_CORE_VERSION = "7.1.4";
 export const WP_SITE_PORT = 8080;
 /** Where Claude Code lives in the box (baked into the image). */
 export const CLAUDE_CODE_DIR = "/opt/cc";
+/** Elementor's MCP tools for the agent in the box (docker/wpbox/lc-elementor-mcp, a stdio MCP server). */
+export const ELEMENTOR_MCP_BIN = "/usr/local/bin/lc-elementor-mcp";
 export const SQLITE_PLUGIN_URL = "https://downloads.wordpress.org/plugin/sqlite-database-integration.latest-stable.zip";
 
 const DOCKER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../docker/wpbox");
 const SCRIPTS: { file: string; dest: string; mode: string }[] = [
   { file: "lc-wp", dest: "/usr/local/bin/lc-wp", mode: "755" },
+  { file: "lc-elementor-mcp", dest: ELEMENTOR_MCP_BIN, mode: "755" },
   { file: "bake.sh", dest: "/opt/lc/bake.sh", mode: "755" },
   { file: "router.php", dest: "/opt/lc/router.php", mode: "644" },
   { file: "lc-sandbox.php", dest: "/opt/lc/lc-sandbox.php", mode: "644" },

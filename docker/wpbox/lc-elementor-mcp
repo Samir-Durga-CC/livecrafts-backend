@@ -1,0 +1,136 @@
+#!/usr/bin/env php
+<?php
+/**
+ * lc-elementor-mcp: Elementor's MCP tools for the agent in a website box (stdio MCP server, one JSON-RPC message a line).
+ *
+ * WordPress's own MCP server (/wp-json/mcp/mcp-adapter-default-server: Elementor's 33 tools plus discover/execute for
+ * other abilities) is HTTP, needs this box's login, and only answers once the website is made. An agent connects to its
+ * MCP servers when it starts, which can be before the website exists (a New website chat makes it with create_website).
+ * So this bridge answers `tools/list` from the list saved when the image was baked (/opt/lc/elementor-tools.json), and
+ * only reaches WordPress on `tools/call`, with the login from /state/box.json.
+ *
+ *   lc-elementor-mcp              the stdio server (what the agent runs)
+ *   lc-elementor-mcp --dump-tools prints the live tool list as JSON (bake.sh saves it); LC_MCP_USER / LC_MCP_PASS /
+ *                                 LC_MCP_URL override the login and address (LC_BOX_JSON / LC_MCP_TOOLS: other files, for tests)
+ */
+
+const PROTOCOL = '2025-06-18';
+$URL = getenv('LC_MCP_URL') ?: 'http://127.0.0.1:8080/wp-json/mcp/mcp-adapter-default-server';
+$CACHE = getenv('LC_MCP_TOOLS') ?: '/opt/lc/elementor-tools.json';
+$BOX = getenv('LC_BOX_JSON') ?: '/state/box.json';
+$session = null;
+
+function login() {
+	global $BOX;
+	if (getenv('LC_MCP_USER') && getenv('LC_MCP_PASS')) return [getenv('LC_MCP_USER'), getenv('LC_MCP_PASS')];
+	$b = @json_decode((string) @file_get_contents($BOX), true);
+	return (is_array($b) && !empty($b['appPassword'])) ? [$b['user'] ?? 'lc', $b['appPassword']] : null;
+}
+
+/** One POST to WordPress's MCP server. Returns [status, decoded body or null, session id or null]. */
+function wp_post(array $msg, ?string $sid) {
+	global $URL;
+	$auth = login();
+	if (!$auth) return [0, null, null];
+	$h = ['Content-Type: application/json', 'Accept: application/json, text/event-stream', 'MCP-Protocol-Version: ' . PROTOCOL,
+		'Authorization: Basic ' . base64_encode($auth[0] . ':' . $auth[1])];
+	if ($sid) $h[] = 'Mcp-Session-Id: ' . $sid;
+	$ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => implode("\r\n", $h), 'content' => json_encode($msg),
+		'ignore_errors' => true, 'timeout' => 170]]);
+	$body = @file_get_contents($URL, false, $ctx);
+	$headers = $http_response_header ?? [];
+	if ($body === false && !$headers) return [-1, null, null];
+	$status = 0; $newSid = null;
+	foreach ($headers as $line) {
+		if (preg_match('#^HTTP/\S+\s+(\d+)#', $line, $m)) $status = (int) $m[1];
+		elseif (stripos($line, 'mcp-session-id:') === 0) $newSid = trim(substr($line, 15));
+	}
+	$text = (string) $body;
+	if (preg_match_all('/^data:(.*)$/m', $text, $m)) $text = end($m[1]);  // an event stream: the last data line
+	return [$status, trim($text) === '' ? null : json_decode($text, true), $newSid];
+}
+
+/** A session with WordPress's MCP server, or an error text for the agent. */
+function ensure_session() {
+	global $session;
+	if ($session) return true;
+	if (!login()) return 'The website is not made yet (no WordPress in this box so far): call create_website first, then use this tool.';
+	[$st, $res, $sid] = wp_post(['jsonrpc' => '2.0', 'id' => 'init', 'method' => 'initialize',
+		'params' => ['protocolVersion' => PROTOCOL, 'capabilities' => new stdClass(), 'clientInfo' => ['name' => 'lc-elementor-mcp', 'version' => '1']]], null);
+	if ($st <= 0) return 'WordPress is not answering on port 8080 in this box: call the website tool with action restart, then try again.';
+	if ($st >= 400 || !$sid) return "WordPress's MCP server refused the connection (HTTP $st): " . substr(json_encode($res), 0, 300);
+	wp_post(['jsonrpc' => '2.0', 'method' => 'notifications/initialized'], $sid);
+	$session = $sid;
+	return true;
+}
+
+/** Elementor's MCP is off on a site made before it was switched on in the image: switch it on (once). */
+function enable_elementor_mcp() {
+	static $done = false;
+	if ($done) return false;
+	$done = true;
+	exec('wp --path=/site --skip-themes --skip-plugins option update elementor_mcp_enabled 1 2>&1', $out, $code);
+	return $code === 0;
+}
+
+function call_tool(array $params, int $retry = 0) {
+	global $session;
+	$ok = ensure_session();
+	if ($ok !== true) return ['content' => [['type' => 'text', 'text' => $ok]], 'isError' => true];
+	[$st, $res, ] = wp_post(['jsonrpc' => '2.0', 'id' => 'c', 'method' => 'tools/call', 'params' => $params], $session);
+	$err = is_array($res) ? ($res['error'] ?? null) : null;
+	if ($retry < 1 && ($st === 404 || ($err && stripos((string) ($err['message'] ?? ''), 'session') !== false))) {
+		$session = null;  // WordPress dropped the session (restart, expiry): start a new one
+		return call_tool($params, $retry + 1);
+	}
+	if ($retry < 1 && $err && preg_match('/not found|unknown tool/i', (string) ($err['message'] ?? '')) && enable_elementor_mcp()) {
+		$session = null;
+		return call_tool($params, $retry + 1);
+	}
+	if ($err) return ['content' => [['type' => 'text', 'text' => 'Error: ' . ($err['message'] ?? json_encode($err))]], 'isError' => true];
+	if (!is_array($res) || !isset($res['result'])) return ['content' => [['type' => 'text', 'text' => "No answer from WordPress (HTTP $st)."]], 'isError' => true];
+	return $res['result'];
+}
+
+function live_tools() {
+	global $session;
+	if (ensure_session() !== true) return null;
+	[, $res, ] = wp_post(['jsonrpc' => '2.0', 'id' => 'l', 'method' => 'tools/list', 'params' => new stdClass()], $session);
+	return $res['result'] ?? null;
+}
+
+function cached_tools() {
+	global $CACHE;
+	$c = @json_decode((string) @file_get_contents($CACHE), true);
+	if (is_array($c) && !empty($c['tools'])) return $c;
+	return live_tools() ?? ['tools' => []];
+}
+
+if (($argv[1] ?? '') === '--dump-tools') {
+	$t = live_tools();
+	if (!$t || empty($t['tools'])) { fwrite(STDERR, "no tools from $URL\n"); exit(1); }
+	echo json_encode($t), "\n";
+	exit(0);
+}
+
+function reply($id, $result) { fwrite(STDOUT, json_encode(['jsonrpc' => '2.0', 'id' => $id, 'result' => $result], JSON_UNESCAPED_SLASHES) . "\n"); fflush(STDOUT); }
+function fail($id, $code, $message) { fwrite(STDOUT, json_encode(['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => $code, 'message' => $message]]) . "\n"); fflush(STDOUT); }
+
+while (($line = fgets(STDIN)) !== false) {
+	$msg = json_decode(trim($line), true);
+	if (!is_array($msg) || !isset($msg['method'])) continue;
+	$id = $msg['id'] ?? null;
+	if ($id === null) continue;  // a notification: nothing to answer
+	switch ($msg['method']) {
+		case 'initialize':
+			reply($id, ['protocolVersion' => $msg['params']['protocolVersion'] ?? PROTOCOL, 'capabilities' => ['tools' => ['listChanged' => false]],
+				'serverInfo' => ['name' => 'elementor', 'version' => '1'],
+				'instructions' => "Elementor's own tools for this box's WordPress: build and edit Elementor pages (page bodies). "
+					. 'Header, footer and menus are not here (Elementor Pro): change those in the theme (see your instructions).']);
+			break;
+		case 'ping': reply($id, new stdClass()); break;
+		case 'tools/list': reply($id, ['tools' => cached_tools()['tools']]); break;
+		case 'tools/call': reply($id, call_tool($msg['params'] ?? [])); break;
+		default: fail($id, -32601, 'Method not found: ' . $msg['method']);
+	}
+}

@@ -501,3 +501,27 @@ when no Chrome/Edge is installed — say so if that happens.
   (its GitHub app has no access to Samir-Durga-CC/livecrafts-backend): deploy with `railway up` until Samir grants it.
 - 2026-12-18: Railway `backend` is now linked to GitHub Samir-Durga-CC/livecrafts-backend, branch `staging`: a push deploys
   to Railway (first build from GitHub succeeded). Railway trial: ~25 days / $2.93 credit left — move to Hobby before it ends.
+
+### 2026-12-18 — Elementor's MCP in the website boxes
+- Free Elementor 4.4.3 ships an MCP server (33 tools: create page, widget schemas, build composition from XML + CSS, edit
+  elements, global variables/classes, media upload, publish, undo by revision) on WordPress's own MCP endpoint
+  `/wp-json/mcp/mcp-adapter-default-server`. Off until option `elementor_mcp_enabled` = 1. It only edits page bodies:
+  header/footer/404/archive ("site parts") need Elementor Pro.
+- `docker/wpbox/bake.sh`: switches it on; adds a `page-full-width` block template (theme header + footer, content edge to
+  edge, no title; Elementor's own "full width" template drops a block theme's header/footer); serves the site for a moment
+  and saves the tool list to `/opt/lc/elementor-tools.json` (bake fails if `elementor-build-composition` is missing).
+- `docker/wpbox/lc-elementor-mcp` (PHP, stdio MCP): answers `tools/list` from the saved list (so the tools exist even
+  before create_website), forwards `tools/call` to WordPress with the login in `/state/box.json`, re-opens expired
+  sessions, switches the option on for sites made before it existed. In both images (Dockerfile, railwayRecipe SCRIPTS).
+- Agents: Claude Code (`claudeMcpConfig`) and OpenCode in a WordPress box (`sandboxOpenCodeConfig({wordpress})`) get server
+  `elementor`. Codex CLI in a box does not (no MCP on that route). `ELEMENTOR_NOTE` (in WP_SANDBOX_NOTE and
+  NO_WEBSITE_YET_NOTE): page bodies with these tools + template page-full-width + publish; header, footer and menus as
+  theme template parts (`lc-wp wp eval` or REST template-parts), never suggest Pro.
+- Verified: new local image built (bake checks pass, 36 tools saved); in a real box the bridge created, built, set the
+  template and published a page (~4 s, mostly the build), page rendered with theme header/footer and full-width section;
+  a box with no website answers tools/list and says "call create_website first". `test/elementor-mcp.ts` (16, real PHP
+  against a fake WordPress MCP; in `npm test`), wpbox-railway 66, claude-sandbox 41, wpbox, opencode, shell-sandbox,
+  website-pool, smoke, typecheck.
+- Not verified: the Railway image (new recipe = new image, ~3 min: run `POST /wpbox/railway/image` before the first
+  chat), a real Claude Code / OpenCode chat using the tools. Sites saved from the old image restore the old disk (no
+  bridge, no template): they have no elementor tools until made again.

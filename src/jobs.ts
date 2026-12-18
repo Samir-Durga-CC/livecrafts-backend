@@ -1170,7 +1170,7 @@ export class JobRunner {
         const oc = await engine({
           ...(inSandbox ? {
             ...(claudeCode ? {} : {
-              config: sandboxOpenCodeConfig({ model: parseOpenCodeModel(requestedModel), publicUrl, siteId: site.id, jobId: job.id, pass }),
+              config: sandboxOpenCodeConfig({ model: parseOpenCodeModel(requestedModel), publicUrl, siteId: site.id, jobId: job.id, pass, wordpress: !!wpSandbox }),
               startHost: sandboxOpenCodeHost({ provider: sandboxes!, onLog: (level, message) => this.emit(job, "bg_log", { level, message }), wordpress: wpSandbox }),
             }),
             directory: SANDBOX_PATHS.work,

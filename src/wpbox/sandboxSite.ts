@@ -132,6 +132,22 @@ export function withSandboxSiteUrl(system: string, oldUrl: string, url: string) 
 }
 
 /**
+ * How to build with Elementor in the box (both notes below): page bodies with Elementor's own MCP tools (lc-elementor-mcp),
+ * the rest of the site (header, footer, menus) in the block theme - free Elementor has no header/footer (that is Pro).
+ */
+export const ELEMENTOR_NOTE = " ELEMENTOR PAGES: you have Elementor's own tools (the elementor server: elementor-create-page, "
+  + "elementor-get-widget-schemas, elementor-build-composition, elementor-manage-elements, elementor-manage-global-variable, "
+  + "elementor-manage-classes, elementor-upload-media, elementor-publish-document, elementor-manage-revisions to undo ...). Use them for "
+  + "Elementor page layouts: create the page, read the widget schemas, build the composition, then set its template with "
+  + "elementor-update-page-settings {template: \"page-full-width\", hide_title: \"yes\"} (theme header and footer, content edge to "
+  + "edge, no title) and publish it - a draft page shows \"not found\" to visitors and in your browser. Those tools only change the "
+  + "page body: the HEADER, FOOTER and MENUS belong to the theme (Elementor's header/footer builder is Pro, not installed - do not "
+  + "suggest buying it). Change them as theme template parts: `lc-wp wp eval` with the header/footer block markup saved as the "
+  + "theme's template part (or POST http://127.0.0.1:8080/wp-json/wp/v2/template-parts/<theme>//header {content}, user lc with "
+  + "the appPassword in /state/box.json), and the site name with `lc-wp wp option update blogname`. Make the header and footer "
+  + "match the pages' colours and fonts.";
+
+/**
  * Added instead of WP_SANDBOX_NOTE while the chat's website is not made yet: the agent decides whether the request
  * needs one, and makes it with create_website (a fresh WordPress in seconds).
  */
@@ -141,7 +157,7 @@ export const NO_WEBSITE_YET_NOTE = "\n\nNO WEBSITE YET: this chat has no website
   + "just answer and make nothing. One website per chat. After making it, the site is on YOUR machine: folder /site, WP-CLI "
   + "`lc-wp wp <command>`, SQLite, Livecrafts + ACF + Elementor active; never install WordPress, MySQL or a web server. Open it "
   + "in your browser (steel_browser_navigate) - the person watches your browser live - and use livecraft_show_in_workspace "
-  + "(view preview or browser) to put it on their screen. Build pages, themes and settings with the livecraft_* tools.";
+  + "(view preview or browser) to put it on their screen. Build pages, themes and settings with the livecraft_* tools." + ELEMENTOR_NOTE;
 
 /** What the agent gets back from create_website: the website and its setup, read in one call to the box. */
 export async function websiteSummary(exec: (command: string, timeoutSec?: number) => Promise<ExecResult>, site: Site) {
@@ -169,7 +185,7 @@ export const WP_SANDBOX_NOTE = "\n\nTHE SITE IS ON YOUR MACHINE: this site's Wor
   + "WP-CLI for this site: `lc-wp wp <command>`. Build pages, themes and settings with the livecraft_* tools (they keep the history); "
   + "use your shell for files, images, plugins and checks. This WordPress and your files are kept between messages and chats "
   + "(the sandbox is saved when you finish), so build on what is there. If the person wants a brand-new empty WordPress, "
-  + "tell them to start a New website chat.";
+  + "tell them to start a New website chat." + ELEMENTOR_NOTE;
 
 // ---- choosing it for a chat ---------------------------------------------------------------------------------------
 
