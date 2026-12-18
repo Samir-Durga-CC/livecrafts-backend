@@ -8,6 +8,12 @@ await assert.rejects(
   captureReference("https://example.org", () => false),
   /style mode/,
 );
+// The whole capture has one hard limit, opening the browser included (it hung for 5 min on staging).
+{
+  const t = Date.now();
+  await assert.rejects(captureReference("https://example.org/", () => true, undefined, undefined, 50), /did not finish loading within/);
+  assert.ok(Date.now() - t < 5000, "the limit is kept even while the browser is still opening");
+}
 const asset = "https://images.example/logo.png";
 const nodes: Capture["nodes"] = [
   { parent: -1, tag: "body", style: { display: "block" } },
@@ -123,4 +129,6 @@ try {
   await client.close();
   await server.close();
 }
-console.log("Editable fields, safe embeds and MCP clone skill passed.");
+console.log("Editable fields, safe embeds, capture time limit and MCP clone skill passed.");
+// The time-limit check above started a browser in the background (closed with its page): do not wait for it.
+process.exit(0);

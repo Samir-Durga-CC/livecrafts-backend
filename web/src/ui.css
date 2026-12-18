@@ -372,6 +372,7 @@
 .tc-item.is-pending { color: var(--fg-3); }
 .tc-item.is-in_progress { color: var(--fg); font-weight: 500; }
 .tc-item.is-cancelled .tc-text { color: var(--fg-4); text-decoration: line-through; }
+.tc-queued { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 999px; background: var(--inset); border: 1px solid var(--line); color: var(--fg-3); font-size: 11px; font-weight: 500; }
 .tc-mark { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; }
 .tc-mark.todo { border: 1.5px dashed var(--fg-4); }
 .tc-mark.doing { border: 2px solid var(--info-line); border-top-color: var(--info); animation: spin .9s linear infinite; }

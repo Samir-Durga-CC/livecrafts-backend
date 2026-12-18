@@ -290,8 +290,7 @@ export function LiveBrowserPane({
                     style={{ left: `${(clickX! / vw) * 100}%`, top: `${(clickY! / vh) * 100}%` }}
                   >
                     <span className="lb-ripple" />
-                    <span className="lb-cursor" aria-hidden="true"><svg width="20" height="24" viewBox="0 0 18 22"><path d="M2 1.6v17.1l4.5-4.3 3.1 6.5 3-1.4-3.1-6.4h6.3z" fill="#16181b" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg></span>
-                    {activeFrame?.label && <span className="lb-tag">{activeFrame.action}: {activeFrame.label.slice(0, 36)}</span>}
+                    <span className="lb-cursor" aria-hidden="true"><svg width="28" height="32" viewBox="0 0 24 28"><path d="M3 2.2v21.4l5.6-5.4 3.9 8.1 3.7-1.7-3.9-8h7.9z" fill="#0f172a" stroke="#e0f2fe" strokeWidth="1.8" strokeLinejoin="round" /></svg></span>
                   </div>
                 )}
                 {!hasCoord && activeFrame?.action && (

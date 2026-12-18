@@ -200,6 +200,49 @@ export async function handleAccountRoutes(c: RouteContext): Promise<boolean> {
     } catch (e) { return fail(e), true; }
   }
 
+  /*
+   * Moving the backend to another server: the owner downloads the whole data folder (sites, chats, accounts, saved
+   * settings and secrets) from the old server and uploads it to the new one. Big caches that rebuild themselves
+   * (local WordPress boxes, thumbnails, logs) are left out. The new server restarts after an import so every store
+   * reads the new files.
+   */
+  if (route === "GET /admin/data/export") {
+    if (!isOwner(caller)) return send(res, 403, { error: "Only the owner can download the data folder." }), true;
+    const { spawn } = await import("node:child_process");
+    const tar = spawn("tar", ["-czf", "-", "--exclude=./wpbox", "--exclude=./thumbs", "--exclude=./logs", "--exclude=./proof", "-C", config.dataDir, "."]);
+    res.writeHead(200, { "content-type": "application/gzip", "content-disposition": `attachment; filename="livecrafts-data-${new Date().toISOString().slice(0, 10)}.tar.gz"`, "cache-control": "no-store" });
+    tar.stdout.pipe(res);
+    tar.stderr.on("data", (d) => log("warn", "data export: " + String(d).slice(0, 200), {}));
+    req.on("close", () => tar.kill());
+    log("info", "data folder downloaded for a server move", { by: callerName(caller) });
+    return true;
+  }
+  if (route === "POST /admin/data/import") {
+    if (!isOwner(caller)) return send(res, 403, { error: "Only the owner can replace the data folder." }), true;
+    if (url.searchParams.get("confirm") !== "replace") return send(res, 400, { error: "Add ?confirm=replace: this replaces this server's data with the uploaded folder." }), true;
+    const busy = c.runner.list().filter((j) => j.status === "running" || j.status === "queued");
+    if (busy.length) return send(res, 409, { error: `${busy.length} chat(s) are working on this server: wait or stop them first.` }), true;
+    const body = await c.readBody(req, 500 * 1024 ** 2);
+    const tmp = path.join(os.tmpdir(), `lc-import-${Date.now()}.tar.gz`);
+    fs.writeFileSync(tmp, body);
+    const { execFileSync } = await import("node:child_process");
+    try {
+      const list = execFileSync("tar", ["-tzf", tmp], { maxBuffer: 256 * 1024 ** 2 }).toString().split("\n").filter(Boolean);
+      if (list.some((f) => f.startsWith("/") || f.split("/").includes(".."))) throw new Error("The archive has paths outside the data folder.");
+      if (!list.some((f) => /(^|\/)sites\//.test(f))) throw new Error("This does not look like a Livecrafts data folder (no sites/).");
+      const keep = path.join(config.dataDir, "..", `data-before-import-${Date.now()}`);
+      fs.mkdirSync(config.dataDir, { recursive: true });
+      fs.cpSync(config.dataDir, keep, { recursive: true });
+      execFileSync("tar", ["-xzf", tmp, "-C", config.dataDir]);
+      log("info", "data folder imported; restarting", { by: callerName(caller), files: list.length, previous: keep });
+      send(res, 200, { ok: true, files: list.length, previous: keep, note: "Imported. The server restarts now to read it." });
+      setTimeout(() => process.exit(0), 500).unref();
+    } catch (e) {
+      send(res, 400, { error: (e as Error).message.slice(0, 300) });
+    } finally { fs.rmSync(tmp, { force: true }); }
+    return true;
+  }
+
   if (route === "GET /admin/overview") {
     const jobs = c.runner.list();
     const byStatus: Record<string, number> = {};

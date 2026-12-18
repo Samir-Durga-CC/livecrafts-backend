@@ -7,6 +7,7 @@ import { assertPublic } from "./net.js";
 import { newId } from "./store.js";
 import { connector } from "./connector.js";
 import { measureComponent, type ComponentReport } from "./library/check.js";
+import { serverChromeEndpoint, serverChromeOn, stopServerChrome } from "./serverChrome.js";
 import { ensureSteelSession, getSteelSession, isSingleSessionSteel, releaseSteelSession, steelConfig } from "./steel.js";
 
 /**
@@ -72,6 +73,11 @@ async function launch(): Promise<Browser> {
     const b = await viaSteel().catch((e) => { throw new NoLocalBrowserError(`Steel: ${(e as Error).message.split("\n")[0]}`); });
     if (b) return b;
     throw new NoLocalBrowserError("disabled by LC_DISABLE_LOCAL_BROWSER");
+  }
+  // The server's own Chrome, shared with the agents in the website boxes (serverChrome.ts).
+  if (serverChromeOn()) {
+    try { return await chromium.connectOverCDP(await serverChromeEndpoint(), { timeout: 20_000 }); }
+    catch (e) { stopServerChrome(); throw new NoLocalBrowserError(`the server's Chrome: ${(e as Error).message.split("\n")[0]}`); }
   }
   if (process.env.LC_BROWSER_WS_ENDPOINT) {
     return chromium.connectOverCDP(process.env.LC_BROWSER_WS_ENDPOINT);

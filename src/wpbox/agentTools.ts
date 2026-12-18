@@ -39,10 +39,16 @@ export async function createWebsite(d: WebsiteToolDeps, args: { name?: string })
   const name = String(args.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (name) d.sites.put({ ...site, name });
   const t0 = Date.now();
-  try {
-    await (box.startWp ? box.startWp() : box.wp);
-  } catch (e) {
-    return { ok: false, error: `The website could not be made: ${(e as Error).message.slice(0, 300)}` };
+  let tries = 0;
+  for (;;) {
+    try {
+      await (box.startWp ? box.startWp() : box.wp);
+      break;
+    } catch (e) {
+      // One quick retry: most failures are a passing network or gateway error.
+      if (++tries < 2 && box.startWp) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+      return { ok: false, error: `The website could not be made: ${(e as Error).message.slice(0, 300)}`, canRetry: !!box.startWp };
+    }
   }
   const made = d.sites.get(d.siteId) ?? site;
   return { ...(await websiteSummary(exec, made)), seconds: Math.round((Date.now() - t0) / 100) / 10 };

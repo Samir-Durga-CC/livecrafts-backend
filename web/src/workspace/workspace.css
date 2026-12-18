@@ -108,33 +108,36 @@
 .bp-empty .empty-desc { text-wrap: pretty; }
 .bp-skeleton { width: calc(100% - 16px); height: calc(100% - 16px); border-radius: var(--r-md); }
 
-/* the assistant's cursor: a real arrow that glides to the next control, presses it (ripple) and says what it does */
+/* the assistant's cursor: a big glowing pointer that glides to the next control and pulses on click */
 .bp-cursor {
   position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; opacity: 0;
   /* Moved frame by frame along a curve (BrowserPane, cursorPath.ts), so only the fade is a transition. */
   transition: opacity 200ms var(--ease-out);
 }
-.bp-cursor.on { opacity: 1; }
-.bp-cursor svg { display: block; margin: -2px 0 0 -2px; filter: drop-shadow(0 2px 3px rgb(0 0 0 / .35)); }
-.bp-label {
-  position: absolute; left: 16px; top: 22px; max-width: 260px; padding: 3px 9px; border-radius: 999px;
-  background: #16181b; color: #fff; font-size: 11.5px; font-weight: 550; line-height: 1.5;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 12px rgb(0 0 0 / .22);
-  opacity: 0; transition: opacity var(--dur) var(--ease-out);
+.bp-cursor::before {
+  content: ""; position: absolute; left: -14px; top: -14px; width: 32px; height: 32px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.52) 0%, rgba(59, 130, 246, 0.18) 55%, transparent 75%);
+  pointer-events: none;
 }
-.bp-label.on { opacity: 1; }
-.bp-cursor.flip .bp-label { left: auto; right: 4px; }
+.bp-cursor.on { opacity: 1; }
+.bp-cursor svg {
+  position: relative; display: block; margin: -2px 0 0 -2px;
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.95)) drop-shadow(0 0 16px rgba(59, 130, 246, 0.72));
+}
 .bp-ring {
-  position: absolute; z-index: 1; pointer-events: none; border: 1.5px solid var(--primary); border-radius: 5px;
-  background: color-mix(in srgb, var(--primary) 7%, transparent); opacity: 0; transition: opacity var(--dur-slow) var(--ease-out);
+  position: absolute; z-index: 1; pointer-events: none; border: 1.5px solid #38bdf8; border-radius: 6px;
+  background: rgba(56, 189, 248, 0.09); box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
+  opacity: 0; transition: opacity var(--dur-slow) var(--ease-out);
 }
 .bp-ring.on { opacity: 1; }
 .bp-ripple {
-  position: absolute; z-index: 2; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; pointer-events: none;
-  border: 2px solid var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent);
-  opacity: 0; animation: bp-ripple 650ms cubic-bezier(.2, .7, .3, 1) both;
+  position: absolute; z-index: 2; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%; pointer-events: none;
+  border: 2.5px solid #38bdf8;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.36) 0%, rgba(56, 189, 248, 0) 70%);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.75);
+  opacity: 0; animation: bp-ripple 720ms cubic-bezier(.2, .7, .3, 1) both;
 }
-@keyframes bp-ripple { 0% { transform: scale(.3); opacity: .9; } 100% { transform: scale(1.4); opacity: 0; } }
+@keyframes bp-ripple { 0% { transform: scale(.25); opacity: 1; } 100% { transform: scale(1.45); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .bp-cursor { transition: opacity 150ms; } .bp-ripple { animation: none; } }
 
 /* floating bottom status & control pill (maximizes website screen real estate) */

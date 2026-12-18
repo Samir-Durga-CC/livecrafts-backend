@@ -466,9 +466,11 @@ function ChatProgress({ label }: { label: string }) {
   );
 }
 
-export function Transcript({ chatId, items, model, busy, working, status, welcome, spoken, onAnswer, onCopy, onResend, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents, onSteer }: {
+export function Transcript({ chatId, items, model, busy, working, status, welcome, spoken, onAnswer, onCopy, onResend, onOpen, onBrowser, onAsk, onAskTouch, onDeploy, siteId, onNeverAskLayout, subagents, queuedItems, onSteer }: {
   /** "Stop and do this now" under a side answer that asked for a change of course. */
   onSteer?: (text: string) => Promise<unknown>;
+  /** Extra tasks queued mid-task while the agent is working. */
+  queuedItems?: Array<{ id: string; prompt: string }>;
   /** The chat's status: says why an unfinished task list stopped (paused, failed, stopped) and when Retry is offered. */
   status?: JobStatus | "idle" | (string & {});
   /** Helpers this chat started (spawn_subagent / parallel_subagents): shown as a card under the step that started them. */
@@ -796,11 +798,21 @@ export function Transcript({ chatId, items, model, busy, working, status, welcom
               );
           }
         })}
-        {livePlan && (
+        {livePlan ? (
           <div className="turn bot">
-            <TaskCard plan={livePlan.plan} live startedAt={livePlan.startedAt} activity={runningTool ? doingLabel(runningTool.tool) : undefined} />
+            <TaskCard
+              plan={queuedItems?.length
+                ? { ...livePlan.plan, items: [...livePlan.plan.items, ...queuedItems.map((q) => ({ content: q.prompt, status: "pending" as const, queued: true }))] }
+                : livePlan.plan}
+              live startedAt={livePlan.startedAt} activity={runningTool ? doingLabel(runningTool.tool) : undefined} />
           </div>
-        )}
+        ) : working && queuedItems && queuedItems.length > 0 ? (
+          <div className="turn bot">
+            <TaskCard
+              plan={{ intro: "Queued tasks", items: queuedItems.map((q) => ({ content: q.prompt, status: "pending" as const, queued: true })) }}
+              live startedAt={new Date().toISOString()} activity={runningTool ? doingLabel(runningTool.tool) : undefined} />
+          </div>
+        ) : null}
         {stoppedSilently && (
           <div className="turn bot">
             <div className="stopped-row" role="status">

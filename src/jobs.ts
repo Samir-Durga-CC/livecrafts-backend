@@ -130,17 +130,43 @@ export class JobRunner {
 
   constructor(private jobs: JsonStore<Job>, private sites: JsonStore<Site>, private factory: AgentFactory) {}
 
-  /** Jobs that were running when the server stopped are marked interrupted (resume them explicitly). */
-  recover() {
+  /**
+   * Jobs that were running when the server stopped are marked interrupted. Returns the ones that stopped in the last
+   * `recentMs` (a deploy or a crash, not an old leftover): resumeAfterRestart() picks those up by itself.
+   */
+  recover(recentMs = 30 * 60_000): string[] {
+    const recent: string[] = [];
     for (const j of this.jobs.list()) {
       const hadLive = j.pending.some((p) => p.live);
       if (hadLive) j.pending = j.pending.filter((p) => !p.live); // the tool call that waited for it is gone
       if (j.status === "running" || j.status === "queued" || (j.status === "waiting_approval" && hadLive && !j.pending.length)) {
         if (j.partial) { keepFinished(j, j.partial.steps, j.partial.tools, "The server restarted while you were working."); j.partial = undefined; }
+        const wasWorking = j.status === "running" || j.status === "queued";
+        if (wasWorking && Date.now() - Date.parse(j.updatedAt) < recentMs) recent.push(j.id);
         j.status = "interrupted";
         this.emit(j, "status", { status: "interrupted", note: "Server restarted while this job was running. Resume it to continue." });
       }
     }
+    return recent;
+  }
+
+  /**
+   * Carry on with chats a restart (a deploy) cut off, without the person pressing Resume. Only for a server that runs
+   * as ONE process: with two, both would pick up the same chat.
+   */
+  resumeAfterRestart(ids: string[]) {
+    const done: string[] = [];
+    for (const id of ids) {
+      const job = this.jobs.get(id);
+      if (!job || job.status !== "interrupted") continue;
+      try {
+        job.messages.push({ role: "user", content: "[The server restarted while you were working (an update was deployed). Carry on where you stopped. Check what you already did before doing it again; do not repeat changes that were already made.]" });
+        this.emit(job, "status", { status: "interrupted", note: "The server restarted. Carrying on by itself." });
+        this.resume(id);
+        done.push(id);
+      } catch { /* leave it interrupted: the person can press Resume */ }
+    }
+    return done;
   }
 
   get(id: string) { return this.jobs.get(id); }

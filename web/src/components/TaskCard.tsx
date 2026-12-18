@@ -48,7 +48,7 @@ function Mark({ status, live, halt }: { status: PlanItemStatus; live: boolean; h
  * it is on now and for how long. Updated in place as the assistant ticks steps off (update_plan, or OpenCode's todos).
  */
 export function TaskCard({ plan, live, startedAt, endedAt, halt = "stopped", activity, compact, collapsible = true }: {
-  plan: JobPlanView;
+  plan: Omit<JobPlanView, "items"> & { items: Array<JobPlanView["items"][number] & { queued?: boolean }> };
   /** The request is still being worked on: animate the current step and show the clock. */
   live: boolean;
   startedAt: string;
@@ -88,6 +88,7 @@ export function TaskCard({ plan, live, startedAt, endedAt, halt = "stopped", act
             <li key={i} className={cx("tc-item", `is-${it.status}`, !live && it.status === "in_progress" && "is-halted")}>
               <Mark status={it.status} live={live} halt={halt} />
               <span className="tc-text">{it.content}</span>
+              {it.queued && <span className="tc-queued">Queued</span>}
               <span className="sr-only">{!live && it.status === "in_progress" ? `${HALT_LABEL[halt]} here` : LABEL[it.status]}</span>
             </li>
           ))}

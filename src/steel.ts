@@ -1,3 +1,4 @@
+import { serverChromeEndpoint, serverChromeOn, stopServerChrome } from "./serverChrome.js";
 import { WebSocket } from "ws";
 import { secrets } from "./secrets.js";
 import { log } from "./usage.js";
@@ -288,6 +289,20 @@ async function startSession(cfg: ReturnType<typeof steelConfig>, single: boolean
 /** Establish the upstream socket before accepting the sandbox. Refresh stale session URLs once.
  * If a POST timed out after creating a session, the next lookup joins it on single-browser hosts. */
 export async function connectSandboxCdp(): Promise<WebSocket> {
+  // The server's own Chrome (LC_BROWSER=server): the box's agent shares it with the backend, no Steel involved.
+  if (serverChromeOn()) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const upstream = new WebSocket(await serverChromeEndpoint(), { handshakeTimeout: 8000, perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 });
+        await new Promise<void>((resolve, reject) => { upstream.once("open", resolve); upstream.once("error", reject); });
+        return upstream;
+      } catch (error) {
+        // Chrome went away between start and connect: start it again once.
+        if (attempt) throw new Error(`The server's browser is not available: ${(error as Error).message.split("\n")[0]}`);
+        stopServerChrome();
+      }
+    }
+  }
   const key = "shared-browser";
   for (let attempt = 0; ; attempt++) {
     let session: SteelSession | null = null;

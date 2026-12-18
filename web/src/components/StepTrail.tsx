@@ -182,6 +182,17 @@ function Step({ it, n, now }: { it: ToolItem; n: number; now: number }) {
   );
 }
 
+function BrowserThumb({ id }: { id?: string }) {
+  const src = useShot(id);
+  if (id && src) return <img className="trail-bc-img" src={src} alt="" />;
+  return (
+    <span className="trail-bc-blank" aria-hidden="true">
+      <span className="trail-bc-dots"><span /><span /><span /></span>
+      <span className="trail-bc-lines"><span /><span /></span>
+    </span>
+  );
+}
+
 /** The collapsed line plus, when open, every step. */
 export function StepTrail({ items, onBrowser }: { items: ToolItem[]; onBrowser?: () => void }) {
   const running = items.some((i) => i.state === "running");
@@ -192,8 +203,14 @@ export function StepTrail({ items, onBrowser }: { items: ToolItem[]; onBrowser?:
   const total = groupTime(items, now);
   const failed = items.filter((i) => i.state === "failed").length;
   const lastShot = [...items].reverse().find((i) => i.ui?.screenshotId)?.ui?.screenshotId;
-  const browser = items.some((i) => baseTool(i.tool).startsWith("browser_"));
+  const isBrowserTool = (t: string) => /^(?:browser_|wp_admin_|steel_browser_)/.test(baseTool(t));
+  const browser = items.some((i) => isBrowserTool(i.tool));
+  const lastBrowser = [...items].reverse().find((i) => isBrowserTool(i.tool));
   const signIn = items.some((i) => i.state === "running" && baseTool(i.tool) === "request_sign_in");
+  const signInStep = signIn ? [...items].reverse().find((i) => i.state === "running" && baseTool(i.tool) === "request_sign_in") : undefined;
+  const browserTitle = lastBrowser
+    ? (stepReason(lastBrowser) || [lastBrowser.state === "running" ? stepDoing(lastBrowser.tool) : stepDone(lastBrowser.tool), stepTarget(lastBrowser)].filter(Boolean).join(" · "))
+    : "In-app browser";
   return (
     <div className={`trail ${running ? "live" : ""}`}>
       <div className="trail-head">
@@ -208,6 +225,39 @@ export function StepTrail({ items, onBrowser }: { items: ToolItem[]; onBrowser?:
           ? <button type="button" className="trail-watch trail-signin" onClick={onBrowser}><Icon.Window size={12} /> Open the browser to sign in</button>
           : running && browser && onBrowser && <button type="button" className="trail-watch" onClick={onBrowser}><Icon.Window size={12} /> Watch live</button>}
       </div>
+      {signIn && onBrowser && (
+        <div className="trail-signin-card" role="region" aria-label="Needs your input in the browser">
+          <div className="trail-sc-head">
+            <span className="trail-sc-ico" aria-hidden="true">
+              <Icon.Window size={16} />
+              <span className="trail-sc-dot" />
+            </span>
+            <div className="trail-sc-meta">
+              <div className="trail-sc-title">Needs your input</div>
+              <div className="trail-sc-sub">{stepTarget(signInStep!) || "In-app browser"}</div>
+            </div>
+          </div>
+          <div className="trail-sc-preview">
+            <Icon.Window size={22} />
+            <span>Browser open in side panel</span>
+          </div>
+          <button type="button" className="trail-sc-btn" onClick={onBrowser}>Complete sign-in</button>
+        </div>
+      )}
+      {!signIn && browser && onBrowser && (
+        <button type="button" className={`trail-browser-card ${running ? "live" : ""}`} onClick={onBrowser}>
+          <BrowserThumb id={lastShot ? String(lastShot) : undefined} />
+          <span className="trail-bc-body">
+            <span className="trail-bc-title">{browserTitle}</span>
+            <span className="trail-bc-sub">
+              <Icon.Window size={12} />
+              <span>In-app browser</span>
+              {running && <span className="trail-bc-live"><span className="trail-bc-dot" /> Live</span>}
+            </span>
+          </span>
+          <Icon.ChevronRight size={14} className="trail-bc-arrow" />
+        </button>
+      )}
       {open && (
         <ol className="trail-list">
           {items.map((it, i) => <Step key={it.seq} it={it} n={i + 1} now={now} />)}

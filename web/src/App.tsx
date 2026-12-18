@@ -242,7 +242,7 @@ export default function App({ route }: { route: Route }) {
       // The assistant's browser: wp-admin tools, or OpenCode's own browser in a sandbox chat (steel_browser_*).
       // A sign-in handed to the person always brings the browser up: they have to act in it.
       else if (e.type === "tool_start" && String(e.data.tool) === "request_sign_in") { browserShown = true; showTab("browser"); }
-      else if (e.type === "tool_start" && /^(wp_admin_|steel_browser_|mcp__steel__browser_)/.test(String(e.data.tool)) && !browserShown) { browserShown = true; showTab("browser"); }
+      else if (e.type === "tool_start" && /^(?:mcp__(?:steel|livecrafts?)__)?(?:wp_admin_|steel_browser_|browser_)/.test(String(e.data.tool)) && !browserShown) { browserShown = true; showTab("browser"); }
       // A WordPress in the chat's sandbox came up at a new address: reload the site (the Preview follows it) and show the browser.
       // A new site is marked seen first, so it does not land on Health instead of the browser.
       else if (e.type === "plan" && e.data.websiteName) refreshSites();
@@ -626,7 +626,7 @@ export default function App({ route }: { route: Route }) {
         <div className="ws-pad"><RequestChanges jobId={jobId} groups={groups} busy={working} onRevert={revert} onOpen={openInPreview} /></div>
       </TabsPanel>
       <TabsPanel value="browser" className="ws-panel">
-        <AgentBrowser jobId={jobId} working={working} waiting={waiting} onDriver={setDriver} idleView={previewPane}
+        <AgentBrowser jobId={jobId} working={working} waiting={waiting} browserActive={browserBusy} onDriver={setDriver} idleView={previewPane}
           onAttachScreenshot={(file, preview) => setAttachedFile({ file, preview, n: Date.now() })}
           onSendAnnotations={(msg) => void send(msg, []).catch(() => {})} openUrl={openUrl} onOpened={() => setOpenUrl(undefined)} />
       </TabsPanel>
@@ -783,7 +783,7 @@ export default function App({ route }: { route: Route }) {
                   onBrowser={() => showTab("browser")}
                   onResend={(text, ids) => send(text, ids, true)}
                   onSteer={jobId ? (text) => api.steer(jobId, text).then(() => { toast("Stopped. Doing this now."); refreshJobs(); }, (e) => { guard(e); throw e; }) : undefined}
-                  siteId={siteId} onNeverAskLayout={neverAskLayout} subagents={subagents} onDeploy={site ? () => setDeploying(true) : undefined} />
+                  siteId={siteId} onNeverAskLayout={neverAskLayout} subagents={subagents} queuedItems={queuedItems} onDeploy={site ? () => setDeploying(true) : undefined} />
                 <BackgroundStrip jobs={backgroundJobs.filter((j) => j.id !== jobId)} speedRuns={speedRuns} titles={titles} onOpen={openJob} onInspect={shell.openBackground} />
                 {composer(false)}
               </section>
@@ -843,9 +843,9 @@ export default function App({ route }: { route: Route }) {
 /** Agent tools whose results change what the Health tab shows. */
 const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "mark_finding", "list_plugins"]);
 
-function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
+function AgentBrowser({ jobId, working, waiting, browserActive, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
   onOpened: () => void;
-  jobId: string; working: boolean; waiting: boolean; openUrl?: { url: string; n: number };
+  jobId: string; working: boolean; waiting: boolean; browserActive?: boolean; openUrl?: { url: string; n: number };
   onDriver: (d: "assistant" | "person" | null) => void;
   idleView?: ReactNode;
   onAttachScreenshot?: (file: UploadedFile, previewUrl: string) => void;
@@ -854,7 +854,7 @@ function AgentBrowser({ jobId, working, waiting, onDriver, idleView, onAttachScr
   return (
     <div className="ab">
       <div className="ab-stage">
-        <BrowserPane jobId={jobId} running={working} waiting={waiting} onDriver={onDriver} idleView={idleView}
+        <BrowserPane jobId={jobId} running={working} waiting={waiting} browserActive={browserActive} onDriver={onDriver} idleView={idleView}
           onAttachScreenshot={onAttachScreenshot} onSendAnnotations={onSendAnnotations} openUrl={openUrl} onOpened={onOpened} />
       </div>
     </div>

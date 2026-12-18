@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import type { Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { getBrowser } from "./browser.js";
 import { assertPublic } from "./net.js";
 
@@ -87,7 +87,7 @@ const SECTIONS = `(() => {
 })()`;
 
 export async function measurePage(page: Page, progress?: CloneProgress): Promise<Capture> {
-  await page.evaluate(() => document.fonts.ready.then(() => true)).catch(() => {});
+  await page.evaluate(() => Promise.race([document.fonts.ready.then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))])).catch(() => {});
   const height = await page.evaluate(() => document.documentElement.scrollHeight);
   const scrollEnd = Math.min(height, 36000);
   const sections = progress ? ((await page.evaluate(SECTIONS).catch(() => [])) as CloneSection[]) : [];
@@ -377,7 +377,35 @@ export async function measurePage(page: Page, progress?: CloneProgress): Promise
   return { ...result, height, tablet: await resize(820), mobile: await resize(390) };
 }
 
-export async function captureReference(url: string, allowed: (url: string) => boolean, signal?: AbortSignal, progress?: CloneProgress) {
+/** The whole capture (browser, page, scrolling, measuring) never takes longer than this. */
+export const CAPTURE_LIMIT_MS = 150_000;
+
+export async function captureReference(url: string, allowed: (url: string) => boolean, signal?: AbortSignal, progress?: CloneProgress, limitMs = CAPTURE_LIMIT_MS) {
+  let ctx: BrowserContext | undefined;
+  let finished = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const stop = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Error(`The reference page did not finish loading within ${Math.ceil(limitMs / 1000)}s (the site or the browser is slow). Try again, or study it in style mode instead.`)), limitMs);
+    onAbort = () => reject(signal?.reason ?? Error("Stopped."));
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  stop.catch(() => {});
+  try {
+    return await Promise.race([stop, capture(url, allowed, signal, progress, (c) => {
+      ctx = c;
+      if (finished) throw Error("Stopped."); // the deadline passed while the browser was still opening
+    })]);
+  } finally {
+    finished = true;
+    clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+    // Closing the context also ends whatever step was still hanging inside it.
+    await ctx?.close().catch(() => {});
+  }
+}
+
+async function capture(url: string, allowed: (url: string) => boolean, signal: AbortSignal | undefined, progress: CloneProgress | undefined, got: (c: BrowserContext) => void) {
   const source = new URL(url);
   if (!allowed(source.href))
     throw Error("Use study_reference in style mode and build an original page with similar imagery for this domain.");
@@ -385,12 +413,8 @@ export async function captureReference(url: string, allowed: (url: string) => bo
   const ctx = await (
     await getBrowser()
   ).newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block", acceptDownloads: false });
-  const close = () => {
-    void ctx.close().catch(() => {});
-  };
-  signal?.addEventListener("abort", close, { once: true });
-  const timer = setTimeout(close, 150000);
-  try {
+  try { got(ctx); } catch (e) { await ctx.close().catch(() => {}); throw e; }
+  {
     signal?.throwIfAborted();
     await ctx.addInitScript("window.__name = f => f");
     await ctx.routeWebSocket("**/*", (socket) => socket.close());
@@ -420,10 +444,6 @@ export async function captureReference(url: string, allowed: (url: string) => bo
     for (const font of data.fonts || []) font.bytes = fontBytes.get(font.url);
     if (!allowed(page.url())) throw Error("Reference changed origin during capture.");
     return data;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", close);
-    await ctx.close().catch(() => {});
   }
 }
 

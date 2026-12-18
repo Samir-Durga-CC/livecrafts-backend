@@ -222,9 +222,12 @@ export function cloneProgress(url: string, emit?: (event: string, data: Record<s
     const etaS = state.stage === "done" ? 0 : percent >= 12 ? Math.max(1, Math.round((elapsed / percent) * (100 - percent))) : Math.max(5, Math.round(45 - elapsed));
     emit("clone_progress", { url, ...state, percent, elapsedS: Math.round(elapsed), etaS, study, sections, ...extra });
   };
-  if (emit) {
-    send(true);
-    // Alongside the capture the study's page sometimes has no body yet (two heavy pages at once): try again once.
+  let studied = false;
+  // The style study opens its own page: it starts once the capture has closed its page (two heavy pages at once
+  // on a shared browser stalled the capture), and is tried again once if its page had no body yet.
+  const startStudy = () => {
+    if (!emit || studied) return;
+    studied = true;
     void studyReference(url, "style").catch(() => new Promise((r) => setTimeout(r, 1500)).then(() => studyReference(url, "style"))).then((p) => {
       study = {
         screenshotId: p.screenshotId, title: p.title,
@@ -236,13 +239,15 @@ export function cloneProgress(url: string, emit?: (event: string, data: Record<s
       };
       send(true);
     }).catch(() => {});
-  }
+  };
+  send(true);
   return {
     step: ({ sections: found, ...p }: { stage: CloneStage; done?: number; total?: number; sections?: { heading: string; top: number; height: number }[] }) => {
+      if (p.stage === "upload" || p.stage === "save") startStudy();
       if (found?.length) sections = found;
       state = p; send(p.stage !== lastStage || !!found?.length);
     },
-    finish: (summary: Record<string, unknown>) => { state = { stage: "done" }; send(true, { summary }); },
+    finish: (summary: Record<string, unknown>) => { state = { stage: "done" }; send(true, { summary }); startStudy(); },
   };
 }
 

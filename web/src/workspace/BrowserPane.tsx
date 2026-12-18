@@ -93,8 +93,8 @@ interface Annotation {
   edits: Partial<InspectedEl["styles"] & { text: string }>;
 }
 
-export function BrowserPane({ jobId, running, waiting = false, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
-  jobId: string; running: boolean; waiting?: boolean;
+export function BrowserPane({ jobId, running, waiting = false, browserActive = false, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
+  jobId: string; running: boolean; waiting?: boolean; browserActive?: boolean;
   /** A link to open in a new tab here (a link in the chat); n changes for each click. */
   openUrl?: { url: string; n: number };
   onOpened?: () => void;
@@ -603,15 +603,15 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
   } else if (!available) {
     empty = <EmptyState icon={<Icon.Window size={22} />} title="No browser on this server"
       description="This server has no browser of its own. Connect Steel Browser in Settings › Browser, hosting, speed, and the assistant opens one here." />;
-  } else if (!open && (opening || run === "starting")) {
-    empty = <div className="bp-wait" role="status"><span className="spin" /> Opening the browser…</div>;
+  } else if (!open && (opening || run === "starting" || browserActive)) {
+    empty = <div className="bp-wait" role="status"><span className="spin" /> {browserActive && !opening && run !== "starting" ? "Connecting to live browser…" : "Opening the browser…"}</div>;
   } else if (!open) {
     empty = <EmptyState icon={<Icon.Window size={22} />} title="The browser is closed"
       description="When a request needs it, the assistant opens wp-admin here and works like a person: it scrolls, clicks and types while you watch. Every save asks you first."
       action={control ? <button type="button" className="btn sm" onClick={() => void openAdmin()} disabled={opening}><Icon.Window size={14} /> Open wp-admin</button> : undefined} />;
   }
 
-  if ((!jobId || (!open && !opening)) && idleView) {
+  if ((!jobId || (!open && !opening && !browserActive)) && idleView) {
     return <>{idleView}</>;
   }
 
@@ -695,8 +695,7 @@ export function BrowserPane({ jobId, running, waiting = false, onDriver, idleVie
           {ringBox && <div className={cx("bp-ring", ring && "on")} style={ringBox} />}
           {here && clickish && <span key={here.n} className="bp-ripple" style={{ left: cx0, top: cy0, animationDelay: `${here.dur ?? 520}ms` }} aria-hidden="true" />}
           <div ref={cursorEl} className={cx("bp-cursor", here && cursorOn && !hovering && !mine && "on", cx0 > dw - 190 && "flip")} aria-hidden="true">
-            <svg width="20" height="24" viewBox="0 0 18 22"><path d="M2 1.6v17.1l4.5-4.3 3.1 6.5 3-1.4-3.1-6.4h6.3z" fill="#16181b" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" /></svg>
-            {here?.label && <span className={cx("bp-label", label && "on")}>Livecrafts · {here.label}</span>}
+            <svg width="28" height="32" viewBox="0 0 24 28"><path d="M3 2.2v21.4l5.6-5.4 3.9 8.1 3.7-1.7-3.9-8h7.9z" fill="#0f172a" stroke="#e0f2fe" strokeWidth="1.8" strokeLinejoin="round" /></svg>
           </div>
 
           {open && link === "lost" && (

@@ -1,0 +1,72 @@
+// LC_BROWSER=server: one Chrome next to the backend, used by the backend's own tools and, through the signed relay,
+// by a website box's agent (Playwright MCP). Real Chromium (Playwright's); skipped when none is installed.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { chromium } from "playwright-core";
+
+if (!fs.existsSync(chromium.executablePath())) { console.log("SKIP server Chrome: no Playwright Chromium on this machine"); process.exit(0); }
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lc-serverchrome-"));
+process.env.LC_DATA_DIR = tmp;
+process.env.LC_BROWSER = "server";
+delete process.env.STEEL_API_URL; delete process.env.STEEL_API_KEY;
+const { JsonStore } = await import("../src/store.js");
+const { FileStore } = await import("../src/files.js");
+const { JobRunner } = await import("../src/jobs.js");
+const { createApp } = await import("../src/server.js");
+const { signSandboxPass } = await import("../src/opencode/sandboxAuth.js");
+const { watchSandboxBrowser } = await import("../src/opencode/cdpRelay.js");
+const { serverChromeEndpoint, stopServerChrome } = await import("../src/serverChrome.js");
+const { screenshotPage, closeBrowser } = await import("../src/browser.js");
+const sites = new JsonStore<any>(path.join(tmp, "sites"));
+const jobs = new JsonStore<any>(path.join(tmp, "jobs"));
+jobs.put({ id: "job_sc", siteId: "site_sc", events: [], messages: [], status: "running" });
+const app = createApp(new JobRunner(jobs, sites, () => { throw Error("Unexpected model call"); }), sites, new FileStore());
+await new Promise<void>((r) => app.listen(0, "127.0.0.1", r));
+const base = "http://127.0.0.1:" + (app.address() as { port: number }).port;
+let n = 0;
+const ok = (s: string) => { n++; console.log("  ✓ " + s); };
+try {
+  // 1. The box's agent, through the relay.
+  const events: any[] = [];
+  const off = watchSandboxBrowser("job_sc", (m) => events.push(m));
+  const agent = await chromium.connectOverCDP(base.replace("http:", "ws:") + "/sandbox/cdp", { headers: { "X-Livecrafts-Sandbox": signSandboxPass({ jobId: "job_sc", siteId: "site_sc" }) }, timeout: 30_000 });
+  const ctx = await agent.newContext();
+  const page = await ctx.newPage();
+  await page.goto("data:text/html,<title>Box agent</title><h1>hello</h1>");
+  assert.equal(await page.title(), "Box agent");
+  for (let i = 0; i < 50 && !events.some((m) => m.type === "frame"); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(events.some((m) => m.type === "frame"), "the Browser pane gets frames");
+  ok("a website box's agent drives the server's Chrome through the relay; the pane gets frames");
+
+  // 2. The backend's own tools use the same Chrome.
+  const ws1 = await serverChromeEndpoint();
+  const shot = await screenshotPage(base, { url: base + "/health" });
+  assert.ok(shot.screenshotId);
+  assert.equal(await serverChromeEndpoint(), ws1, "one Chrome, not two");
+  ok("the backend's screenshot tool uses the same Chrome");
+
+  // 3. Chats do not see each other's cookies.
+  await ctx.addCookies([{ name: "box", value: "1", url: base }]);
+  const other = await agent.newContext();
+  assert.equal((await other.cookies(base)).length, 0);
+  await other.close();
+  ok("each chat has its own cookies");
+  await agent.close(); off();
+
+  // 4. Chrome died: the next use starts a new one.
+  await closeBrowser();
+  stopServerChrome();
+  await new Promise((r) => setTimeout(r, 500));
+  const again = await screenshotPage(base, { url: base + "/health" });
+  assert.ok(again.screenshotId);
+  assert.notEqual(await serverChromeEndpoint(), ws1);
+  ok("after Chrome stops, the next use starts it again");
+} finally {
+  await closeBrowser().catch(() => {});
+  stopServerChrome();
+  app.close();
+}
+console.log(`ALL GOOD: ${n} server Chrome checks passed.`);
+process.exit(0);

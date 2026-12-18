@@ -1718,7 +1718,7 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
   const jobs = new JsonStore<Job>(path.join(config.dataDir, "jobs"));
   const files = new FileStore();
   const runner = new JobRunner(jobs, sites, buildAgent(files, { connectedUrls: () => sites.list().map((x) => x.url) }));
-  runner.recover();
+  const cutOff = runner.recover();
   board.attach(runner, sites); // queued board work goes on after a restart
   autopilot.attach(); // scheduled AMC routines tick every minute from boot
   documents.recover((d) => projects.get(d.projectId)?.model || config.model);
@@ -1738,7 +1738,7 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
   // browser tools.) Checked once, a moment after start, so starting is not slowed down.
   // With Steel configured, only its connection is checked: a Steel browser costs while it is open, so it starts when
   // something needs it.
-  setTimeout(() => { void (steelConfig().configured ? steelHealth().then((h) => markBrowser(h.connected, h.error ?? "")) : checkBrowser()).then((ok) => log(ok ? "info" : "warn", ok ? "browser ready" : "no browser on this server: wp-admin browser, screenshots and visual checks are off", {})); }, 3000).unref();
+  setTimeout(() => { void (steelConfig().configured && process.env.LC_BROWSER !== "server" ? steelHealth().then((h) => markBrowser(h.connected, h.error ?? "")) : checkBrowser()).then((ok) => log(ok ? "info" : "warn", ok ? "browser ready" : "no browser on this server: wp-admin browser, screenshots and visual checks are off", {})); }, 3000).unref();
   // A crash is written to data/backend-errors.log (the window may be closed before anyone reads it). A failed promise
   // nobody waited for (e.g. a browser that could not be cleaned up) is logged but does not stop the backend.
   const crashLog = (kind: string, e: unknown) => {
@@ -1750,6 +1750,14 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
   process.on("uncaughtException", (e) => { crashLog("CRASH", e); process.exit(1); });
   process.on("SIGTERM", shutdown);
   const onListening = () => {
+    // One-process hosts (Railway, a VPS: LC_AUTO_RESUME=1 or Railway's own variable) carry on with the chats a deploy
+    // cut off. Hostinger runs two processes, so there the person presses Resume.
+    if (cutOff.length && (process.env.LC_AUTO_RESUME === "1" || (process.env.RAILWAY_ENVIRONMENT_ID && process.env.LC_AUTO_RESUME !== "0"))) {
+      setTimeout(() => {
+        const resumed = runner.resumeAfterRestart(cutOff);
+        if (resumed.length) log("info", `carried on with ${resumed.length} chat(s) cut off by the restart`, { jobs: resumed });
+      }, 2000).unref();
+    }
     const addr = server.address();
     if (addr && typeof addr !== "string") {
       runner.localServerUrl = `http://127.0.0.1:${addr.port}`;

@@ -294,7 +294,9 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
         box.startWp = undefined;
         box.wp = o.wordpress.start({ sandbox: sb, exec: (command, timeoutSec) => p.exec(created.id, command, timeoutSec), onLocalReady: (url) => { box.siteUrl = url; } })
           .then((r) => { siteUp = true; box.siteUrl ??= wpBase; return r; });
-        box.wp.catch(() => {}); // awaited by whoever needs it
+        // A failed start must not stick: the next create_website (or message) tries again instead of
+        // getting the same old error back.
+        box.wp.catch(() => { if (!siteUp && !box.closing && o.wordpress.deferStart?.()) box.startWp ??= startWp; });
         return box.wp;
       };
       if (o.wordpress.deferStart?.()) {
