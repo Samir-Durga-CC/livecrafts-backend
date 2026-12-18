@@ -493,3 +493,11 @@ when no Chrome/Edge is installed — say so if that happens.
   (not yet from git): volume `backend-data` at /data (500 MB, trial cap), PORT 8790, LC_BROWSER=server, new LC_API_TOKEN
   (Hostinger's value is unreadable). Live at https://backend-production-19288bc1.up.railway.app — /health ok, server Chrome up in 0.8s.
   Trial plan caps: 1 GB memory, 500 MB volume (Hobby needed for 2 GB / 5 GB). Data not moved yet; domain not moved yet.
+- 2026-12-18: staging data (62.6 MB, 700 files, 12 sites, accounts) imported into Railway `backend`; it restarted with
+  accounts and sites, server Chrome up. Code committed d2a194b and deployed to Hostinger staging. Domain still on Hostinger.
+- 2026-12-18: domain moved. Hostinger DNS: removed livecrafts-staging A 62.72.15.61 / AAAA 2a02:4780:11:1778:0:309f:912f:f,
+  added CNAME 3yn74ghv.up.railway.app + TXT _railway-verify.livecrafts-staging. Cert needed one retry. LC_PUBLIC_URL set to the
+  domain. GitHub staging env: LC_DEPLOY_DOMAIN removed (pushes no longer deploy to Hostinger). Railway could not link the repo
+  (its GitHub app has no access to Samir-Durga-CC/livecrafts-backend): deploy with `railway up` until Samir grants it.
+- 2026-12-18: Railway `backend` is now linked to GitHub Samir-Durga-CC/livecrafts-backend, branch `staging`: a push deploys
+  to Railway (first build from GitHub succeeded). Railway trial: ~25 days / $2.93 credit left — move to Hobby before it ends.
