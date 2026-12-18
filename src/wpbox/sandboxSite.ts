@@ -135,7 +135,9 @@ export function withSandboxSiteUrl(system: string, oldUrl: string, url: string) 
  * How to build in the box (both notes below): page bodies with Elementor's own MCP tools, the rest of the site (header,
  * footer, menus, colours, fonts, buttons) with the Astra theme's own MCP tools. Both come from lc-wp-mcp.
  */
-export const SITE_TOOLS_NOTE = " DESIGN TOOLS: the theme is Astra, and you have two sets of the site's own tools. "
+export const SITE_TOOLS_NOTE = " BEFORE DESIGNING a new site, page or section: load_skill({\"name\": [\"frontend-design\", \"anti-slop\"]}) "
+  + "and decide palette, type and layout for THIS brief first, so it does not look AI-made; review your screenshots against "
+  + "anti-slop before saying it is done. DESIGN TOOLS: the theme is Astra, and you have two sets of the site's own tools. "
   + "ELEMENTOR (the elementor server: elementor-create-page, elementor-get-widget-schemas, elementor-build-composition, "
   + "elementor-manage-elements, elementor-manage-global-variable, elementor-manage-classes, elementor-upload-media, "
   + "elementor-publish-document, elementor-manage-revisions to undo ...) builds PAGE BODIES: create the page, read the widget "

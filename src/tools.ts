@@ -1512,7 +1512,8 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   const filesLoaded = new Set<string>(); // "name/file", so a second read of the SAME skill+file this request is free
   const skillTools = sk && sk.list().length ? {
     load_skill: tool({
-      description: "Load an official WordPress skill (expert instructions) before work in its area. Default file is SKILL.md; its references/*.md files can be loaded too. Load only the skills that actually apply to THIS request - most requests need just the 3-4 named in your instructions, never the whole catalogue. Loading the same skill+file twice in one request returns a short notice instead of the text again (you already have it).",
+      description: "Load an official WordPress skill (expert instructions) before work in its area. Default file is SKILL.md; its references/*.md files can be loaded too. Load only the skills that actually apply to THIS request - most requests need just the 3-4 named in your instructions, never the whole catalogue. Loading the same skill+file twice in one request returns a short notice instead of the text again (you already have it)."
+        + ` Skills: ${sk.list().filter((x) => !(extras.houseStyles?.settings().disabledSkills ?? []).includes(x.name)).map((x) => x.name).join(", ")}.`,
       inputSchema: z.object({
         // Several at once: the instructions name three or four skills for one request, and asking for them one at
         // a time cost three or four model round trips before any work started.

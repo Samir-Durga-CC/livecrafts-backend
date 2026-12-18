@@ -136,7 +136,7 @@ export function motionTools(bridge: Bridge) {
 
 /** The system prompt's section for a site in build mode. */
 export function buildModePrompt(o: { reference?: string; sandbox: boolean }) {
-  return `BUILD MODE: you may build this site from scratch${o.sandbox ? " (a sandbox Livecrafts made; nobody visits it yet)" : ""}. For an original site load_skill({ "name": ["build-site", "house-style", "motion", "anti-slop"] }).
+  return `BUILD MODE: you may build this site from scratch${o.sandbox ? " (a sandbox Livecrafts made; nobody visits it yet)" : ""}. For an original site load_skill({ "name": ["build-site", "house-style", "motion", "anti-slop", "frontend-design"] }).
 For a single-page clone, use the clone workflow and clone_reference_page instead of this theme-building sequence.
 Order for a new theme: study the reference (study_reference) → plan the pages and sections (one idea per page, 2-3 signature moments) → build_theme (block theme from the house style: theme.json tokens, templates, header/footer, patterns, activate) → create_page for each page (block markup using the theme's patterns) → deploy_site → site_settings (home page) → set_navigation → set_motion → check every page with screenshot_page on desktop and mobile and fix what looks wrong → run the quality gate in the build-site skill before you call it done.${o.reference ? `\nReference for this site: ${o.reference}` : ""}`;
 }

@@ -545,3 +545,22 @@ when no Chrome/Edge is installed — say so if that happens.
   with Astra's header/footer around a full-width hero. `test/wp-mcp.ts` (21), wpbox 34, wpbox-railway 66,
   claude-sandbox 41, opencode 25, shell-sandbox 37, website-pool 39, smoke 61, both typechecks.
 - Not verified: the Railway image build (rebuilds on first use, ~3-4 min), a real agent chat with these tools.
+- 2026-12-18: live browser test on Railway (railway ssh). example.org study+capture OK (~3.6s). elementor.com crashed the page:
+  1 GB trial memory (peak 953 MB, OOM). Fixed 6ff5833: Chrome runs in its own process group, killed whole when it dies
+  (an OOM had left ~600 MB of orphan page processes). Same image with 2 GB + fast DNS: elementor.com and
+  advancedcustomfields.com study 7-13s and capture 15-21s, peak 1.36 GB, no OOM -> Hobby plan (2 GB) needed for heavy sites.
+  Note: Docker on Samir's office PC has 3s DNS lookups (local resolvers), so local Docker clone timings are misleading.
+
+### 2026-12-18 — Settings › Skills, anti-slop skills, website-box MCP card
+- New built-in skill `skills/frontend-design` (Anthropic's, Apache 2.0, LICENSE.txt + SOURCE.txt, unmodified) next to our
+  `anti-slop`. Build mode loads both; box agents are told (SITE_TOOLS_NOTE) to load them before designing. `load_skill`'s
+  description now lists the skill names (box agents see no catalogue otherwise).
+- Skills a person adds (or the agent saves with fetch_skill) live in `<data>/skills` (survives deploys), not ./skills.
+  `Skills.add(md, origin)` / `remove(name)`; frontmatter reads YAML blocks (`description: >-`). Built-in names win.
+- API `src/skillRoutes.ts`: GET /skills (everyone), POST /skills {url|text}, POST /skills/:name/switch {on}, DELETE
+  /skills/:name (staff). GitHub tree/blob links become raw SKILL.md; addresses checked with assertPublic; only SKILL.md
+  is read, never scripts. On/off is the existing AI setting disabledSkills.
+- GET /wpbox/mcp: Elementor and Astra (versions from plugins.txt, 36/74 tools as of 4.4.3/4.14.5) and whether the
+  sandbox image is built (`provider.templateReady`). Settings › MCP servers shows it as "Built into every website box".
+- Web: Settings › Skills (search, Added / Built in, switch, remove, add from link or pasted SKILL.md). Checked in the
+  preview: added taste-skill from its GitHub folder link, removed it. Tests: `test/skills-settings.ts` (11), npm test ok.

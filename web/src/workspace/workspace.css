@@ -809,3 +809,32 @@ button.act-main { cursor: pointer; }
 .qs-drag:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 .qs-drag:active { cursor: grabbing; }
 .qs-drag.disabled { opacity: .5; cursor: default; }
+
+/* Settings › Skills */
+.sk-add { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.sk-add .textarea { font-size: 12.5px; }
+.sk-bar { display: flex; align-items: center; gap: 12px; }
+.sk-bar .input { max-width: 320px; }
+.sk-group { font-size: 12.5px; font-weight: 500; color: var(--fg-3); margin: 4px 0 -10px; }
+.sk-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.sk-row { display: flex; align-items: flex-start; gap: 14px; padding: 12px 14px; }
+.sk-row + .sk-row { border-top: 1px solid var(--line); }
+.sk-row.off .sk-name code, .sk-row.off .sk-desc { color: var(--fg-3); }
+.sk-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sk-name code { font-family: var(--mono); font-size: 13px; color: var(--fg); }
+.sk-meta { font-size: 12px; color: var(--fg-3); }
+.sk-desc { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: var(--fg-2); max-width: 72ch; }
+.sk-origin { display: inline-block; margin-top: 4px; font-size: 12px; color: var(--fg-3); overflow-wrap: anywhere; }
+a.sk-origin:hover { color: var(--fg-2); }
+.sk-actions { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+
+/* Settings › MCP servers: built into website boxes */
+.bm-card { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.bm-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 10px; }
+.bm-head h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
+.bm-list { list-style: none; margin: 0; padding: 0 16px; }
+.bm-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.bm-row .sc-dot { margin-top: 6px; }
+.bm-row small { display: block; color: var(--fg-2); font-size: 12.5px; margin: 2px 0; }
+.bm-foot { margin: 0; padding: 10px 16px 12px; border-top: 1px solid var(--line); }
+@media (max-width: 600px) { .bm-head { flex-direction: column; } .sk-bar { flex-direction: column; align-items: stretch; } .sk-bar .input { max-width: none; } }

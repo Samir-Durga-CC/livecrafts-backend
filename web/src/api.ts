@@ -272,6 +272,11 @@ export const api = {
   saveDefaultModel: (model: string) => request<{ ok: boolean; defaultModel: string }>("PUT", "/integrations/default-model", { model }),
   saveMcpServer: (server: Partial<McpServerConfig>) => request<{ ok: boolean; server: McpServerConfig; servers: McpServerConfig[] }>("PUT", "/integrations/mcp", server),
   deleteMcpServer: (id: string) => request<{ ok: boolean; servers: McpServerConfig[] }>("DELETE", `/integrations/mcp/${id}`),
+  skills: () => request<{ skills: SkillRow[] }>("GET", "/skills"),
+  addSkill: (b: { url?: string; text?: string }) => request<{ added: string; skills: SkillRow[] }>("POST", "/skills", b),
+  switchSkill: (name: string, on: boolean) => request<{ skills: SkillRow[] }>("POST", `/skills/${encodeURIComponent(name)}/switch`, { on }),
+  removeSkill: (name: string) => request<{ skills: SkillRow[] }>("DELETE", `/skills/${encodeURIComponent(name)}`),
+  boxMcp: () => request<BoxMcpStatus>("GET", "/wpbox/mcp"),
   testMcpServer: (id: string) => request<{ ok: boolean; tools?: { name: string; description?: string }[]; ms: number; error?: string }>("POST", `/integrations/mcp/${id}/test`, {}),
   saveVoiceSettings: (settings: VoiceSettings) => request<{ ok: boolean; settings: VoiceSettings }>("PUT", "/integrations/voice", settings),
   saveImageSettings: (settings: ImageSettings) => request<{ ok: boolean; settings: ImageSettings }>("PUT", "/integrations/image", settings),
@@ -613,4 +618,12 @@ export interface DeployState {
   passesSupported: boolean;
   pass: DeployPass | null;
   history: DeployPass[];
+}
+
+export interface SkillRow { name: string; description: string; source: "built-in" | "added"; origin: string | null; files: number; on: boolean }
+export interface BoxMcpStatus {
+  available: boolean;
+  image: { name: string | null; ready: boolean | null; error?: string };
+  servers: { id: string; name: string; version: string | null; tools: number; transport: string; does: string }[];
+  agents: string[];
 }

@@ -7,7 +7,9 @@ import { WpBoxError, wpBoxes, type BoxCreds, type BoxInfo } from "./wpbox/index.
 import { registerWpSite } from "./wpbox/register.js";
 import { wordpressTemplateNow } from "./wpbox/railwayRecipe.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
-import { newSandboxWordPressSite } from "./wpbox/sandboxSite.js";
+import { newSandboxWordPressSite, sandboxWordPressAvailable } from "./wpbox/sandboxSite.js";
+import { bakedPlugins } from "./wpbox/plugins.js";
+import { templateKey } from "./shellSandbox/provider.js";
 
 /**
  * /wpbox (owners and developers): a ready-made WordPress on this machine, registered as a site the assistant can work in.
@@ -20,6 +22,8 @@ import { newSandboxWordPressSite } from "./wpbox/sandboxSite.js";
  *   GET    /wpbox/page            a one-button page to start a box and open it
  * Railway (a WordPress inside the chat's own sandbox, src/wpbox/sandboxSite.ts):
  *   POST   /wpbox/railway         { name? } a site whose WordPress starts with each OpenCode (sandbox) chat; its address changes every chat
+ *   GET    /wpbox/mcp             the MCP servers every website box gives its agent (Elementor, Astra) and whether the
+ *                                 sandbox image with them is built
  *   POST   /wpbox/railway/image   builds the sandbox image with WordPress in it (minutes the first time, instant after)
  * Never returns a password.
  */
@@ -43,6 +47,8 @@ export async function handleWpboxRoutes(c: RouteContext): Promise<boolean> {
     res.end(PAGE);
     return true;
   }
+
+  if (route === "GET /wpbox/mcp") return send(res, 200, await boxMcpStatus()), true;
 
   if (route === "GET /wpbox") {
     const [docker, boxes] = await Promise.all([wpBoxes.ready(), wpBoxes.list()]);
@@ -151,3 +157,29 @@ async function del(id){if(!confirm('Delete this WordPress and its site in Livecr
 async function admin(id){try{const j=await api('/wpbox/'+id+'/admin',{method:'POST'});window.open(j.url,'_blank')}catch(e){msg.innerHTML='<span class="err">'+e.message+'</span>'}}
 $('#go').onclick=()=>start();load();
 </script>`;
+
+/** The MCP servers baked into every website box (lc-wp-mcp), for Settings › MCP servers. */
+export async function boxMcpStatus(o: { provider?: ReturnType<typeof shellSandboxProvider>; recipe?: () => ReturnType<typeof wordpressTemplateNow> } = {}) {
+  const baked = bakedPlugins();
+  const version = (slug: string) => baked.find((p) => p.slug === slug)?.version ?? null;
+  const p = o.provider === undefined ? shellSandboxProvider() : o.provider;
+  let image: { name: string | null; ready: boolean | null; error?: string } = { name: null, ready: null };
+  if (p) {
+    try {
+      const recipe = await (o.recipe ?? wordpressTemplateNow)();
+      image = { name: templateKey(recipe), ready: p.templateReady ? await p.templateReady(recipe) : null };
+    } catch (e) { image = { name: null, ready: null, error: (e as Error).message.slice(0, 200) }; }
+  }
+  const available = !!p && (o.provider !== undefined || sandboxWordPressAvailable());
+  return {
+    available,
+    image,
+    servers: [
+      { id: "elementor", name: "Elementor", version: version("elementor"), tools: 36, transport: "stdio (lc-wp-mcp elementor)",
+        does: "Builds and edits page bodies: sections, widgets, layouts, page settings, publish." },
+      { id: "astra", name: "Astra theme", version: version("astra"), tools: 74, transport: "stdio (lc-wp-mcp astra)",
+        does: "Site-wide colours, fonts, buttons, header and footer builder, site title and logo, per-page layout." },
+    ],
+    agents: ["Claude Code", "OpenCode"],
+  };
+}

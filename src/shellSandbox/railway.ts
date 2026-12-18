@@ -161,6 +161,10 @@ export class RailwaySandboxes implements ShellSandboxProvider {
    * while the same steps run fine through sandboxExec. So templates are made the other way the API offers: run the
    * steps in a plain sandbox and save its disk as a named checkpoint.
    */
+  async templateReady(recipe: TemplateRecipe): Promise<boolean> {
+    return (await this.checkpoints()).includes(templateKey(recipe));
+  }
+
   async ensureTemplate(recipe: TemplateRecipe, onLog: (line: string) => void = () => {}): Promise<string> {
     const key = templateKey(recipe);
     if ((await this.checkpoints()).includes(key)) return key;

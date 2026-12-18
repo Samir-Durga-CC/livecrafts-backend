@@ -83,6 +83,8 @@ export interface ShellSandboxProvider {
    * after. Returns the checkpoint name.
    */
   ensureTemplate(recipe: TemplateRecipe, onLog?: (line: string) => void): Promise<string>;
+  /** Whether the recipe's image exists already (without making it). */
+  templateReady?(recipe: TemplateRecipe): Promise<boolean>;
   /** Saves the sandbox's disk under this name (a site's sandbox between chats). */
   saveDisk?(sandboxId: string, name: string): Promise<void>;
   /** Deletes a disk saved with saveDisk (nothing if it is not there). */

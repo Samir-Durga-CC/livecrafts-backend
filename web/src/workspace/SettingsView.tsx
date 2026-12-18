@@ -8,6 +8,7 @@ import { useChecks } from "../siteChecks";
 import { Segmented, Switch, Tip, confirmAction, toast, useMediaQuery, useTheme, type ThemePref } from "../components/ui";
 import { api, type PluginRelease } from "../api";
 import { ConnectionsSection } from "../components/Connections";
+import { BoxMcpCard, SkillsSection } from "../components/SkillsSection";
 import { BrowserHostingSection, DesignSection, FullAccessBanner, McpSection, VoiceSection } from "../components/Dialogs";
 import { ModelPicker } from "../components/ModelPicker";
 import type { AccountInfo, ApprovalMode, Site } from "../types";
@@ -15,11 +16,12 @@ import { APPROVALS } from "./ApprovalMenu";
 import { LAYOUTS, prefsWs, type Layout } from "./layout";
 import { desktopSupported, disableDesktop, enableDesktop, setAllSitesMuted, setNotificationsMuted, setSiteMuted, useNotificationPrefs } from "../notify";
 
-export type SettingsSection = "general" | "agent" | "notifications" | "models" | "mcp" | "voice" | "design" | "browser" | "sites" | "account" | "screens";
+export type SettingsSection = "general" | "agent" | "skills" | "notifications" | "models" | "mcp" | "voice" | "design" | "browser" | "sites" | "account" | "screens";
 
 const SECTIONS: { id: SettingsSection; label: string; icon: (p: { size?: number }) => ReactNode; group: string }[] = [
   { id: "general", label: "General", icon: Lu.Cog, group: "Workspace" },
   { id: "agent", label: "AI agent", icon: Lu.Bot, group: "Workspace" },
+  { id: "skills", label: "Skills", icon: Lu.Sparkles, group: "Workspace" },
   { id: "notifications", label: "Notifications", icon: Lu.Bell, group: "Workspace" },
   { id: "sites", label: "WordPress sites", icon: Lu.WordPress, group: "Workspace" },
   { id: "models", label: "AI connections", icon: Lu.KeyRound, group: "Integrations" },
@@ -191,7 +193,8 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
         </TabsPanel>
 
         <TabsPanel value="models" className="st-panel"><ConnectionsSection /></TabsPanel>
-        <TabsPanel value="mcp" className="st-panel"><McpSection /></TabsPanel>
+        <TabsPanel value="mcp" className="st-panel"><BoxMcpCard /><McpSection /></TabsPanel>
+        <TabsPanel value="skills" className="st-panel"><SkillsSection canEdit={!client} /></TabsPanel>
         <TabsPanel value="voice" className="st-panel"><VoiceSection /></TabsPanel>
         <TabsPanel value="design" className="st-panel"><DesignSection /></TabsPanel>
         <TabsPanel value="browser" className="st-panel"><BrowserHostingSection sites={sites} onSites={onSites} /></TabsPanel>
