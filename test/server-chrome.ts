@@ -18,7 +18,7 @@ const { createApp } = await import("../src/server.js");
 const { signSandboxPass } = await import("../src/opencode/sandboxAuth.js");
 const { watchSandboxBrowser } = await import("../src/opencode/cdpRelay.js");
 const { serverChromeEndpoint, stopServerChrome, serverChromePid } = await import("../src/serverChrome.js");
-const { screenshotPage, closeBrowser } = await import("../src/browser.js");
+const { screenshotPage, closeBrowser, interactiveOpen, interactiveClose } = await import("../src/browser.js");
 const sites = new JsonStore<any>(path.join(tmp, "sites"));
 const jobs = new JsonStore<any>(path.join(tmp, "jobs"));
 jobs.put({ id: "job_sc", siteId: "site_sc", events: [], messages: [], status: "running" });
@@ -76,6 +76,21 @@ try {
   const third = await screenshotPage(base, { url: base + "/health" });
   assert.ok(third.screenshotId);
   ok("when Chrome is killed, none of its processes stay behind and the next use starts a new one");
+
+  // 6. A Steel still saved in the settings is not used: the agent's own (interactive) browser is the server's Chrome too.
+  const http = await import("node:http");
+  let steelHits = 0;
+  const steel = http.createServer((q, r) => { if (q.method === "POST") steelHits++; r.writeHead(500); r.end(); });
+  await new Promise<void>((r) => steel.listen(0, "127.0.0.1", r));
+  process.env.STEEL_API_URL = "http://127.0.0.1:" + (steel.address() as { port: number }).port;
+  process.env.STEEL_API_KEY = "test";
+  try {
+    const snap: any = await interactiveOpen("sc-interactive", base + "/no-such-page", base);
+    assert.ok(snap && !snap.error, "the page opened");
+    assert.equal(steelHits, 0, "no Steel session was made");
+    await interactiveClose("sc-interactive");
+  } finally { delete process.env.STEEL_API_URL; delete process.env.STEEL_API_KEY; steel.close(); }
+  ok("the agent's interactive browser uses the server's Chrome even with a Steel saved");
 } finally {
   await closeBrowser().catch(() => {});
   stopServerChrome();

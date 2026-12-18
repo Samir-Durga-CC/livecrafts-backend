@@ -206,6 +206,8 @@ const isChallenge = (page: Page) => page.evaluate(() => ({ title: document.title
 export const pageSlots = (): number => {
   const env = Number(process.env.LC_BROWSER_MAX_PAGES);
   if (env > 0) return env;
+  // The server's own Chrome shares the server's memory: heavy pages need ~0.5-0.7 GB each.
+  if (serverChromeOn()) return 2;
   const cfg = steelConfig();
   return cfg && isSingleSessionSteel(cfg.apiUrl) ? 2 : 4;
 };
@@ -1131,7 +1133,9 @@ export async function interactiveOpen(sessionKey: string, url: string, siteUrl?:
     const spec = DEVICES[device] ?? DEVICES.desktop;
 
     // 1) Prefer Steel Browser fleet (isolated Docker container + live debugUrl iframe) when configured.
-    const steel = await ensureSteelSession(sessionKey, { width: spec.width, height: spec.height, userAgent: STEALTH_UA }).catch(() => null);
+    // With the server's own Chrome (LC_BROWSER=server) every browser user shares that one; a Steel still saved in the
+    // settings is not used.
+    const steel = serverChromeOn() ? null : await ensureSteelSession(sessionKey, { width: spec.width, height: spec.height, userAgent: STEALTH_UA }).catch(() => null);
     if (steel) {
       const steelBrowser = await chromium.connectOverCDP(steel.wsUrl);
       const ctx = steelBrowser.contexts()[0] ?? await steelBrowser.newContext({ viewport: spec, ignoreHTTPSErrors: true });

@@ -564,3 +564,22 @@ when no Chrome/Edge is installed — say so if that happens.
   sandbox image is built (`provider.templateReady`). Settings › MCP servers shows it as "Built into every website box".
 - Web: Settings › Skills (search, Added / Built in, switch, remove, add from link or pasted SKILL.md). Checked in the
   preview: added taste-skill from its GitHub folder link, removed it. Tests: `test/skills-settings.ts` (11), npm test ok.
+- Staging check (19f42b8 deployed on Railway): GET /wpbox/mcp → available, image livecrafts-shell-v3-wp-7a0279ad09a6
+  built (POST /wpbox/railway/image returned in 0 s). A real new-website chat (job_76e66a7de925, Claude Code sonnet in a
+  pooled box): box in 0.4 s, WordPress public in 5.6 s, load_skill frontend-design + anti-slop first, then 13 astra and 7
+  elementor calls, 40 tools, 0 failures, done in ~2 min; the page rendered with Astra's header/footer and readable
+  contrast. Not looked at: the Settings screens on staging (checked in the local preview only).
+
+## 2026-12-18 — Browser feedback and comment dismissal
+- Normal-size live pointer with action pill, independent click pulse, and scaled click markers in preview snapshots.
+  The existing chat activity was restored as requested. The temporary local replay includes a selector demo.
+  Both comment editors have an X to discard the current draft and local edits.
+- Passed npm test, web typecheck/build, and web/test/{live-panel,chat}.mjs in Chromium with local fixtures.
+  Staging 48fe150 verified on Railway (health 200, deployed JS matches local SHA-256). No remote agent walkthrough.
+
+- Restored the 28 × 32 cursor with a white-outlined arrow, subtle shadow and closer pill. Web typecheck, build and both Chromium tests passed.
+- Desktop alerts route correctly in a simulated foreground/background and mute test. No OS-level popup verified. Closed-tab delivery requires Web Push.
+- 2026-12-18: the agent's interactive browser (`interactiveOpen`, wp-admin / Browser pane) still made Steel sessions when
+  Steel was saved in settings, even with LC_BROWSER=server. Now skipped when the server's Chrome is on; page slots = 2
+  with the server's Chrome. server-chrome test check 6 (fails without the fix). Not pushed yet. Railway project transfer
+  to the Communication Crafts workspace (Pro) not done yet: that workspace only has an empty project "Livecrafts".
