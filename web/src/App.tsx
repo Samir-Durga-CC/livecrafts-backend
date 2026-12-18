@@ -1,3 +1,5 @@
+import type { AgentFrame } from "./workspace/AgentPointer";
+import { baseTool, stepDoing, stepTarget } from "./components/StepTrail";
 import { pendingLogs, clearTransfer } from "./runLogs";
 import { setLinkOpener } from "./components/Markdown";
 import { ErrorNote } from "./components/ErrorNote";
@@ -76,7 +78,7 @@ export default function App({ route }: { route: Route }) {
   const neverAskLayout = () => localStorage.setItem("lc_layout_picker", "off");
   const [selection, setPick] = useState<string | null>(() => localStorage.getItem("lc_model"));
   const [baseLedger, setBaseLedger] = useState<ChangeRecord[]>([]);
-  const [agentFrame, setAgentFrame] = useState<{ id: string; url: string }>();
+  const [agentFrame, setAgentFrame] = useState<AgentFrame>();
   const [navigate, setNavigate] = useState<{ url: string; n: number } | undefined>();
   // Automation runs report on their run page; the chat's strip is for this person's own other chats
   const backgroundJobs = shell.background.jobs.filter((j) => !isRun(j));
@@ -234,7 +236,8 @@ export default function App({ route }: { route: Route }) {
       if (!fresh(e.ts)) return;
       const frame = e.type === "browser_frame" ? e.data : e.type === "tool_end" && e.data.ok && e.data.ui?.browserStep ? e.data.ui : null;
       if (frame && /^shot_[a-f0-9]+$/.test(frame.screenshotId) && /^https?:\/\//i.test(frame.url)) {
-        setAgentFrame({ id: frame.screenshotId, url: frame.url });
+        setAgentFrame({ id: frame.screenshotId, url: frame.url, viewport: frame.viewport,
+          click: frame.click, action: frame.action, label: frame.click?.selector });
         if (!browserShown) { browserShown = true; showTab("browser"); }
       }
       if (e.type === "status" && e.data.status !== "running") setAgentFrame(undefined);
@@ -309,7 +312,15 @@ export default function App({ route }: { route: Route }) {
   const working = status === "queued" || status === "running";
   const waiting = status === "waiting_approval";
   const paused = status === "paused";
-  const browserBusy = working && timeline.some((t) => t.kind === "tool" && t.state === "running" && (t.tool.startsWith("wp_admin_") || t.tool.startsWith("browser_")));
+  const browserStep = working && [...timeline].reverse().find(t => t.kind === "tool" && t.state === "running" && /^(browser_|wp_admin_)/.test(baseTool(t.tool)));
+  const browserBusy = !!browserStep;
+  let actionLabel = "";
+  if (browserStep && browserStep.kind === "tool") {
+    const tool = baseTool(browserStep.tool);
+    const target = /^(browser_(click|hover|drag|navigate|open)|wp_admin_open)$/.test(tool)
+      ? stepTarget(browserStep) || browserStep.input?.selector : "";
+    actionLabel = [stepDoing(tool), target].filter(Boolean).join(" ");
+  }
   const [pauseKind, setPauseKind] = useState<PauseKind>("note");
   const [stopping, setStopping] = useState(false);
   useEffect(() => { if (!working) setStopping(false); if (paused) setPauseKind("note"); }, [working, paused]);
@@ -626,7 +637,7 @@ export default function App({ route }: { route: Route }) {
         <div className="ws-pad"><RequestChanges jobId={jobId} groups={groups} busy={working} onRevert={revert} onOpen={openInPreview} /></div>
       </TabsPanel>
       <TabsPanel value="browser" className="ws-panel">
-        <AgentBrowser jobId={jobId} working={working} waiting={waiting} browserActive={browserBusy} onDriver={setDriver} idleView={previewPane}
+        <AgentBrowser jobId={jobId} working={working} waiting={waiting} browserActive={browserBusy} actionLabel={actionLabel} onDriver={setDriver} idleView={previewPane}
           onAttachScreenshot={(file, preview) => setAttachedFile({ file, preview, n: Date.now() })}
           onSendAnnotations={(msg) => void send(msg, []).catch(() => {})} openUrl={openUrl} onOpened={() => setOpenUrl(undefined)} />
       </TabsPanel>
@@ -843,9 +854,9 @@ export default function App({ route }: { route: Route }) {
 /** Agent tools whose results change what the Health tab shows. */
 const HEALTH_TOOLS = new Set(["update_plugin", "update_plugins", "rollback_plugin", "pagespeed_report", "site_health", "health_cycle", "mark_finding", "list_plugins"]);
 
-function AgentBrowser({ jobId, working, waiting, browserActive, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
+function AgentBrowser({ jobId, working, waiting, browserActive, actionLabel, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
   onOpened: () => void;
-  jobId: string; working: boolean; waiting: boolean; browserActive?: boolean; openUrl?: { url: string; n: number };
+  jobId: string; working: boolean; waiting: boolean; browserActive?: boolean; actionLabel?: string; openUrl?: { url: string; n: number };
   onDriver: (d: "assistant" | "person" | null) => void;
   idleView?: ReactNode;
   onAttachScreenshot?: (file: UploadedFile, previewUrl: string) => void;
@@ -854,7 +865,7 @@ function AgentBrowser({ jobId, working, waiting, browserActive, onDriver, idleVi
   return (
     <div className="ab">
       <div className="ab-stage">
-        <BrowserPane jobId={jobId} running={working} waiting={waiting} browserActive={browserActive} onDriver={onDriver} idleView={idleView}
+        <BrowserPane jobId={jobId} running={working} waiting={waiting} browserActive={browserActive} actionLabel={actionLabel} onDriver={onDriver} idleView={idleView}
           onAttachScreenshot={onAttachScreenshot} onSendAnnotations={onSendAnnotations} openUrl={openUrl} onOpened={onOpened} />
       </div>
     </div>

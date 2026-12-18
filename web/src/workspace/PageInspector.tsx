@@ -119,6 +119,7 @@ export function PageInspector({ html, url, device, width, height, scale, comment
         <div className="bp-ann-head">
           <button className="ghost-icon xs" type="button" aria-label="Edit element properties" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><Lu.Sliders size={16} /></button>
           <input key={pick.selector} autoFocus aria-label="Element comment" className="bp-ann-input" placeholder="Add a comment…" value={note} onChange={e => setNote(e.target.value)} />
+          <button type="button" className="ghost-icon xs" aria-label="Cancel comment" title="Cancel comment" onClick={cancel}><Icon.Close size={15} /></button>
           {!expanded && <button className="bp-ann-ok" title="Add to chat" aria-label="Add to chat"><Icon.Check size={15} /></button>}
         </div>
         {expanded && <>

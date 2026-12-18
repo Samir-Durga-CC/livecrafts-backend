@@ -1,3 +1,4 @@
+import { FramePointer, type AgentFrame } from "./AgentPointer";
 import { ConnectionNotice, useOffline } from "./ConnectionNotice";
 import { useEffect, useRef, useState } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
@@ -23,7 +24,7 @@ const withBust = (url: string, n: number) => { try { const u = new URL(url); u.s
  */
 export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, navigate, device, onDevice, comments, onComment, onRemoveComment,
   commenting, onCommenting, browserOnly, onToggleBrowserOnly, onPage, onOpenAdmin, onAttachScreenshot, onBrowse }: {
-  agentFrame?: { id: string; url: string };
+  agentFrame?: AgentFrame;
   siteUrl?: string; siteId?: string; pageUrl?: string; reloadKey: number; navigate?: { url: string; n: number };
   device: Device; onDevice: (d: Device) => void;
   comments: ElementComment[];
@@ -77,14 +78,14 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
   const [draftPath, setDraftPath] = useState(path);
   const [stamp, setStamp] = useState(Date.now());
   const [loadedSrc, setLoadedSrc] = useState("");
-  const [shot, setShot] = useState<{ src: string; url: string }>();
+  const [shot, setShot] = useState<AgentFrame & { src: string }>();
   const [dismissed, setDismissed] = useState("");
   const frameId = path && !commenting && agentFrame?.id !== dismissed ? agentFrame?.id : undefined;
   useEffect(() => {
     if (!frameId || !agentFrame) { setShot(undefined); return; }
     const controller = new AbortController();
     void previewFrame(frameId, controller.signal).then(blob => {
-      if (!controller.signal.aborted) setShot({ src: URL.createObjectURL(blob), url: agentFrame.url });
+      if (!controller.signal.aborted) setShot({ ...agentFrame, src: URL.createObjectURL(blob) });
     }).catch(() => { if (!controller.signal.aborted) setShot(undefined); });
     return () => controller.abort();
   }, [frameId, agentFrame]);
@@ -289,6 +290,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
       <div className="pv2-stage" ref={box}>
         {shot && <button className="pv-agent-frame" type="button" title="Return to interactive preview" onClick={() => setDismissed(agentFrame?.id ?? "")}>
           <img src={shot.src} alt="Agent browser snapshot" />
+          <FramePointer key={shot.id} frame={shot} />
         </button>}
         {!path ? <div className="bp-blank"><b>New tab</b><span>Enter a website address above.</span></div> : <>
         {(offline || (!commenting && failedSrc === src)) && <ConnectionNotice

@@ -1,3 +1,4 @@
+import { AgentPointer } from "./AgentPointer";
 import { ConnectionNotice, useOffline } from "./ConnectionNotice";
 import { BrowserTabs } from "./BrowserTabs";
 import { notify } from "../notify";
@@ -21,6 +22,7 @@ type Link = "connecting" | "live" | "lost" | "gone";
 type Run = "starting" | "ready" | "working" | "idle" | "closed" | "signed-out";
 interface Screen { active: BrowserTab; tabs: BrowserTab[]; list: BrowserTabInfo[]; device: string; width: number; height: number }
 /** px/py: where the pointer lands (a natural spot inside the target); dur: how long the backend's mouse takes to get there. */
+const isClick = (act: Act) => ["click", "dblclick", "save", "check", "select"].includes(act.kind);
 interface Act { kind: string; x: number; y: number; w: number; h: number; label: string; tab: BrowserTab; n: number; px?: number; py?: number; dur?: number }
 type Out =
   | { type: "control"; on: boolean }
@@ -93,8 +95,8 @@ interface Annotation {
   edits: Partial<InspectedEl["styles"] & { text: string }>;
 }
 
-export function BrowserPane({ jobId, running, waiting = false, browserActive = false, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
-  jobId: string; running: boolean; waiting?: boolean; browserActive?: boolean;
+export function BrowserPane({ jobId, running, waiting = false, browserActive = false, actionLabel, onDriver, idleView, onAttachScreenshot, onSendAnnotations, openUrl, onOpened }: {
+  jobId: string; running: boolean; waiting?: boolean; browserActive?: boolean; actionLabel?: string;
   /** A link to open in a new tab here (a link in the chat); n changes for each click. */
   openUrl?: { url: string; n: number };
   onOpened?: () => void;
@@ -227,11 +229,16 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
             if (m.note === "deleted") { stop = true; setLink("gone"); ws?.close(); }
           }
           break;
-        case "act": setAct({
-          kind: m.kind, x: m.x, y: m.y, w: m.w, h: m.h, label: String(m.label ?? ""), tab: m.tab, n: performance.now(),
-          px: typeof m.px === "number" ? m.px : undefined, py: typeof m.py === "number" ? m.py : undefined,
-          dur: typeof m.dur === "number" ? Math.max(0, Math.min(2000, m.dur)) : undefined,
-        }); break;
+        case "act": {
+          const next: Act = {
+            kind: m.kind, x: m.x, y: m.y, w: m.w, h: m.h, label: String(m.label ?? ""), tab: m.tab, n: performance.now(),
+            px: typeof m.px === "number" ? m.px : undefined, py: typeof m.py === "number" ? m.py : undefined,
+            dur: typeof m.dur === "number" ? Math.max(0, Math.min(2000, m.dur)) : undefined,
+          };
+          setAct(next);
+          if (isClick(next)) setPulse(next);
+          break;
+        }
       }
     };
     const connect = async () => {
@@ -298,11 +305,11 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
   const fit = box.w && box.h ? Math.min(1, box.w / screen.width, box.h / screen.height) : 0;
   const dw = Math.max(0, Math.round(screen.width * fit)), dh = Math.max(0, Math.round(screen.height * fit));
 
-  // ---- the assistant's cursor: only ONE cursor is ever visible; fades out when idle or when the user's pointer enters
+  // ---- the assistant's cursor: fades out when idle or when the person takes control
   const [ring, setRing] = useState(false);
   const [label, setLabel] = useState(false);
   const [cursorOn, setCursorOn] = useState(false);
-  const [hovering, setHovering] = useState(false);
+  const [pulse, setPulse] = useState<Act | null>(null);
   useEffect(() => {
     if (!act) { setCursorOn(false); return; }
     setRing(true); setLabel(true); setCursorOn(true);
@@ -313,7 +320,14 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
     return () => { clearTimeout(a); clearTimeout(b); clearTimeout(c); };
   }, [act]);
   const here = act && act.tab === screen.active && !mine ? act : null;
-  const clickish = !!here && ["click", "dblclick", "save", "check", "select"].includes(here.kind);
+  const clickish = here && isClick(here);
+  useEffect(() => {
+    if (!pulse) return;
+    const timer = window.setTimeout(() => setPulse(null), (pulse.dur ?? 520) + 750);
+    return () => clearTimeout(timer);
+  }, [pulse]);
+  const showPointer = !!here && cursorOn;
+  const pointerText = (showPointer && here.label) || actionLabel || (clickish ? "Clicking" : "Pointing");
   // Where the pointer lands: the spot the backend's mouse goes to (px/py), else the target's middle.
   const cx0 = here ? clamp(here.px ?? here.x + here.w / 2, 6, screen.width - 6) * fit : 0;
   const cy0 = here ? clamp(here.py ?? here.y + here.h / 2, 6, screen.height - 6) * fit : 0;
@@ -325,7 +339,13 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
     const el = cursorEl.current;
     if (!el) return;
     const to = { x: cx0 || dw / 2, y: cy0 || dh / 2 };
-    const put = (p: Pt) => { el.style.transform = `translate(${p.x}px, ${p.y}px)`; cursorAt.current = p; };
+    const put = (p: Pt) => {
+      el.toggleAttribute("data-flip", p.x > dw / 2);
+      el.toggleAttribute("data-above", p.y > dh - 65);
+      el.style.setProperty("--pointer-x", p.x + "px");
+      el.style.setProperty("--pointer-y", p.y + "px");
+      cursorAt.current = p;
+    };
     const from = cursorAt.current;
     const ms = here?.dur ?? 520;
     if (!from || !here || ms <= 0 || reduceMotion() || Math.hypot(to.x - from.x, to.y - from.y) < 2) { put(to); return; }
@@ -341,7 +361,7 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
     return () => cancelAnimationFrame(raf);
     // here.n changes with every action, even one aimed at the same spot.
   }, [cx0, cy0, dw, dh, here?.n]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ringBox = here ? {
+  const ringBox = showPointer ? {
     left: clamp(here.x, 0, screen.width) * fit - 3, top: clamp(here.y, 0, screen.height) * fit - 3,
     width: (clamp(here.x + here.w, 0, screen.width) - clamp(here.x, 0, screen.width)) * fit + 6,
     height: (clamp(here.y + here.h, 0, screen.height) - clamp(here.y, 0, screen.height)) * fit + 6,
@@ -496,6 +516,11 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
       if (annEdits[key] !== original[key]) diffs[key] = annEdits[key];
     }
   }
+  const cancelAnnotation = () => {
+    setInspecting(null);
+    setPropsOpen(false);
+    setAnnComment("");
+  };
   const confirmAnnotation = () => {
     if (!inspecting) return;
     if (!annComment.trim() && !Object.keys(diffs).length) return;
@@ -683,7 +708,6 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
           </div>
         )}
         <div ref={screenEl} className={cx("bp-screen", annotating && "picking", mine && "is-mine", !mine && control && open && "can-take")} hidden={!open} style={{ width: dw, height: dh }}
-          onPointerEnter={() => setHovering(true)} onPointerLeave={() => setHovering(false)}
           onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerMove={onPointerMove}
           onContextMenu={(e) => { if (mine) e.preventDefault(); }}>
           <canvas ref={canvas} role="img" aria-label={`Live view: ${page.title || "the assistant's browser"}`} />
@@ -693,9 +717,12 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
               onPaste={(e) => { const t = e.clipboardData.getData("text/plain"); e.preventDefault(); if (t) send({ type: "text", text: t.slice(0, 2000) }); }} />
           )}
           {ringBox && <div className={cx("bp-ring", ring && "on")} style={ringBox} />}
-          {here && clickish && <span key={here.n} className="bp-ripple" style={{ left: cx0, top: cy0, animationDelay: `${here.dur ?? 520}ms` }} aria-hidden="true" />}
-          <div ref={cursorEl} className={cx("bp-cursor", here && cursorOn && !hovering && !mine && "on", cx0 > dw - 190 && "flip")} aria-hidden="true">
-            <svg width="28" height="32" viewBox="0 0 24 28"><path d="M3 2.2v21.4l5.6-5.4 3.9 8.1 3.7-1.7-3.9-8h7.9z" fill="#0f172a" stroke="#e0f2fe" strokeWidth="1.8" strokeLinejoin="round" /></svg>
+          {pulse && !mine && pulse.tab === screen.active && <span key={pulse.n} className="bp-ripple" style={{
+            left: (pulse.px ?? pulse.x + pulse.w / 2) * fit, top: (pulse.py ?? pulse.y + pulse.h / 2) * fit,
+            animationDelay: `${pulse.dur ?? 520}ms`,
+          }} aria-hidden="true" />}
+          <div ref={cursorEl} className={cx("bp-cursor", !mine && !annotating && (showPointer || actionLabel) && "on")} aria-hidden="true">
+            <AgentPointer text={pointerText} />
           </div>
 
           {open && link === "lost" && (
@@ -744,13 +771,14 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></svg>
               </button>
               <input
-                className="bp-ann-input"
+                aria-label="Element comment" className="bp-ann-input"
                 autoFocus
                 value={annComment}
                 onChange={(e) => setAnnComment(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); confirmAnnotation(); } else if (e.key === "Escape") { setInspecting(null); setPropsOpen(false); } }}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); confirmAnnotation(); } else if (e.key === "Escape") cancelAnnotation(); }}
                 placeholder={propsOpen ? "Describe these changes…" : "Add a comment…"}
               />
+              <button type="button" className="ghost-icon xs" aria-label="Cancel comment" title="Cancel comment" onClick={cancelAnnotation}><Icon.Close size={15} /></button>
               {!propsOpen && (
                 <button type="button" className="bp-ann-ok" aria-label="Confirm comment" onClick={confirmAnnotation}><Icon.Check size={13} /></button>
               )}
@@ -765,7 +793,7 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
                 <label className="bp-prop-row"><span>Font</span><input className="input sm" value={annEdits.fontFamily} onChange={(e) => setAnnEdits((p) => ({ ...p, fontFamily: e.target.value }))} /></label>
                 <label className="bp-prop-row"><span>Font size</span><input className="input sm mono" value={annEdits.fontSize} onChange={(e) => setAnnEdits((p) => ({ ...p, fontSize: e.target.value }))} /></label>
                 <div className="bp-ann-foot">
-                  <button type="button" className="btn sm ghost" onClick={() => { setInspecting(null); setPropsOpen(false); }}>Cancel</button>
+                  <button type="button" className="btn sm ghost" onClick={cancelAnnotation}>Cancel</button>
                   <button type="button" className="bp-ann-ok" aria-label="Confirm changes" onClick={confirmAnnotation}><Icon.Check size={13} /></button>
                 </div>
               </div>
