@@ -132,20 +132,23 @@ export function withSandboxSiteUrl(system: string, oldUrl: string, url: string) 
 }
 
 /**
- * How to build with Elementor in the box (both notes below): page bodies with Elementor's own MCP tools (lc-elementor-mcp),
- * the rest of the site (header, footer, menus) in the block theme - free Elementor has no header/footer (that is Pro).
+ * How to build in the box (both notes below): page bodies with Elementor's own MCP tools, the rest of the site (header,
+ * footer, menus, colours, fonts, buttons) with the Astra theme's own MCP tools. Both come from lc-wp-mcp.
  */
-export const ELEMENTOR_NOTE = " ELEMENTOR PAGES: you have Elementor's own tools (the elementor server: elementor-create-page, "
-  + "elementor-get-widget-schemas, elementor-build-composition, elementor-manage-elements, elementor-manage-global-variable, "
-  + "elementor-manage-classes, elementor-upload-media, elementor-publish-document, elementor-manage-revisions to undo ...). Use them for "
-  + "Elementor page layouts: create the page, read the widget schemas, build the composition, then set its template with "
-  + "elementor-update-page-settings {template: \"page-full-width\", hide_title: \"yes\"} (theme header and footer, content edge to "
-  + "edge, no title) and publish it - a draft page shows \"not found\" to visitors and in your browser. Those tools only change the "
-  + "page body: the HEADER, FOOTER and MENUS belong to the theme (Elementor's header/footer builder is Pro, not installed - do not "
-  + "suggest buying it). Change them as theme template parts: `lc-wp wp eval` with the header/footer block markup saved as the "
-  + "theme's template part (or POST http://127.0.0.1:8080/wp-json/wp/v2/template-parts/<theme>//header {content}, user lc with "
-  + "the appPassword in /state/box.json), and the site name with `lc-wp wp option update blogname`. Make the header and footer "
-  + "match the pages' colours and fonts.";
+export const SITE_TOOLS_NOTE = " DESIGN TOOLS: the theme is Astra, and you have two sets of the site's own tools. "
+  + "ELEMENTOR (the elementor server: elementor-create-page, elementor-get-widget-schemas, elementor-build-composition, "
+  + "elementor-manage-elements, elementor-manage-global-variable, elementor-manage-classes, elementor-upload-media, "
+  + "elementor-publish-document, elementor-manage-revisions to undo ...) builds PAGE BODIES: create the page, read the widget "
+  + "schemas, build the composition, set elementor-update-page-settings {template: \"elementor_header_footer\", hide_title: \"yes\"} "
+  + "(Astra's header and footer stay, the content goes edge to edge), then publish it - a draft page shows \"not found\" to "
+  + "visitors and in your browser. ASTRA (the astra server: astra-update-global-palette, astra-update-font-heading / -body, "
+  + "astra-update-global-buttons, astra-update-header-builder and -design, astra-update-footer-builder and -design, "
+  + "astra-update-site-title-logo, astra-update-container-layout, astra-update-post-meta for one page's own title and layout, "
+  + "with astra-get-* and astra-list-* to read first) does the REST OF THE SITE: colours, fonts, buttons, header, footer and menus "
+  + "placement. Set the palette and fonts first so pages and header/footer match, and check text contrast on dark backgrounds "
+  + "(the site title and menu take palette colours). Header/footer with Elementor is Elementor Pro (not installed): do not "
+  + "suggest buying it or Astra Pro. If the person wants a block theme instead (Twenty Twenty-Five), its pages use template "
+  + "\"page-full-width\" and its header/footer are template parts (`lc-wp wp eval`); the astra tools then stop answering.";
 
 /**
  * Added instead of WP_SANDBOX_NOTE while the chat's website is not made yet: the agent decides whether the request
@@ -155,9 +158,9 @@ export const NO_WEBSITE_YET_NOTE = "\n\nNO WEBSITE YET: this chat has no website
   + "(build, design, a page, a shop...), call livecraft_create_website with a short name (\"Coffee shop\") - it makes a fresh, empty "
   + "WordPress of its own in your sandbox in a few seconds and returns its address and setup. If the request is only a question, "
   + "just answer and make nothing. One website per chat. After making it, the site is on YOUR machine: folder /site, WP-CLI "
-  + "`lc-wp wp <command>`, SQLite, Livecrafts + ACF + Elementor active; never install WordPress, MySQL or a web server. Open it "
+  + "`lc-wp wp <command>`, SQLite, Livecrafts + ACF + Elementor active, theme Astra; never install WordPress, MySQL or a web server. Open it "
   + "in your browser (steel_browser_navigate) - the person watches your browser live - and use livecraft_show_in_workspace "
-  + "(view preview or browser) to put it on their screen. Build pages, themes and settings with the livecraft_* tools." + ELEMENTOR_NOTE;
+  + "(view preview or browser) to put it on their screen. Build pages, themes and settings with the livecraft_* tools." + SITE_TOOLS_NOTE;
 
 /** What the agent gets back from create_website: the website and its setup, read in one call to the box. */
 export async function websiteSummary(exec: (command: string, timeoutSec?: number) => Promise<ExecResult>, site: Site) {
@@ -175,7 +178,7 @@ export async function websiteSummary(exec: (command: string, timeoutSec?: number
 
 /** Added to the agent's instructions when its site is the WordPress in its own sandbox. */
 export const WP_SANDBOX_NOTE = "\n\nTHE SITE IS ON YOUR MACHINE: this site's WordPress is already installed and running inside your own sandbox "
-  + "(folder /site, port 8080, SQLite database, build mode on). Active plugins: Livecrafts, Advanced Custom Fields (ACF) and Elementor; "
+  + "(folder /site, port 8080, SQLite database, build mode on). Active plugins: Livecrafts, Advanced Custom Fields (ACF) and Elementor; theme: Astra; "
   + "add more with `lc-wp wp plugin install <slug> --activate`. Do NOT install or download WordPress, MySQL or a web server. "
   + "Its address is {SITE_URL} (the livecraft_* tools already use it). "
   + "Any other up.railway.app address earlier in this conversation was an earlier start of this sandbox and no longer answers: "
@@ -185,7 +188,7 @@ export const WP_SANDBOX_NOTE = "\n\nTHE SITE IS ON YOUR MACHINE: this site's Wor
   + "WP-CLI for this site: `lc-wp wp <command>`. Build pages, themes and settings with the livecraft_* tools (they keep the history); "
   + "use your shell for files, images, plugins and checks. This WordPress and your files are kept between messages and chats "
   + "(the sandbox is saved when you finish), so build on what is there. If the person wants a brand-new empty WordPress, "
-  + "tell them to start a New website chat." + ELEMENTOR_NOTE;
+  + "tell them to start a New website chat." + SITE_TOOLS_NOTE;
 
 // ---- choosing it for a chat ---------------------------------------------------------------------------------------
 

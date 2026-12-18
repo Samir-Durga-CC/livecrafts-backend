@@ -110,7 +110,7 @@ export async function websiteControl(d: WebsiteToolDeps & { wake?: (site: Site) 
 
 export function registerWebsiteTools(mcp: McpServer, d: WebsiteToolDeps & { wake?: (site: Site) => { ok: boolean; error?: string } }) {
   mcp.registerTool("create_website", {
-    description: "Make this chat's website: a fresh, empty WordPress of its own in your sandbox (a few seconds), with Livecrafts, ACF and Elementor active. "
+    description: "Make this chat's website: a fresh, empty WordPress of its own in your sandbox (a few seconds), with Livecrafts, ACF and Elementor active and the Astra theme. "
       + "Call it when the request needs a website and the chat has none; one per chat (a second call returns the same one). Do not call it for questions. "
       + "Returns its address, wp-admin address, versions, theme and plugins. Then open it in your browser and build.",
     inputSchema: { name: z.string().describe("A short name for the website, from what it is for, e.g. 'Coffee shop'.") },

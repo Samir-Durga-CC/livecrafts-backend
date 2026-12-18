@@ -59,7 +59,7 @@ function fakeDocker(dataDir: string): { exec: Exec; fake: Fake; fetchImpl: typeo
   const fetchImpl = (async (url: any) => {
     const u = String(url);
     if (u.endsWith("wp-cli.phar")) return new Response(Buffer.alloc(1_100_000, 1));
-    if (u.endsWith("sqlite-database-integration.latest-stable.zip") || u.startsWith("https://downloads.wordpress.org/plugin/")) { downloads.push(u); return new Response(Buffer.concat([Buffer.from("PK"), Buffer.alloc(20_000)])); }
+    if (u.endsWith("sqlite-database-integration.latest-stable.zip") || u.startsWith("https://downloads.wordpress.org/plugin/") || u.startsWith("https://downloads.wordpress.org/theme/")) { downloads.push(u); return new Response(Buffer.concat([Buffer.from("PK"), Buffer.alloc(20_000)])); }
     const port = Number(new URL(u).port);
     const up = [...fake.containers.values()].some((c) => c.running && c.port === port);
     return new Response("<form id=loginform>", { status: up ? 200 : 502 });
@@ -160,11 +160,13 @@ function fakeDocker(dataDir: string): { exec: Exec; fake: Fake; fetchImpl: typeo
   const read = (f: string) => fs.readFileSync(path.join(dir, f), "utf8");
   const docker = read("Dockerfile"), bake = read("bake.sh"), router = read("router.php"), lc = read("lc-wp"), cfg = read("wp-config-extra.php"), mu = read("lc-sandbox.php");
   { const { bakedPlugins } = await import("../src/wpbox/plugins.js"); const list = bakedPlugins();
-    assert.deepEqual(list.map((p) => p.slug), ["advanced-custom-fields", "elementor"]); assert.ok(list.every((p) => /^\d/.test(p.version) && p.url.endsWith(`${p.slug}.${p.version}.zip`)));
+    assert.deepEqual(list.map((p) => `${p.kind}:${p.slug}`), ["plugin:advanced-custom-fields", "plugin:elementor", "theme:astra"]); assert.ok(list.every((p) => /^\d/.test(p.version) && p.url.endsWith(`/${p.kind}/${p.slug}.${p.version}.zip`)));
+    assert.deepEqual(list.map((p) => p.file), ["advanced-custom-fields.zip", "elementor.zip", "astra.theme.zip"]);
     assert.ok(docker.includes("COPY extra-plugins/ /tmp/extra-plugins/") && docker.includes("plugins.txt /opt/lc/")); 
     const bake = fs.readFileSync(path.resolve("docker/wpbox/bake.sh"), "utf8");
     assert.ok(bake.includes("/opt/lc/plugins.txt") && bake.includes("plugin activate $SLUGS") && bake.includes("plugin is-active")); }
-  ok("ACF and Elementor are baked in from plugins.txt (pinned versions), activated, and the build fails if one is not active");
+    assert.ok(bake.includes('$1 != "theme"') && bake.includes('theme activate "$THEME"'));
+  ok("ACF and Elementor (plugins) and Astra (theme) are baked in from plugins.txt (pinned versions), activated, and the build fails if one is not active");
   { const lcwp = fs.readFileSync(path.resolve("docker/wpbox/lc-wp"), "utf8"); assert.ok(lcwp.includes("--skip-themes --skip-plugins=elementor,advanced-custom-fields eval") && !lcwp.includes("application-password create")); }
   ok("a box's logins are made in one wp-cli start without loading plugins (fast even with Elementor)");
   assert.ok(/^FROM wordpress:php/m.test(docker) && docker.includes("COPY wp-cli.phar") && !/curl|wget/.test(docker.replace(/^#.*$/gm, ""))); ok("the image downloads nothing itself (the host does, the build network cannot always do TLS)");

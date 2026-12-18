@@ -12,8 +12,8 @@ RUN chmod 755 /usr/local/bin/wp
 COPY plugin/ /tmp/livecrafts/
 COPY lc-sandbox.php wp-config-extra.php router.php bake.sh plugins.txt /opt/lc/
 COPY lc-wp /usr/local/bin/lc-wp
-COPY lc-elementor-mcp /usr/local/bin/lc-elementor-mcp
-RUN chmod 755 /usr/local/bin/lc-wp /usr/local/bin/lc-elementor-mcp /opt/lc/bake.sh && bash /opt/lc/bake.sh && rm -rf /tmp/sqlite.zip /tmp/livecrafts /tmp/extra-plugins
+COPY lc-wp-mcp /usr/local/bin/lc-wp-mcp
+RUN chmod 755 /usr/local/bin/lc-wp /usr/local/bin/lc-wp-mcp /opt/lc/bake.sh && bash /opt/lc/bake.sh && rm -rf /tmp/sqlite.zip /tmp/livecrafts /tmp/extra-plugins
 
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/lc-wp"]

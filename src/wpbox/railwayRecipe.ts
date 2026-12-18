@@ -6,8 +6,8 @@ import { bakedPlugins } from "./plugins.js";
 
 /**
  * The Railway sandbox image WITH WordPress: the shell image (php, wp-cli, OpenCode, Playwright MCP) plus a ready WordPress
- * (core + SQLite + the Livecrafts plugin + ACF and Elementor, docker/wpbox/plugins.txt) baked at /opt/site-template, exactly like the local Docker image in
- * docker/wpbox/. The scripts are the same files (lc-wp, lc-elementor-mcp, router.php, lc-sandbox.php, wp-config-extra.php, bake.sh), so a
+ * (core + SQLite + the Livecrafts plugin + ACF, Elementor and the Astra theme, docker/wpbox/plugins.txt) baked at /opt/site-template, exactly like the local Docker image in
+ * docker/wpbox/. The scripts are the same files (lc-wp, lc-wp-mcp, router.php, lc-sandbox.php, wp-config-extra.php, bake.sh), so a
  * local box and a sandbox cannot drift apart.
  *
  * The recipe is a list of shell steps run once in a plain sandbox; its disk is saved as a checkpoint named after a hash
@@ -18,14 +18,14 @@ export const WP_CORE_VERSION = "7.1.4";
 export const WP_SITE_PORT = 8080;
 /** Where Claude Code lives in the box (baked into the image). */
 export const CLAUDE_CODE_DIR = "/opt/cc";
-/** Elementor's MCP tools for the agent in the box (docker/wpbox/lc-elementor-mcp, a stdio MCP server). */
-export const ELEMENTOR_MCP_BIN = "/usr/local/bin/lc-elementor-mcp";
+/** The box WordPress's MCP tools for the agent (docker/wpbox/lc-wp-mcp, a stdio MCP server): `lc-wp-mcp elementor` / `astra`. */
+export const WP_MCP_BIN = "/usr/local/bin/lc-wp-mcp";
 export const SQLITE_PLUGIN_URL = "https://downloads.wordpress.org/plugin/sqlite-database-integration.latest-stable.zip";
 
 const DOCKER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../docker/wpbox");
 const SCRIPTS: { file: string; dest: string; mode: string }[] = [
   { file: "lc-wp", dest: "/usr/local/bin/lc-wp", mode: "755" },
-  { file: "lc-elementor-mcp", dest: ELEMENTOR_MCP_BIN, mode: "755" },
+  { file: "lc-wp-mcp", dest: WP_MCP_BIN, mode: "755" },
   { file: "bake.sh", dest: "/opt/lc/bake.sh", mode: "755" },
   { file: "router.php", dest: "/opt/lc/router.php", mode: "644" },
   { file: "lc-sandbox.php", dest: "/opt/lc/lc-sandbox.php", mode: "644" },
@@ -61,8 +61,8 @@ export function wordpressTemplate(plugin: PluginRelease): TemplateRecipe {
       `wp core download --allow-root --path=/usr/src/wordpress --version=${WP_CORE_VERSION}`,
       `curl -fsSL -o /tmp/sqlite.zip ${SQLITE_PLUGIN_URL}`,
       `curl -fsSL -o /tmp/lc-plugin.zip ${plugin.downloadUrl} # livecrafts ${plugin.version}`,
-      // ACF, Elementor... (plugins.txt, versions pinned): one step each, so a new version is a new image.
-      ...bakedPlugins().map((p) => `mkdir -p /tmp/extra-plugins && curl -fsSL -o /tmp/extra-plugins/${p.slug}.zip ${p.url}`),
+      // ACF, Elementor, the Astra theme... (plugins.txt, versions pinned): one step each, so a new version is a new image.
+      ...bakedPlugins().map((p) => `mkdir -p /tmp/extra-plugins && curl -fsSL -o /tmp/extra-plugins/${p.file} ${p.url}`),
       "rm -rf /tmp/lcpl && mkdir -p /tmp/lcpl && php -r '$z = new ZipArchive; if ($z->open(\"/tmp/lc-plugin.zip\") !== true) exit(1); $z->extractTo(\"/tmp/lcpl\");' "
         + "&& if [ -d /tmp/lcpl/livecrafts ]; then mv /tmp/lcpl/livecrafts /tmp/livecrafts; else mv /tmp/lcpl /tmp/livecrafts; fi && test -f /tmp/livecrafts/livecrafts.php",
       // Installs WordPress at /site (its run-time path), fails the build if the plugin does not load on SQLite, keeps it as the template.

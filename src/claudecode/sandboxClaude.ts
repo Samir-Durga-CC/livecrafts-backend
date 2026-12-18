@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { CLAUDE_CODE_DIR, ELEMENTOR_MCP_BIN } from "../wpbox/railwayRecipe.js";
+import { CLAUDE_CODE_DIR, WP_MCP_BIN } from "../wpbox/railwayRecipe.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,8 +52,10 @@ export function claudeMcpConfig(o: { publicUrl: string; siteId: string; jobId: s
     mcpServers: {
       livecraft: { type: "http", url: `${pub}/mcp/${o.siteId}?jobId=${encodeURIComponent(o.jobId)}`, headers: { "X-Livecrafts-Sandbox": o.pass } },
       steel: { type: "stdio", command: SANDBOX_PATHS.playwrightMcp, args: ["--cdp-endpoint", `${ws}/sandbox/cdp?token=${o.pass}`, "--isolated", "--viewport-size", "1280x800"] },
-      // Elementor's own page-building tools on the box's WordPress (lists its tools even before the website is made).
-      elementor: { type: "stdio", command: ELEMENTOR_MCP_BIN, args: [] },
+      // The box WordPress's own tools: Elementor (page bodies) and the Astra theme (header, footer, colours, fonts).
+      // Listed even before the website is made (lc-wp-mcp).
+      elementor: { type: "stdio", command: WP_MCP_BIN, args: ["elementor"] },
+      astra: { type: "stdio", command: WP_MCP_BIN, args: ["astra"] },
     },
   };
 }

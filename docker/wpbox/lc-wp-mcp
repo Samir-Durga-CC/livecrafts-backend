@@ -1,22 +1,46 @@
 #!/usr/bin/env php
 <?php
 /**
- * lc-elementor-mcp: Elementor's MCP tools for the agent in a website box (stdio MCP server, one JSON-RPC message a line).
+ * lc-wp-mcp: the MCP tools of this box's WordPress for the agent (stdio MCP server, one JSON-RPC message a line).
  *
- * WordPress's own MCP server (/wp-json/mcp/mcp-adapter-default-server: Elementor's 33 tools plus discover/execute for
- * other abilities) is HTTP, needs this box's login, and only answers once the website is made. An agent connects to its
- * MCP servers when it starts, which can be before the website exists (a New website chat makes it with create_website).
- * So this bridge answers `tools/list` from the list saved when the image was baked (/opt/lc/elementor-tools.json), and
- * only reaches WordPress on `tools/call`, with the login from /state/box.json.
+ *   elementor  Elementor's page-building tools on WordPress's own MCP server (/wp-json/mcp/mcp-adapter-default-server:
+ *              Elementor's 33 tools plus discover/execute for other abilities)
+ *   astra      the Astra theme's own MCP server (/wp-json/astra/v1/mcp, Astra 4.13+: fonts, palette, buttons, header and
+ *              footer builder, page layout ...)
  *
- *   lc-elementor-mcp              the stdio server (what the agent runs)
- *   lc-elementor-mcp --dump-tools prints the live tool list as JSON (bake.sh saves it); LC_MCP_USER / LC_MCP_PASS /
- *                                 LC_MCP_URL override the login and address (LC_BOX_JSON / LC_MCP_TOOLS: other files, for tests)
+ * Both are HTTP, need this box's login, and only answer once the website is made. An agent connects to its MCP servers
+ * when it starts, which can be before the website exists (a New website chat makes it with create_website). So this
+ * bridge answers `tools/list` from the list saved when the image was baked (/opt/lc/<server>-tools.json), and only
+ * reaches WordPress on `tools/call`, with the login from /state/box.json.
+ *
+ *   lc-wp-mcp <server>              the stdio server (what the agent runs)
+ *   lc-wp-mcp <server> --dump-tools prints the live tool list as JSON (bake.sh saves it). LC_MCP_USER / LC_MCP_PASS
+ *                                   override the login, LC_MCP_BASE the site's address, LC_MCP_URL the whole endpoint;
+ *                                   LC_BOX_JSON / LC_MCP_TOOLS other files (tests)
  */
 
 const PROTOCOL = '2025-06-18';
-$URL = getenv('LC_MCP_URL') ?: 'http://127.0.0.1:8080/wp-json/mcp/mcp-adapter-default-server';
-$CACHE = getenv('LC_MCP_TOOLS') ?: '/opt/lc/elementor-tools.json';
+const SERVERS = [
+	'elementor' => [
+		'path' => '/wp-json/mcp/mcp-adapter-default-server',
+		// A site made before Elementor's MCP was switched on in the image.
+		'enable' => 'wp --path=/site --skip-themes --skip-plugins option update elementor_mcp_enabled 1',
+		'instructions' => "Elementor's own tools for this box's WordPress: build and edit Elementor pages (page bodies). "
+			. 'Header, footer, menus, colours and fonts belong to the theme (the astra tools), not here.',
+	],
+	'astra' => [
+		'path' => '/wp-json/astra/v1/mcp',
+		'enable' => 'wp --path=/site astra abilities enable --with-mcp',
+		'instructions' => "The Astra theme's own tools for this box's WordPress: site-wide colours (global palette), fonts, buttons, "
+			. 'container width, header and footer (builder layout and design), site title and logo, blog and page layouts, '
+			. 'and per-page settings (title, container). Works while Astra is the active theme.',
+	],
+];
+$NAME = $argv[1] ?? '';
+if (!isset(SERVERS[$NAME])) { fwrite(STDERR, "usage: lc-wp-mcp elementor|astra [--dump-tools]\n"); exit(2); }
+$SERVER = SERVERS[$NAME];
+$URL = getenv('LC_MCP_URL') ?: (getenv('LC_MCP_BASE') ?: 'http://127.0.0.1:8080') . $SERVER['path'];
+$CACHE = getenv('LC_MCP_TOOLS') ?: "/opt/lc/$NAME-tools.json";
 $BOX = getenv('LC_BOX_JSON') ?: '/state/box.json';
 $session = null;
 
@@ -56,20 +80,23 @@ function ensure_session() {
 	if ($session) return true;
 	if (!login()) return 'The website is not made yet (no WordPress in this box so far): call create_website first, then use this tool.';
 	[$st, $res, $sid] = wp_post(['jsonrpc' => '2.0', 'id' => 'init', 'method' => 'initialize',
-		'params' => ['protocolVersion' => PROTOCOL, 'capabilities' => new stdClass(), 'clientInfo' => ['name' => 'lc-elementor-mcp', 'version' => '1']]], null);
+		'params' => ['protocolVersion' => PROTOCOL, 'capabilities' => new stdClass(), 'clientInfo' => ['name' => 'lc-wp-mcp', 'version' => '1']]], null);
 	if ($st <= 0) return 'WordPress is not answering on port 8080 in this box: call the website tool with action restart, then try again.';
+	if ($st === 404 && $GLOBALS['NAME'] === 'astra' && enable_server_mcp()) return ensure_session();  // its MCP was off: on, then again
+	if ($st === 404 && $GLOBALS['NAME'] === 'astra') return 'Astra MCP is not answering: Astra is not the active theme (lc-wp wp theme activate astra), or its MCP is off (lc-wp wp astra abilities enable --with-mcp).';
 	if ($st >= 400 || !$sid) return "WordPress's MCP server refused the connection (HTTP $st): " . substr(json_encode($res), 0, 300);
 	wp_post(['jsonrpc' => '2.0', 'method' => 'notifications/initialized'], $sid);
 	$session = $sid;
 	return true;
 }
 
-/** Elementor's MCP is off on a site made before it was switched on in the image: switch it on (once). */
-function enable_elementor_mcp() {
+/** The server's MCP is off on a site made before it was switched on in the image: switch it on (once). */
+function enable_server_mcp() {
+	global $SERVER;
 	static $done = false;
 	if ($done) return false;
 	$done = true;
-	exec('wp --path=/site --skip-themes --skip-plugins option update elementor_mcp_enabled 1 2>&1', $out, $code);
+	exec($SERVER['enable'] . ' 2>&1', $out, $code);
 	return $code === 0;
 }
 
@@ -83,7 +110,7 @@ function call_tool(array $params, int $retry = 0) {
 		$session = null;  // WordPress dropped the session (restart, expiry): start a new one
 		return call_tool($params, $retry + 1);
 	}
-	if ($retry < 1 && $err && preg_match('/not found|unknown tool/i', (string) ($err['message'] ?? '')) && enable_elementor_mcp()) {
+	if ($retry < 1 && $err && preg_match('/not found|unknown tool/i', (string) ($err['message'] ?? '')) && enable_server_mcp()) {
 		$session = null;
 		return call_tool($params, $retry + 1);
 	}
@@ -106,7 +133,7 @@ function cached_tools() {
 	return live_tools() ?? ['tools' => []];
 }
 
-if (($argv[1] ?? '') === '--dump-tools') {
+if (($argv[2] ?? '') === '--dump-tools') {
 	$t = live_tools();
 	if (!$t || empty($t['tools'])) { fwrite(STDERR, "no tools from $URL\n"); exit(1); }
 	echo json_encode($t), "\n";
@@ -124,9 +151,7 @@ while (($line = fgets(STDIN)) !== false) {
 	switch ($msg['method']) {
 		case 'initialize':
 			reply($id, ['protocolVersion' => $msg['params']['protocolVersion'] ?? PROTOCOL, 'capabilities' => ['tools' => ['listChanged' => false]],
-				'serverInfo' => ['name' => 'elementor', 'version' => '1'],
-				'instructions' => "Elementor's own tools for this box's WordPress: build and edit Elementor pages (page bodies). "
-					. 'Header, footer and menus are not here (Elementor Pro): change those in the theme (see your instructions).']);
+				'serverInfo' => ['name' => $NAME, 'version' => '1'], 'instructions' => $SERVER['instructions']]);
 			break;
 		case 'ping': reply($id, new stdClass()); break;
 		case 'tools/list': reply($id, ['tools' => cached_tools()['tools']]); break;

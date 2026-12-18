@@ -4,7 +4,7 @@ import { createOpencodeClient, type Config } from "@opencode-ai/sdk/v2/client";
 import { RUN_AS_LC, SANDBOX_PATHS, SHELL_TEMPLATE, shQuote, type ExecResult, type ShellSandbox, type ShellSandboxProvider, type TemplateRecipe } from "../shellSandbox/index.js";
 import type { OpenCodeHost, StartOpenCodeHost } from "./engine.js";
 import { MCP_NAME, type OpenCodeModel } from "./config.js";
-import { ELEMENTOR_MCP_BIN } from "../wpbox/railwayRecipe.js";
+import { WP_MCP_BIN } from "../wpbox/railwayRecipe.js";
 
 /**
  * OpenCode as a real coding agent: one Railway sandbox (its own Linux machine) per chat request, OpenCode's server
@@ -19,7 +19,7 @@ import { ELEMENTOR_MCP_BIN } from "../wpbox/railwayRecipe.js";
 
 export const SANDBOX_OC_PORT = 4096;
 
-/** wordpress: the box has a WordPress of its own (src/wpbox/): Elementor's MCP tools come along. */
+/** wordpress: the box has a WordPress of its own (src/wpbox/): its Elementor and Astra MCP tools come along. */
 export function sandboxOpenCodeConfig(o: { model: OpenCodeModel; publicUrl: string; siteId: string; jobId: string; pass: string; wordpress?: boolean }): Config {
   const pub = o.publicUrl.replace(/\/+$/, "");
   const ws = pub.replace(/^http/, "ws");
@@ -39,11 +39,14 @@ export function sandboxOpenCodeConfig(o: { model: OpenCodeModel; publicUrl: stri
     mcp: {
       [MCP_NAME]: { type: "remote", url: `${pub}/mcp/${o.siteId}?jobId=${encodeURIComponent(o.jobId)}`, headers: { "X-Livecrafts-Sandbox": o.pass }, oauth: false, enabled: true },
       steel: { type: "local", command: [SANDBOX_PATHS.playwrightMcp, "--cdp-endpoint", `${ws}/sandbox/cdp?token=${o.pass}`, "--isolated", "--viewport-size", "1280x800"], enabled: true, timeout: 30_000 },
-      ...(o.wordpress ? { elementor: { type: "local", command: [ELEMENTOR_MCP_BIN], enabled: true, timeout: 180_000 } } : {}),
+      ...(o.wordpress ? {
+        elementor: { type: "local", command: [WP_MCP_BIN, "elementor"], enabled: true, timeout: 180_000 },
+        astra: { type: "local", command: [WP_MCP_BIN, "astra"], enabled: true, timeout: 60_000 },
+      } : {}),
     },
     // Its own machine, thrown away afterwards: OpenCode's tools need no second yes. Livecraft's tools still pass the
     // backend gate (approvals for changes to the customer's site).
-    permission: { edit: "allow", bash: "allow", webfetch: "allow", task: "allow", external_directory: "deny", doom_loop: "deny", [`${MCP_NAME}_*`]: "allow", "steel_*": "allow", "elementor_*": "allow" },
+    permission: { edit: "allow", bash: "allow", webfetch: "allow", task: "allow", external_directory: "deny", doom_loop: "deny", [`${MCP_NAME}_*`]: "allow", "steel_*": "allow", "elementor_*": "allow", "astra_*": "allow" },
   } as Config;
 }
 

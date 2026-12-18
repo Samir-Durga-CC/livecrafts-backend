@@ -31,7 +31,7 @@ console.log("\n1) the image recipe");
   const all = t.instructions.join("\n");
   assert.deepEqual(t.instructions.slice(0, SHELL_TEMPLATE.instructions.length), SHELL_TEMPLATE.instructions); ok("starts with every step of the shell image (OpenCode, PHP, wp-cli, Playwright MCP)");
   assert.notEqual(templateKey(t), templateKey(SHELL_TEMPLATE)); ok("is its own image (its own checkpoint name)");
-  for (const [file, dest] of [["lc-wp", "/usr/local/bin/lc-wp"], ["lc-elementor-mcp", "/usr/local/bin/lc-elementor-mcp"], ["bake.sh", "/opt/lc/bake.sh"], ["router.php", "/opt/lc/router.php"], ["lc-sandbox.php", "/opt/lc/lc-sandbox.php"], ["wp-config-extra.php", "/opt/lc/wp-config-extra.php"], ["plugins.txt", "/opt/lc/plugins.txt"]]) {
+  for (const [file, dest] of [["lc-wp", "/usr/local/bin/lc-wp"], ["lc-wp-mcp", "/usr/local/bin/lc-wp-mcp"], ["bake.sh", "/opt/lc/bake.sh"], ["router.php", "/opt/lc/router.php"], ["lc-sandbox.php", "/opt/lc/lc-sandbox.php"], ["wp-config-extra.php", "/opt/lc/wp-config-extra.php"], ["plugins.txt", "/opt/lc/plugins.txt"]]) {
     const step = t.instructions.find((i) => i.includes(`> ${dest}`));
     assert.ok(step, `${file} has a step`);
     const b64 = /echo (\S+) \| base64 -d/.exec(step!)![1];

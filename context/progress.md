@@ -525,3 +525,23 @@ when no Chrome/Edge is installed — say so if that happens.
 - Not verified: the Railway image (new recipe = new image, ~3 min: run `POST /wpbox/railway/image` before the first
   chat), a real Claude Code / OpenCode chat using the tools. Sites saved from the old image restore the old disk (no
   bridge, no template): they have no elementor tools until made again.
+
+### 2026-12-18 — Astra theme + its MCP in the website boxes
+- Boxes start with the Astra theme (4.14.5, pinned: `theme astra 4.14.5` in `docker/wpbox/plugins.txt`; `bakedPlugins()`
+  has `kind`/`file`, themes download from `/theme/` as `<slug>.theme.zip`). Classic theme: Elementor's own template
+  `elementor_header_footer` keeps Astra's header and footer (the block-theme `page-full-width` template stays for
+  Twenty Twenty-Five, made before Astra is activated).
+- Astra 4.13+ has its own free MCP server (`/wp-json/astra/v1/mcp`, 74 typed tools: palette, fonts, buttons, container,
+  header/footer builder and design, site title/logo, per-page meta ...). The bake runs `wp astra abilities enable
+  --with-mcp` (needs WordPress's MCP Adapter, which Elementor brings) and fails if it is not on.
+- Bridge renamed `lc-elementor-mcp` → `docker/wpbox/lc-wp-mcp <elementor|astra>`; tool lists saved at
+  `/opt/lc/<server>-tools.json` (bake fails without `elementor-build-composition` / `astra-update-header-builder`).
+  Astra answering 404: switches its MCP on once, else says Astra is not the active theme.
+- Agents: Claude Code and OpenCode in WordPress boxes get servers `elementor` and `astra`. `SITE_TOOLS_NOTE` (replaces
+  ELEMENTOR_NOTE): palette and fonts first with astra-*, page bodies with elementor-* (template elementor_header_footer,
+  hide_title, publish), header/footer with astra-*, check contrast, never suggest Elementor Pro or Astra Pro.
+- Verified: local image built (Astra active, MCP on, 36 + 74 tools saved); a full site through the two bridges in the
+  box in 10 calls / 1.7 s (palette, heading font, header and footer colours, title, Elementor hero, page meta), rendered
+  with Astra's header/footer around a full-width hero. `test/wp-mcp.ts` (21), wpbox 34, wpbox-railway 66,
+  claude-sandbox 41, opencode 25, shell-sandbox 37, website-pool 39, smoke 61, both typechecks.
+- Not verified: the Railway image build (rebuilds on first use, ~3-4 min), a real agent chat with these tools.

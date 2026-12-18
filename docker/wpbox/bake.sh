@@ -18,7 +18,9 @@ $WP core install --url=http://localhost --title="My WordPress Site" --admin_user
 $WP plugin delete akismet hello >/dev/null 2>&1 || true
 $WP plugin activate livecrafts
 # The baked plugins (plugins.txt): unpacked from /tmp/extra-plugins/<slug>.zip and activated, so a box starts with them.
-SLUGS="$(grep -v '^#' /opt/lc/plugins.txt | awk 'NF {print $1}')"
+# "theme <slug> <version>" lines are the theme (/tmp/extra-plugins/<slug>.theme.zip), activated further down.
+SLUGS="$(grep -v '^#' /opt/lc/plugins.txt | awk 'NF && $1 != "theme" {print $1}')"
+THEME="$(grep -v '^#' /opt/lc/plugins.txt | awk '$1 == "theme" {print $2}' | head -1)"
 for slug in $SLUGS; do
   php -r '$z = new ZipArchive; if ($z->open($argv[1]) !== true) exit(1); $z->extractTo("/site/wp-content/plugins/");' "/tmp/extra-plugins/$slug.zip"
 done
@@ -41,20 +43,36 @@ $WP eval '$t = get_stylesheet();
   if (is_wp_error($id)) { fwrite(STDERR, $id->get_error_message() . "\n"); exit(1); }
   wp_set_object_terms($id, $t, "wp_theme");
   if (!isset(wp_get_theme()->get_page_templates(null, "page")["page-full-width"])) { fwrite(STDERR, "page-full-width is not a page template\n"); exit(1); }'
-# Save Elementor's MCP tool list in the image (lc-elementor-mcp answers tools/list from it before a box's WordPress runs):
-# serve the site for a moment, read the list with a throwaway login, then remove the login.
+# The theme (plugins.txt): Astra. A classic theme, so Elementor's own "full width" template keeps its header and footer.
+# Its MCP (Astra 4.13+, free: fonts, palette, buttons, header and footer builder ...) needs WordPress's MCP Adapter,
+# which Elementor brings.
+if [ -n "$THEME" ]; then
+  php -r '$z = new ZipArchive; if ($z->open($argv[1]) !== true) exit(1); $z->extractTo("/site/wp-content/themes/");' "/tmp/extra-plugins/$THEME.theme.zip"
+  $WP theme activate "$THEME"
+  [ "$($WP theme list --status=active --field=name)" = "$THEME" ] || { echo "baked theme $THEME is not active" >&2; exit 1; }
+  if [ "$THEME" = astra ]; then
+    $WP astra abilities enable --with-mcp
+    $WP astra abilities status | grep -q -E 'MCP Server[[:space:]]+enabled[[:space:]]+yes' || { echo "Astra's MCP is not on" >&2; $WP astra abilities status >&2; exit 1; }
+  fi
+fi
+# Save the MCP tool lists in the image (lc-wp-mcp answers tools/list from them before a box's WordPress runs): serve the
+# site for a moment, read each list with a throwaway login, then remove the login.
 php -S 127.0.0.1:8098 -t /site /opt/lc/router.php >/tmp/bake-php.log 2>&1 &
 PHP_PID=$!
 php -r 'for ($i = 0; $i < 100; $i++) { if (@file_get_contents("http://127.0.0.1:8098/wp-login.php") !== false) exit(0); usleep(100000); } exit(1);'
 APP="$($WP eval 'list($p, $item) = WP_Application_Passwords::create_new_application_password(get_user_by("login", "lc")->ID, array("name" => "bake")); echo $item["uuid"], " ", $p;')"
-LC_MCP_USER=lc LC_MCP_PASS="${APP#* }" LC_MCP_URL=http://127.0.0.1:8098/wp-json/mcp/mcp-adapter-default-server \
-  php /usr/local/bin/lc-elementor-mcp --dump-tools > /opt/lc/elementor-tools.json || { kill $PHP_PID; cat /tmp/bake-php.log >&2; exit 1; }
+dump() {  # dump <server> <must-have tool>
+  LC_MCP_USER=lc LC_MCP_PASS="${APP#* }" LC_MCP_BASE=http://127.0.0.1:8098 php /usr/local/bin/lc-wp-mcp "$1" --dump-tools > "/opt/lc/$1-tools.json" \
+    || { kill $PHP_PID; cat /tmp/bake-php.log >&2; echo "no $1 MCP tools" >&2; exit 1; }
+  php -r '$t = json_decode(file_get_contents($argv[1]), true)["tools"] ?? []; $n = array_column($t, "name");
+    if (!in_array($argv[2], $n, true)) { fwrite(STDERR, "$argv[2] missing from $argv[1]\n"); exit(1); }
+    echo basename($argv[1]), ": ", count($n), " tools\n";' "/opt/lc/$1-tools.json" "$2" || { kill $PHP_PID; exit 1; }
+  chmod 644 "/opt/lc/$1-tools.json"
+}
+dump elementor elementor-build-composition
+[ "$THEME" = astra ] && dump astra astra-update-header-builder
 kill $PHP_PID
 $WP user application-password delete lc "${APP%% *}"
-php -r '$t = json_decode(file_get_contents("/opt/lc/elementor-tools.json"), true)["tools"] ?? []; $n = array_column($t, "name");
-  if (!in_array("elementor-build-composition", $n, true)) { fwrite(STDERR, "Elementor MCP tools missing from the saved list\n"); exit(1); }
-  echo "elementor mcp tools: ", count($n), "\n";'
-chmod 644 /opt/lc/elementor-tools.json
 # Fail the build if the plugin does not run on SQLite here.
 for slug in $SLUGS; do $WP plugin is-active "$slug" || { echo "baked plugin $slug is not active" >&2; exit 1; }; done
 $WP eval 'if (!function_exists("livecrafts_install")) { fwrite(STDERR, "livecrafts not loaded\n"); exit(1); } echo "baked: WP ", get_bloginfo("version"), " + livecrafts ", (defined("LIVECRAFTS_VERSION") ? LIVECRAFTS_VERSION : "?"), "\n";'

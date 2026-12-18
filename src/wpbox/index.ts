@@ -128,8 +128,8 @@ export class WpBoxes {
         fs.copyFileSync(sqlite, path.join(ctx, "sqlite.zip"));
         fs.mkdirSync(path.join(ctx, "extra-plugins"), { recursive: true });
         for (const p of bakedPlugins()) {
-          const zip = await this.cached(`${p.slug}.${p.version}.zip`, p.url, (b) => b.length > 10_000 && b[0] === 0x50 && b[1] === 0x4b);
-          fs.copyFileSync(zip, path.join(ctx, "extra-plugins", `${p.slug}.zip`));
+          const zip = await this.cached(`${p.kind === "theme" ? "theme-" : ""}${p.slug}.${p.version}.zip`, p.url, (b) => b.length > 10_000 && b[0] === 0x50 && b[1] === 0x4b);
+          fs.copyFileSync(zip, path.join(ctx, "extra-plugins", p.file));
         }
         const r = await this.exec("docker", ["build", "-q", "-t", tag, ctx], { timeoutMs: 600_000 });
         if (r.code !== 0) throw new WpBoxError(`Building the box image failed: ${(r.stderr || r.stdout).slice(-600)}`);

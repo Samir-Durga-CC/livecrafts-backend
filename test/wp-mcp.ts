@@ -1,5 +1,5 @@
 /**
- * lc-elementor-mcp (docker/wpbox): the stdio bridge that gives the agent in a website box Elementor's MCP tools.
+ * lc-wp-mcp (docker/wpbox): the stdio bridge that gives the agent in a website box Elementor's and Astra's MCP tools.
  * Runs the real PHP script against a fake WordPress MCP server. Skips itself when PHP is not installed.
  */
 import fs from "node:fs";
@@ -11,14 +11,14 @@ import readline from "node:readline";
 import assert from "node:assert/strict";
 
 const ok = (m: string) => console.log(`  ok - ${m}`);
-const SCRIPT = path.resolve("docker/wpbox/lc-elementor-mcp");
+const SCRIPT = path.resolve("docker/wpbox/lc-wp-mcp");
 
 if (spawnSync("php", ["-v"]).status !== 0) {
-  console.log("elementor-mcp: SKIPPED (no php on this machine)");
+  console.log("wp-mcp: SKIPPED (no php on this machine)");
   process.exit(0);
 }
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lc-elmcp-"));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lc-wpmcp-"));
 const toolsFile = path.join(dir, "tools.json");
 const boxFile = path.join(dir, "box.json");
 fs.writeFileSync(toolsFile, JSON.stringify({ tools: [{ name: "elementor-create-page", inputSchema: { type: "object" } }, { name: "elementor-build-composition", inputSchema: { type: "object" } }] }));
@@ -32,6 +32,7 @@ const server = http.createServer((req, res) => {
   req.on("data", (c) => (body += c));
   req.on("end", () => {
     const msg = JSON.parse(body);
+    if (req.url?.startsWith("/wp-json/astra/")) { res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ code: "rest_no_route" })); return; }
     const sid = req.headers["mcp-session-id"] as string | undefined;
     seen.push({ auth: req.headers.authorization, session: sid, protocol: req.headers["mcp-protocol-version"] as string, method: msg.method });
     if (req.headers.authorization !== `Basic ${Buffer.from("lc:APP PASS").toString("base64")}`) { res.writeHead(401).end("{}"); return; }
@@ -54,8 +55,8 @@ await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
 const url = `http://127.0.0.1:${(server.address() as any).port}/wp-json/mcp/mcp-adapter-default-server`;
 
 /** The bridge as an agent runs it: JSON-RPC lines on stdin/stdout. */
-function bridge(env: Record<string, string>) {
-  const p = spawn("php", [SCRIPT], { env: { ...process.env, LC_MCP_TOOLS: toolsFile, LC_BOX_JSON: boxFile, ...env } });
+function bridge(env: Record<string, string>, server = "elementor") {
+  const p = spawn("php", [SCRIPT, server], { env: { ...process.env, LC_MCP_TOOLS: toolsFile, LC_BOX_JSON: boxFile, ...env } });
   const lines = readline.createInterface({ input: p.stdout });
   const waiting: ((v: any) => void)[] = [];
   lines.on("line", (l) => waiting.shift()?.(JSON.parse(l)));
@@ -68,7 +69,7 @@ function bridge(env: Record<string, string>) {
 }
 const text = (r: any) => r.result.content.map((c: any) => c.text).join("");
 
-console.log("\nelementor-mcp: the bridge");
+console.log("\nwp-mcp: the bridge");
 {
   // 1) Before the website exists: the tools are listed, a call explains what to do. WordPress is not contacted.
   fs.rmSync(boxFile, { force: true });
@@ -109,27 +110,47 @@ console.log("\nelementor-mcp: the bridge");
   await b.close();
 }
 {
-  // 4) The wiring: both agents in a website box get the bridge; a box without WordPress does not.
+  // 4) Which server: the name picks the endpoint and the saved list; Astra not answering gets its own message.
+  const usage = spawnSync("php", [SCRIPT]);
+  assert.equal(usage.status, 2); assert.match(String(usage.stderr), /usage: lc-wp-mcp elementor\|astra/); ok("needs a server name (elementor or astra)");
+  const port = (server.address() as any).port;
+  const b = bridge({ LC_MCP_BASE: `http://127.0.0.1:${port}` }, "astra");
+  const init = await b.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} });
+  assert.equal(init.result.serverInfo.name, "astra"); assert.match(init.result.instructions, /palette[\s\S]*header and footer/); ok("astra introduces itself with what it does");
+  const before = seen.length;
+  const r = await b.rpc("tools/call", { name: "astra-get-global-palette", arguments: {} });
+  assert.equal(r.result.isError, true); assert.match(text(r), /Astra is not the active theme[\s\S]*astra abilities enable/); ok("Astra not answering (another theme, or its MCP off): says how to fix it");
+  assert.ok(seen.length === before); ok("asked Astra's own endpoint (/wp-json/astra/v1/mcp), not WordPress's default server");
+  await b.close();
+}
+{
+  // 5) The wiring: both agents in a website box get both servers; a box without WordPress gets neither.
   const { claudeMcpConfig } = await import("../src/claudecode/sandboxClaude.js");
   const { sandboxOpenCodeConfig } = await import("../src/opencode/sandboxHost.js");
-  const { ELEMENTOR_MCP_BIN, wordpressTemplate } = await import("../src/wpbox/railwayRecipe.js");
-  const { ELEMENTOR_NOTE, WP_SANDBOX_NOTE, NO_WEBSITE_YET_NOTE } = await import("../src/wpbox/sandboxSite.js");
-  assert.equal((claudeMcpConfig({ publicUrl: "https://lc.test", siteId: "s", jobId: "j", pass: "P" }).mcpServers as any).elementor.command, ELEMENTOR_MCP_BIN); ok("Claude Code in a website box gets the elementor server");
+  const { WP_MCP_BIN, wordpressTemplate } = await import("../src/wpbox/railwayRecipe.js");
+  const { SITE_TOOLS_NOTE, WP_SANDBOX_NOTE, NO_WEBSITE_YET_NOTE } = await import("../src/wpbox/sandboxSite.js");
+  const cc = claudeMcpConfig({ publicUrl: "https://lc.test", siteId: "s", jobId: "j", pass: "P" }).mcpServers as any;
+  assert.deepEqual([cc.elementor.command, cc.elementor.args, cc.astra.args], [WP_MCP_BIN, ["elementor"], ["astra"]]); ok("Claude Code in a website box gets the elementor and astra servers");
   const model = { providerID: "openai", modelID: "gpt-5.5" };
   const withWp = sandboxOpenCodeConfig({ model, publicUrl: "https://lc.test", siteId: "s", jobId: "j", pass: "P", wordpress: true }) as any;
   const noWp = sandboxOpenCodeConfig({ model, publicUrl: "https://lc.test", siteId: "s", jobId: "j", pass: "P" }) as any;
-  assert.deepEqual(withWp.mcp.elementor.command, [ELEMENTOR_MCP_BIN]); assert.equal(withWp.permission["elementor_*"], "allow"); assert.equal(noWp.mcp.elementor, undefined);
-  ok("OpenCode gets it only in a box with WordPress (a plain shell image has no bridge)");
+  assert.deepEqual([withWp.mcp.elementor.command, withWp.mcp.astra.command], [[WP_MCP_BIN, "elementor"], [WP_MCP_BIN, "astra"]]);
+  assert.equal(withWp.permission["elementor_*"], "allow"); assert.equal(withWp.permission["astra_*"], "allow"); assert.equal(noWp.mcp.elementor, undefined); assert.equal(noWp.mcp.astra, undefined);
+  ok("OpenCode gets them only in a box with WordPress (a plain shell image has no bridge)");
   const recipe = wordpressTemplate({ version: "1.5.1", downloadUrl: "https://example.test/lc.zip" }).instructions;
-  const put = recipe.findIndex((i) => i.includes(`> ${ELEMENTOR_MCP_BIN}`)), bake = recipe.indexOf("bash /opt/lc/bake.sh");
-  assert.ok(put >= 0 && put < bake); ok("the Railway image installs the bridge before the bake (which saves the tool list with it)");
+  const put = recipe.findIndex((i) => i.includes(`> ${WP_MCP_BIN}`)), bake = recipe.indexOf("bash /opt/lc/bake.sh");
+  assert.ok(put >= 0 && put < bake); ok("the Railway image installs the bridge before the bake (which saves the tool lists with it)");
+  assert.ok(recipe.some((i) => /curl -fsSL -o \/tmp\/extra-plugins\/astra\.theme\.zip https:\/\/downloads\.wordpress\.org\/theme\/astra\.\d/.test(i))); ok("the Railway image downloads the pinned Astra theme");
   const bakeSh = fs.readFileSync("docker/wpbox/bake.sh", "utf8");
-  assert.match(bakeSh, /option update elementor_mcp_enabled 1/); assert.match(bakeSh, /page-full-width/); assert.match(bakeSh, /--dump-tools > \/opt\/lc\/elementor-tools\.json/);
-  ok("the bake switches Elementor's MCP on, adds the full-width page template and saves the tool list");
-  assert.ok(WP_SANDBOX_NOTE.includes(ELEMENTOR_NOTE) && NO_WEBSITE_YET_NOTE.includes(ELEMENTOR_NOTE)); assert.match(ELEMENTOR_NOTE, /page-full-width[\s\S]*HEADER, FOOTER/);
-  ok("the agent is told: pages with Elementor's tools, header/footer/menus in the theme");
+  assert.match(bakeSh, /option update elementor_mcp_enabled 1/); assert.match(bakeSh, /page-full-width/);
+  assert.match(bakeSh, /theme activate "\$THEME"/); assert.match(bakeSh, /astra abilities enable --with-mcp/);
+  assert.match(bakeSh, /dump elementor elementor-build-composition/); assert.match(bakeSh, /dump astra astra-update-header-builder/);
+  ok("the bake: Elementor's MCP on, Astra active with its MCP on, both tool lists saved (the build fails without them)");
+  assert.ok(WP_SANDBOX_NOTE.includes(SITE_TOOLS_NOTE) && NO_WEBSITE_YET_NOTE.includes(SITE_TOOLS_NOTE));
+  assert.match(SITE_TOOLS_NOTE, /elementor_header_footer[\s\S]*astra-update-global-palette[\s\S]*header-builder/);
+  ok("the agent is told: page bodies with Elementor's tools, colours/fonts/header/footer with Astra's");
 }
 
 server.close();
 fs.rmSync(dir, { recursive: true, force: true });
-console.log("elementor-mcp: all passed");
+console.log("wp-mcp: all passed");
