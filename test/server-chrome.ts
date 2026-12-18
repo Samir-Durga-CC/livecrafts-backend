@@ -17,7 +17,7 @@ const { JobRunner } = await import("../src/jobs.js");
 const { createApp } = await import("../src/server.js");
 const { signSandboxPass } = await import("../src/opencode/sandboxAuth.js");
 const { watchSandboxBrowser } = await import("../src/opencode/cdpRelay.js");
-const { serverChromeEndpoint, stopServerChrome } = await import("../src/serverChrome.js");
+const { serverChromeEndpoint, stopServerChrome, serverChromePid } = await import("../src/serverChrome.js");
 const { screenshotPage, closeBrowser } = await import("../src/browser.js");
 const sites = new JsonStore<any>(path.join(tmp, "sites"));
 const jobs = new JsonStore<any>(path.join(tmp, "jobs"));
@@ -63,6 +63,19 @@ try {
   assert.ok(again.screenshotId);
   assert.notEqual(await serverChromeEndpoint(), ws1);
   ok("after Chrome stops, the next use starts it again");
+
+  // 5. Chrome's main process is killed (as the out-of-memory killer does): its page processes go with it.
+  const { execFileSync } = await import("node:child_process");
+  const group = () => { try { return execFileSync("ps", ["-o", "pid=", "-g", String(pid)], { encoding: "utf8" }).trim().split(/\s+/).filter(Boolean); } catch { return []; } };
+  const pid = serverChromePid()!;
+  assert.ok(group().length > 1, "Chrome runs page processes in its own group");
+  process.kill(pid, "SIGKILL");
+  for (let i = 0; i < 30 && group().length; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(group(), [], "no Chrome process is left behind");
+  await closeBrowser();
+  const third = await screenshotPage(base, { url: base + "/health" });
+  assert.ok(third.screenshotId);
+  ok("when Chrome is killed, none of its processes stay behind and the next use starts a new one");
 } finally {
   await closeBrowser().catch(() => {});
   stopServerChrome();

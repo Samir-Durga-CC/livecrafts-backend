@@ -44,11 +44,13 @@ async function start(): Promise<string> {
     "about:blank",
   ];
   const t0 = Date.now();
-  const proc = spawn(executable(), args, { stdio: ["ignore", "ignore", "pipe"] });
+  // Its own process group: when the main process dies (out of memory, a crash), its page processes are killed with
+  // it instead of staying behind and holding the memory the next Chrome needs.
+  const proc = spawn(executable(), args, { stdio: ["ignore", "ignore", "pipe"], detached: true });
   child = proc;
   const ws = await new Promise<string>((resolve, reject) => {
     let err = "";
-    const timer = setTimeout(() => { proc.kill("SIGKILL"); reject(new Error(`Chrome did not start within 30s. ${err.slice(-300)}`)); }, 30_000);
+    const timer = setTimeout(() => { killGroup(proc, "SIGKILL"); reject(new Error(`Chrome did not start within 30s. ${err.slice(-300)}`)); }, 30_000);
     proc.stderr!.on("data", (d) => {
       err += String(d);
       const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
@@ -59,6 +61,7 @@ async function start(): Promise<string> {
   proc.stderr!.removeAllListeners("data");
   proc.stderr!.resume();
   proc.once("exit", (code, signal) => {
+    killGroup(proc, "SIGKILL");
     if (child === proc) { child = null; starting = null; }
     fs.rmSync(profile, { recursive: true, force: true });
     log("warn", "the server's Chrome stopped; the next browser use starts it again", { code, signal });
@@ -67,14 +70,24 @@ async function start(): Promise<string> {
   return ws;
 }
 
+/** Signal Chrome and every process it started (they share its process group). */
+function killGroup(proc: ChildProcess, sig: NodeJS.Signals) {
+  try { if (proc.pid) process.kill(-proc.pid, sig); } catch { try { proc.kill(sig); } catch { /* gone */ } }
+}
+
 /** The browser-level DevTools address of the server's Chrome (started on first use). */
 export function serverChromeEndpoint(): Promise<string> {
   if (!starting) starting = start().catch((e) => { starting = null; child = null; throw e; });
   return starting;
 }
 
+/** The running Chrome's process id (tests). */
+export const serverChromePid = () => child?.pid;
+
 export function stopServerChrome() {
   const c = child; child = null; starting = null;
-  c?.kill("SIGTERM");
+  if (!c) return;
+  killGroup(c, "SIGTERM");
+  setTimeout(() => killGroup(c, "SIGKILL"), 3000).unref();
 }
-process.once("exit", () => child?.kill("SIGKILL"));
+process.once("exit", () => { if (child) killGroup(child, "SIGKILL"); });
