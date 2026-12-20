@@ -35,14 +35,14 @@ export function HostingerMigration({ siteId, close }: { siteId:string; close:()=
       <p className="muted small">Railway site {siteId}</p>
       {plan && <p>Destination <strong>{plan.domain}</strong></p>}
       {running && !error && <p role="status">{plan?.phase ?? "Checking destination"}…</p>}
-      {plan?.phase==="idle" && <p>Prepare a private copy with pending changes applied. The Railway site stays unchanged. Only a fresh Hostinger WordPress installation is supported.</p>}
+      {plan?.phase==="idle" && <p>Prepare a private copy with pending changes applied. The Railway site stays unchanged. {plan.domain.includes("/")?"After approval, Hostinger will install WordPress in a new project folder. Existing folders are protected.":"Only a fresh Hostinger WordPress installation is supported."}</p>}
       {plan?.phase==="expired" && <p>The package expired. Prepare a new copy to review.</p>}
       {plan?.phase==="ready" && <>
         <p>{plan.changes} pending change groups included. Select the public homepage. All published pages, themes, plugins and uploads in the package will be transferred.</p>
         <fieldset style={{maxHeight:180,overflow:"auto"}}><legend>Homepage</legend>
           {plan.pages?.map(p=><label className="check" key={p.id}><input type="radio" name="homepage" checked={home===p.id} onChange={()=>setHome(p.id)}/>{p.title || "Untitled"} (#{p.id})</label>)}
         </fieldset>
-        <p className="banner small">Approval replaces starter content and installs executable theme and plugin code. Only approve a trusted clone. Hostinger admin credentials stay in place. Backup runs before import.</p>
+        <p className="banner small">{plan.domain.includes("/")?"Approval creates a new WordPress install and database in this project.":"Approval replaces starter content."} Only approve trusted themes and plugin code. Backup runs before import.</p>
         <p className="small">Expires at {new Date(plan.until!).toLocaleTimeString()}</p>
         <label>Type {plan.domain} to confirm<input className="input" value={domain} onChange={e=>setDomain(e.target.value)} autoComplete="off"/></label>
         <label>Deployment approval code<input type="password" className="input" autoComplete="off" value={code} onChange={e=>setCode(e.target.value)}/></label>

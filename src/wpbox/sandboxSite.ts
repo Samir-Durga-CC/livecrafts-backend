@@ -151,7 +151,7 @@ export const SITE_TOOLS_NOTE = " One independent website per chat. For two indep
   + "(the site title and menu take palette colours). Header/footer with Elementor is Elementor Pro (not installed): do not "
   + "suggest buying it or Astra Pro. If the person wants a block theme instead (Twenty Twenty-Five), its pages use template "
   + "\"page-full-width\" and its header/footer are template parts (`lc-wp wp eval`); the astra tools then stop answering. "
-  + "For a Hostinger migration, finish the sandbox build and direct the owner to the chat menu > Deploy to Hostinger. "
+  + "Only when asked to deploy to Hostinger, finish edits, call hostinger_prepare once and follow hostinger_status. Show the exact destination and direct the owner to the chat menu > Deploy to Hostinger for approval. "
   + "Only that owner workflow can approve a transfer. Never ask for an approval code in chat or claim a sandbox publish migrated the site.";
 
 /**

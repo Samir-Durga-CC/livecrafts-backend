@@ -607,3 +607,8 @@ when no Chrome/Edge is installed — say so if that happens.
 - Chat menu > Deploy to Hostinger. Owner/root only, one configured fresh target, package expires after 15 minutes, explicit homepage/domain and server-side approval code. See docs/hostinger-migration.md for setup, recovery and exclusions.
 - Backend and web typecheck, web build (chunk warning), PHP parsing, test/hostinger-migration.ts and test/hostinger-install.sh passed. Bash fixture simulates WP-CLI, happy path and rollback after a mismatched homepage.
 - Still needs a real disposable Railway to Hostinger rehearsal. No local Docker daemon, no configured SSH destination or approval code. Verify WP-CLI, SQLite export, deployment, rollback, Elementor CSS and media on real infrastructure before production use.
+
+## 2026-12-20 - agent Hostinger pipeline
+- 3ed21d6 confirmed on Railway backend. Follow-up adds owner sandbox tools hostinger_prepare/status, exact project path confirmation and non-overwriting subfolder provisioning after approval. Example project-in-progress.com/wp-remote-connection-by-sam in docs/hostinger-migration.md.
+- Pipeline only per Samir. No live clone, new folder, install or import requested. SSH and owner approval settings still need configuration before first use.
+- Typecheck and offline migration guards, simulated install and rollback passed. Live installation untested.

@@ -7,11 +7,21 @@ home=$3
 source_url=$4
 checksum=$5
 version=$6
+project=${7:-}
 root="$HOME/domains/$domain/public_html"
 work="$HOME/.livecrafts/$run"
 url="https://$domain"
+if [[ -n "$project" ]]; then
+  [[ "$project" =~ ^[a-z0-9][a-z0-9-]{1,62}$ ]]
+  root="$root/$project"
+  url="$url/$project"
+elif [[ "$domain" = project-in-progress.com ]]; then
+  exit 1
+fi
 cd "$root"
 test "$(pwd -P)" = "$root"
+test -f wp-config.php && test ! -L wp-config.php || exit 1
+test -f wp-load.php && test ! -L wp-load.php || exit 1
 exec 9>"$HOME/.livecrafts/$domain.lock"
 flock -n 9
 safe_wp() { wp --skip-themes --skip-plugins "$@"; }

@@ -28,16 +28,20 @@ CURL
 printf '#!/bin/bash\nexit 0\n' > "$HOME/bin/flock"
 chmod +x "$HOME/bin/"*
 for test in success failure; do
-  dir="$HOME/domains/$test.example/public_html"
+  parent="$HOME/domains/project-in-progress.com/public_html"
+  project="wp-remote-connection-by-sam-$test"
+  dir="$parent/$project"
   work="$HOME/.livecrafts/$test"
   mkdir -p "$dir/wp-content" "$work"
+  echo original > "$parent/wp-config.php"
+  touch "$dir/wp-load.php"
   echo old > "$dir/wp-content/content"
   echo config > "$dir/wp-config.php"
   echo package > "$work/package.zip"
   hash=$(sha256sum "$work/package.zip" | cut -d' ' -f1)
   export RENDERED=19
   if [ "$test" = failure ]; then export RENDERED=190; fi
-  if bash "$installer" "$test.example" "$test" 19 https://source.example/site_123 "$hash" 7.0; then
+  if bash "$installer" project-in-progress.com "$test" 19 https://source.example/site_123 "$hash" 7.0 "$project"; then
     test "$test" = success
     grep -q new "$dir/wp-content/content"
   else
@@ -46,5 +50,8 @@ for test in success failure; do
     grep -q backup "$dir/db-result"
   fi
   test ! -e "$dir/.maintenance"
+  grep -q original "$parent/wp-config.php"
+  test ! -e "$parent/.maintenance"
+  if bash "$installer" project-in-progress.com "$test" 19 https://source.example/site_123 "$hash" 7.0 ""; then exit 1; fi
 done
 echo "Simulated install and rollback passed."

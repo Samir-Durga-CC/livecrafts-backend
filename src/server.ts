@@ -1281,6 +1281,30 @@ window.addEventListener('message',function(e){
         // A sandbox chat's agent can hand its browser page to the person (a sign-in, a captcha, a code) and wait.
         if (mcpJobId && req.headers["x-livecrafts-sandbox"]) { // (the pass was checked above: this chat's own)
           // The agent makes its own website when the request needs one (wpbox/agentTools.ts).
+          if (isOwner && (jobRole === "owner" || (!mcpJob?.accountId && config.apiToken))) {
+            for (const action of ["prepare","status"] as const) {
+              mcp.registerTool("hostinger_"+action, {
+                description: action==="prepare"
+                  ? "Only when the owner asks to deploy this clone to Hostinger. Prepare a package for owner review. Never publishes. Stop edits and check hostinger_status."
+                  : "Check this chat's Hostinger migration progress. Only the owner can approve from the chat menu.",
+                inputSchema:{},
+              }, async () => {
+                const name="hostinger_"+action;
+                runner.recordMcpToolStart(mcpJobId,name,{});
+                try {
+                  const plan=await migration(ms,action,{},()=>wakeSandboxSite(ms,sites,"Hostinger migration"),true);
+                  const error="error" in plan ? plan.error : undefined;
+                  const result={destination:plan.domain,phase:plan.phase,error,expires:"until" in plan ? plan.until : undefined};
+                  runner.recordMcpToolEnd(mcpJobId,name,{},result,!error,error);
+                  return {content:[{type:"text" as const,text:JSON.stringify(result)}],isError:!!error};
+                } catch(e) {
+                  const error=(e as Error).message;
+                  runner.recordMcpToolEnd(mcpJobId,name,{},{error},false,error);
+                  return {content:[{type:"text" as const,text:error}],isError:true};
+                }
+              });
+            }
+          }
           registerWebsiteTools(mcp, { siteId: ms.id, sites, wake: (st) => wakeSandboxSite(st, sites, "the agent"), record: { start: (t, i) => runner.recordMcpToolStart(mcpJobId, t, i), end: (t, i, v, ok, err) => runner.recordMcpToolEnd(mcpJobId, t, i, v, ok, err) } });
           const gone = new AbortController(); // the agent stopped (Stop, a crash): the wait ends with it
           res.on("close", () => gone.abort());
