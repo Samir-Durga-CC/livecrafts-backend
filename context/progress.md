@@ -612,3 +612,8 @@ when no Chrome/Edge is installed — say so if that happens.
 - 3ed21d6 confirmed on Railway backend. Follow-up adds owner sandbox tools hostinger_prepare/status, exact project path confirmation and non-overwriting subfolder provisioning after approval. Example project-in-progress.com/wp-remote-connection-by-sam in docs/hostinger-migration.md.
 - Pipeline only per Samir. No live clone, new folder, install or import requested. SSH and owner approval settings still need configuration before first use.
 - Typecheck and offline migration guards, simulated install and rollback passed. Live installation untested.
+
+## 2026-12-20 · Workspace frontend
+- Updated New session and WordPress onboarding, sign-in, shared sidebar, breadcrumbs, Websites reports, Tasks, Support, Library and Admin. Existing active editor, browser, chat history and Automation views retain their workflows.
+- Traffic uses temporary per-site date,visits CSV imports. No visitor analytics API. Support requests are support-labelled board tasks with start disabled. History covers available job changes and plugin actions.
+- Web typecheck, Vite build and Chrome fixture previews passed. Tested CSV imports, invalid dates, board/list, support request payload and 390px layouts. Live accounts, WordPress and Jira not tested or deployed. Vite warns about the main bundle size.

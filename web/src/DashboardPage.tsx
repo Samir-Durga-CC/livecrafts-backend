@@ -14,6 +14,7 @@ import { navigate } from "./router";
 import { isRun, type JobSummary, type Site } from "./types";
 import { runHref } from "./router";
 import { useChecks, type Check } from "./siteChecks";
+import { SiteReport, Activity, type Traffic } from "./SiteReport";
 import { ago } from "./util";
 
 /* ---------------------------------------------------------------------------------------------------------------
@@ -43,6 +44,10 @@ export default function DashboardPage() {
   const live = useChecks(sites);
   const [filter, setFilter] = useState<Filter>("all");
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards"));
+  const [reportId, inspect] = useState("");
+  const [traffic, setTraffic] = useState<Record<string, Traffic>>({});
+  const inspected = sites.find(s=>s.id===reportId);
+  const reportProps = (id:string)=>({inspect:()=>inspect(id), visits:traffic[id]?.at(-1)?.visits});
   const [q, setQ] = useState("");
   const [thumbV, setThumbV] = useState<Record<string, number>>({});
   useTick(jobs.some(busy));
@@ -125,6 +130,7 @@ export default function DashboardPage() {
   );
   const refreshThumb = (id: string) => { void siteThumbUrl(id, true).then(() => setThumbV((v) => ({ ...v, [id]: (v[id] ?? 0) + 1 }))); };
 
+  if(inspected) return <AppShell active="dashboard"><SiteReport key={reportId} site={inspected} jobs={bySite.get(reportId)??[]} check={live.get(reportId)} refresh={live.recheck} back={()=>inspect("")} traffic={traffic[reportId]??[]} update={rows=>setTraffic(prev=>({...prev,[reportId]:rows}))}/></AppShell>;
   return (
     <AppShell active="dashboard">
       <div className="page route-enter dash">
@@ -166,7 +172,7 @@ export default function DashboardPage() {
                     { value: "working", label: `Working ${counts.working}` },
                     ...(counts.down ? [{ value: "down", label: `Offline ${counts.down}` }] : []),
                   ]} />
-                {sites.length > 5 && <input className="input sites-search" type="search" placeholder="Find a website" aria-label="Find a website" value={q} onChange={(e) => setQ(e.target.value)} />}
+                {<input className="input sites-search" type="search" placeholder="Find a website" aria-label="Find a website" value={q} onChange={(e) => setQ(e.target.value)} />}
                 <span className="grow" />
                 <Tip content="Check every site's connection and speed again">
                   <button type="button" className="icon-btn" aria-label="Check every site again" onClick={live.recheck}><Lu.RefreshCw size={15} /></button>
@@ -176,21 +182,22 @@ export default function DashboardPage() {
               </div>
               {view === "cards" ? (
                 <div className="site-cards">
-                  {shown.map((s) => <SiteCard key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
+                  {shown.map((s) => <SiteCard {...reportProps(s.id)} key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
                 </div>
               ) : (
                 <table className="sites-table">
                   <thead>
-                    <tr><th scope="col">Website</th><th scope="col">Connection</th><th scope="col">Phone speed</th><th scope="col">Agent</th><th scope="col">Last activity</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+                    <tr><th scope="col">Website</th><th scope="col">Connection</th><th scope="col">Phone speed</th><th scope="col">Daily visits</th><th scope="col">Agent</th><th scope="col">Last activity</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
                   </thead>
                   <tbody>
-                    {shown.map((s) => <SiteRow key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
+                    {shown.map((s) => <SiteRow {...reportProps(s.id)} key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
                   </tbody>
                 </table>
               )}
               {!shown.length && <p className="sites-none">No website matches. <button type="button" className="link" onClick={() => { setFilter("all"); setQ(""); }}>Show all</button></p>}
             </section>
 
+            <Activity jobs={jobs.filter(j=>siteName(j.siteId)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,6)} />
             <aside className={cx("attention", needs.length === 0 && "calm")} aria-labelledby="att-title">
               <h2 id="att-title" className="att-title">{needs.length ? <Lu.CircleAlert size={16} /> : <Lu.CircleCheck size={16} />}Needs your attention{needs.length > 0 && <span className="att-count num">{needs.length}</span>}</h2>
               {needs.length === 0 ? (
@@ -291,54 +298,56 @@ function SiteMenu({ site, open, onRefreshThumb }: { site: Site; open: string; on
   );
 }
 
-type SiteState = { site: Site; check?: Check; list: JobSummary[]; asking?: JobSummary; working: JobSummary[]; paused?: JobSummary; down: boolean; flagged: boolean; v: number; onRefreshThumb: () => void };
+type SiteState = { inspect:()=>void; visits?:number; site: Site; check?: Check; list: JobSummary[]; asking?: JobSummary; working: JobSummary[]; paused?: JobSummary; down: boolean; flagged: boolean; v: number; onRefreshThumb: () => void };
 
 /** One website as a card: its picture, whether it answers, how fast it is on a phone, and what the agent is doing. */
-function SiteCard({ site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
+function SiteCard({ inspect, visits, site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
   const shell = useShell();
   const open = `/?site=${encodeURIComponent(site.id)}`;
   const last = list[0];
   const st = check?.status;
   return (
-    <article className={cx("site-card", down && "down", asking && "ask")}>
-      <a href={open} className="site-card-pic" aria-label={`Open ${site.name}`} tabIndex={-1}>
+    <article onClick={e=>{if(!(e.target as Element).closest("a,button,[role=menuitem],[role=menu]"))inspect()}} className={cx("site-card", down && "down", asking && "ask")}>
+      <button type="button" onClick={inspect} className="site-card-pic" aria-label={`View ${site.name} report`}>
         <SiteThumb site={site} v={v} down={down} />
         <span className={cx("site-chip", !check ? "wait" : down ? "bad" : "ok")}>
           {!check ? <><span className="spin" aria-hidden="true" />Checking</> : down ? <><span className="net-dot" aria-hidden="true" />Can’t reach</> : <><span className="net-dot" aria-hidden="true" />Online{st?.ms ? <span className="num"> · {st.ms} ms</span> : null}</>}
         </span>
-      </a>
+      </button>
       <div className="site-card-body">
         <div className="site-card-head">
-          <a href={open} className="site-card-name"><b>{site.name}</b><small className="mono">{host(site.url)}</small></a>
+          <button onClick={inspect} className="site-card-name"><b>{site.name}</b><small>{host(site.url)}</small></button>
           <SiteMenu site={site} open={open} onRefreshThumb={onRefreshThumb} />
         </div>
         <dl className="site-facts">
           <div><dt>Phone speed</dt><dd><Speed check={check} /></dd></div>
+          <div><dt>Daily visits</dt><dd title="Latest imported day">{visits?.toLocaleString()??"—"}</dd></div>
           <div><dt>Plugin</dt><dd>{!check ? <Skeleton className="cell-skel" /> : st?.plugin ? <span className="mono">{st.plugin}</span> : <span className="cell-muted">–</span>}</dd></div>
         </dl>
         <div className="site-card-agent"><AgentCell asking={asking} working={working} paused={paused} /></div>
+        <button className="btn report-link" onClick={inspect}>Health, traffic & history →</button>
         <div className="site-card-foot">
           {last ? <a href={sessionHref(last, open)} className="cell-link" title={shell.titleOf(last)}><Lu.Clock size={13} /><span className="num">{ago(last.updatedAt)}</span><span className="site-card-last">{shell.titleOf(last)}</span></a>
             : <span className="cell-muted">No chats yet</span>}
-          <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm", asking && "primary")}>{asking ? "Review" : "Open"}</a>
+          <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm", asking && "primary")}>{asking ? "Review" : "Open site"}</a>
         </div>
       </div>
     </article>
   );
 }
 
-function SiteRow({ site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
+function SiteRow({ inspect, visits, site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
   const shell = useShell();
   const open = `/?site=${encodeURIComponent(site.id)}`;
   const last = list[0];
   const st = check?.status;
   return (
-    <tr className={cx("site-row", down && "down")}>
+    <tr onClick={e=>{if(!(e.target as Element).closest("a,button,[role=menuitem],[role=menu]"))inspect()}} className={cx("site-row", down && "down")}>
       <td data-label="Website">
-        <a href={open} className="site-name">
+        <button onClick={inspect} className="site-name">
           <SiteThumb site={site} v={v} down={down} small />
           <span className="site-id"><b>{site.name}</b><small className="mono">{host(site.url)}</small></span>
-        </a>
+        </button>
       </td>
       <td data-label="Connection">
         {!check ? <span className="cell-muted"><span className="spin" aria-hidden="true" />Checking</span>
@@ -349,6 +358,7 @@ function SiteRow({ site, check, list, asking, working, paused, down, v, onRefres
             </span>}
       </td>
       <td data-label="Phone speed"><Speed check={check} /></td>
+      <td data-label="Daily visits"><button className="link" onClick={inspect}>{visits?.toLocaleString()??"View report"}</button></td>
       <td data-label="Agent"><AgentCell asking={asking} working={working} paused={paused} /></td>
       <td data-label="Last activity">
         {last ? <a href={sessionHref(last, open)} className="cell-link" title={shell.titleOf(last)}><span className="num">{ago(last.updatedAt)}</span><small className="cell-sub">{shell.titleOf(last)}</small></a>

@@ -77,6 +77,9 @@ export function SectionUsageTab({ siteId, sites, onPick }: { siteId: string; sit
               <StatTile label={site ? "First added" : "Counting since"} value={data.totals.since ? new Date(data.totals.since).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "–"} />
             </div>
 
+            {top?.count ? <section className="most-used"><h2>Most used sections</h2>
+              {[...data.sections].filter(s=>s.count).sort((a,b)=>b.count-a.count).slice(0,5).map(s=><div key={s.id}><span>{s.name}</span><div><i style={{width:s.count/max*100+"%"}}/></div><b>{s.count}</b></div>)}
+            </section>:null}
             <div className="tb-bar">
               <Segmented size="sm" aria-label="Show" value={filter} onValueChange={setFilter}
                 items={[{ value: "all", label: `All (${counts.all})` }, { value: "used", label: `Used (${counts.used})` }, { value: "unused", label: `Not used yet (${counts.all - counts.used})` }]} />

@@ -21,7 +21,7 @@ const BIG = /^(hero|footer|header|contact_form|pricing|slider|blog_grid|testimon
 interface Rendered { html: string; css: string[]; custom?: string; error?: string }
 
 /** A whole little document for the frame: the stylesheets, then the component, and nothing else. */
-const docFor = (r: Rendered, width: number) => `<!doctype html><html><head><meta charset="utf-8">
+export const docFor = (r: Rendered, width: number) => `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=${width}, initial-scale=1">
 ${r.css.map((href) => `<link rel="stylesheet" href="${href.replace(/"/g, "&quot;")}">`).join("")}
 <style>${r.custom ?? ""}
@@ -73,6 +73,9 @@ export function ComponentsGallery({ siteId, site }: { siteId: string; site?: Sit
   const asked = useRef<Set<string>>(new Set());
   // how wide a card is decides how far a desktop page is shrunk to fit it
   const box = useRef<HTMLDivElement>(null);
+  const [query,search]=useState("");
+  const [category,filter]=useState("");
+  const [focus,preview]=useState("");
   const [room, setRoom] = useState(1200);
   useEffect(() => {
     const el = box.current;
@@ -106,6 +109,11 @@ export function ComponentsGallery({ siteId, site }: { siteId: string; site?: Sit
     for (const t of rows) render(t.id, variant[t.id] ?? (t.variants ?? [])[0] ?? "");
   }, [rows, variant, report, render]);
 
+  const group=(t:TemplateRow)=>t.id.split(/[-_]/)[0];
+  const categories=[...new Set(rows.map(group))];
+  const matches=rows.filter(t=>(!category||category===group(t))&&(t.title+" "+t.id).toLowerCase().includes(query.trim().toLowerCase()));
+  const columns=focus?1:room>860?3:room>540?2:1;
+  const tileWidth=(room-(columns-1)*16)/columns;
   const snippet = (t: TemplateRow, v: string) => {
     const attrs = v ? ` variant="${v}"` : "";
     return t.list ? `[${t.shortcode}${attrs} heading="…"]\n  [ai_item …]\n[/${t.shortcode}]` : `[${t.shortcode}${attrs} heading="…"]`;
@@ -114,6 +122,7 @@ export function ComponentsGallery({ siteId, site }: { siteId: string; site?: Sit
   return (
     <div className="cmp-gallery" ref={box}>
       <div className="tb-bar">
+        <input type="search" placeholder="Search components…" aria-label="Search components" value={query} onChange={e=>{search(e.target.value);preview("")}}/>
         <Segmented<Width> size="sm" aria-label="Screen size" value={width} onValueChange={setWidth}
           items={[{ value: "desktop", label: "Desktop" }, { value: "tablet", label: "Tablet" }, { value: "mobile", label: "Phone" }]} />
         <span className="grow" />
@@ -124,24 +133,27 @@ export function ComponentsGallery({ siteId, site }: { siteId: string; site?: Sit
 
       {report?.active && (
         <>
-          <p className="tpl-lead">
+          <details className="preview-help"><summary>About these previews</summary><p className="tpl-lead">
             Every section the assistant can build, each one on its own with sample content — rendered by{" "}
             <b>{site?.name ?? "this site"}</b>, so these are your fonts and colours.
             {rows.some((t) => (t.variants ?? []).length > 0) ? "" : " (Update the Livecrafts plugin to see each template's layouts.)"}
-          </p>
+          </p></details>
 
-          <div className="cmp-grid">
-            {rows.map((t) => {
+          <div className="issue-tabs categories">{["",...categories].map(c=><button key={c} aria-pressed={category===c} onClick={()=>{filter(c);preview("")}}>{c||"All components"}</button>)}</div>
+          {!matches.length&&<p>No matching components.</p>}
+          <div className="cmp-grid" style={{display:"grid",gap:16,gridTemplateColumns:"repeat("+columns+",minmax(0,1fr))"}}>
+            {matches.filter(t=>!focus||focus===t.id).map((t) => {
               const variants = t.variants ?? [];
               const current = variant[t.id] ?? variants[0] ?? "";
               const key = `${t.id}:${current}`;
               const r = shown[key];
               const tall = BIG.test(t.id);
+              const frameHeight=focus?(tall?620:300):Math.round(tileWidth*.56);
               return (
                 <section key={t.id} className="cmp-card">
                   <header className="cmp-card-head">
                     <div>
-                      <h2>{(t.title || t.id).replace(/\s*\(.*\)$/, "")}</h2>
+                      <button className="link" onClick={()=>preview(focus?"":t.id)}>{focus?"← All components":"Preview"}</button><h2>{(t.title || t.id).replace(/\s*\(.*\)$/, "")}</h2>
                       <code>[{t.shortcode}]</code>
                     </div>
                     <span className="grow" />
@@ -163,7 +175,7 @@ export function ComponentsGallery({ siteId, site }: { siteId: string; site?: Sit
                       <p className="cmp-say">Or just ask: <i>“add a {(t.title || t.id).replace(/\s*\(.*\)$/, "").toLowerCase()} section{current ? `, ${current} layout` : ""}”</i></p>
                     </div>
                   ) : (
-                    <div className="cmp-frame-wrap" style={{ height: tall ? 620 : 300 }}>
+                    <div className="cmp-frame-wrap" style={{ height: frameHeight }}>
                       {!r && <p className="cmp-wait">Rendering…</p>}
                       {r?.error && <p className="cmp-wait bad">{r.error}</p>}
                       {r && !r.error && (
@@ -173,7 +185,7 @@ export function ComponentsGallery({ siteId, site }: { siteId: string; site?: Sit
                           className="cmp-frame"
                           sandbox="allow-same-origin"
                           srcDoc={docFor(r, WIDTHS[width])}
-                          style={{ width: WIDTHS[width], height: (tall ? 620 : 300) / scaleFor(width, room), transform: `scale(${scaleFor(width, room)})` }}
+                          style={{ width: WIDTHS[width], height: frameHeight / scaleFor(width, tileWidth), transform: `scale(${scaleFor(width, tileWidth)})` }}
                         />
                       )}
                     </div>

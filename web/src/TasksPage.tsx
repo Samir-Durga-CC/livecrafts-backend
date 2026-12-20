@@ -5,13 +5,13 @@ import type { BoardTask, BoardView, TaskStatus } from "./types";
 import { AppShell } from "./components/shell/AppShell";
 import { SignIn } from "./components/SignIn";
 import { JiraDialog } from "./components/JiraDialog";
-import { Checkbox, DateTimeRangePicker, EmptyState, MiniMeter, Num, PageHeader, Segmented, Skeleton, StatTile, Switch, Tip, reduceMotion, toast, usePoll } from "./components/ui";
+import { Checkbox, DateTimeRangePicker, EmptyState, Num, PageHeader, Segmented, Skeleton, StatTile, Switch, Tip, reduceMotion, toast, usePoll } from "./components/ui";
 import { BoardColumns, ProgressMap } from "./tasks/views";
 import { TaskSheet } from "./tasks/TaskSheet";
 import { JiraImportDialog, NewTaskDialog } from "./tasks/NewTaskDialog";
 import { COLUMNS, PRIORITIES, canStart, canStop } from "./tasks/meta";
 
-type View = "board" | "map";
+type View = "board" | "map" | "list";
 type Dialog = "" | "new" | "jira" | "connect";
 
 const param = (k: string) => new URLSearchParams(location.search).get(k) ?? "";
@@ -45,7 +45,7 @@ function count(tasks: BoardTask[]) {
 export default function TasksPage() {
   const [data, setData] = useState<BoardView | null>(null);
   const [err, setErr] = useState<{ status: number; message: string } | null>(null);
-  const [view, setView] = useState<View>(() => (param("view") === "map" ? "map" : "board"));
+  const [view, setView] = useState<View>(() => (param("view") === "map" ? "map" : param("view") === "list" ? "list" : "board"));
   const [q, setQ] = useState(() => param("q"));
   const [site, setSite] = useState(() => param("site"));
   const [range, setRange] = useState({ since: "", until: "" });
@@ -82,7 +82,7 @@ export default function TasksPage() {
   useEffect(() => {
     const u = new URL(location.href);
     const put = (k: string, v: string) => (v ? u.searchParams.set(k, v) : u.searchParams.delete(k));
-    put("view", view === "map" ? "map" : ""); put("q", q.trim()); put("site", site); put("task", openKey);
+    put("view", view === "board" ? "" : view); put("q", q.trim()); put("site", site); put("task", openKey);
     history.replaceState(null, "", u);
   }, [view, q, site, openKey]);
 
@@ -233,21 +233,19 @@ export default function TasksPage() {
         ) : (
           <>
             {err && <div className="banner error tb-error" role="status">Couldn't refresh the board: {err.message}. Trying again.</div>}
-            <div className="stats-row">
+            <details className="task-stats"><summary>Task summary · {stats.review} need review</summary><div className="stats-row">
               <StatTile label="In progress" value={<Num value={stats.active} />}
                 hint={stats.running || stats.queued ? working(stats) : "Nothing running"} />
               <StatTile label="Needs you" value={<Num value={stats.review} />} tone={stats.review ? "warning" : undefined}
                 hint={stats.review ? [stats.approvals && plural(stats.approvals, "approval"), stats.failed && `${stats.failed} failed`, stats.paused && `${stats.paused} paused`, stats.stopped && `${stats.stopped} stopped`].filter(Boolean).join(" · ") : "Nothing waits for you"}
                 onOpen={stats.review ? () => showColumn("review") : undefined} openLabel="Show the tasks that need you" />
               <StatTile label="Done" value={<Num value={stats.done} />} hint={`of ${plural(shown.length, "task")}${filtered ? " shown" : ""}`} />
-              <StatTile label="Site runs done" value={<><Num value={stats.doneRuns} /><span className="stat-of num">/{stats.runs}</span></>}>
-                <MiniMeter value={stats.doneRuns} total={stats.runs} color="var(--success)" caption="Across every site" />
-              </StatTile>
-            </div>
+              <StatTile label="Site runs done" value={<><Num value={stats.doneRuns} /><span className="stat-of num">/{stats.runs}</span></>} />
+            </div></details>
 
             <div className="tb-bar">
               <Segmented size="sm" aria-label="View" value={view} onValueChange={setView}
-                items={[{ value: "board", label: <><Icon.Board size={14} />Board</> }, { value: "map", label: <><Icon.Grid size={14} />Progress map</> }]} />
+                items={[{ value: "board", label: <><Icon.Board size={14} />Board</> }, {value:"list",label:"List"}, { value: "map", label: <><Icon.Grid size={14} />Progress map</> }]} />
               <div className="tb-search">
                 <Icon.Search size={14} />
                 <input ref={searchRef} className="input sm" type="search" value={q} placeholder="Search tasks" aria-label="Search tasks"
@@ -288,6 +286,11 @@ export default function TasksPage() {
               filtered
                 ? <EmptyState compact icon={<Icon.Filter size={20} />} title="No task matches" description="Try other words, another site or a wider date range." action={<button type="button" className="btn" onClick={clearFilters}>Clear filters</button>} />
                 : <EmptyState compact icon={<Icon.Archive size={20} />} title="Nothing here" description="No task is on the board." />
+            ) : view === "list" ? (
+              <div className="task-list">{shown.map(t=><button key={t.id} onClick={()=>openById(t.id)}>
+                <b>{t.title}</b><span>{t.runs.map(r=>siteMap.get(r.siteId)?.name).join(", ")}</span>
+                <span>{{todo:"To do",active:"In progress",review:"Needs review",done:"Done"}[t.status]}</span>
+              </button>)}</div>
             ) : view === "board" ? (
               <BoardColumns tasks={shown} sites={siteMap} selected={selected} onSelect={select} onOpen={openById} onStart={(t) => void startOne(t)} busy={busy} />
             ) : (

@@ -2,7 +2,7 @@ import { Icon } from "../icons";
 import type { BoardSite, BoardTask } from "../types";
 import { Checkbox, Tip, cx } from "../components/ui";
 import { COLUMNS, ago, canStart, progressOf, runMeta, sessionUrl } from "./meta";
-import { JiraKey, Labels, PriorityIcon, ProgressBar, SiteDots } from "./parts";
+import { JiraKey, Labels, PriorityIcon, SiteDots } from "./parts";
 
 interface ViewProps {
   tasks: BoardTask[];
@@ -29,7 +29,7 @@ function TaskCard({ t, i, sites, selected, onSelect, onOpen, onStart, busy }: Om
       </div>
       <div className="tcard-title">{t.title}</div>
       <Labels labels={t.labels} />
-      <ProgressBar t={t} size="sm" />
+      <small className="task-domains">{t.runs.map(r=>sites.get(r.siteId)?.name).filter(Boolean).join(", ")} · {ago(t.updatedAt)}</small>
       <div className="tcard-foot">
         <SiteDots t={t} sites={sites} />
         <span className="grow" />
@@ -120,7 +120,7 @@ export function ProgressMap({ tasks, sites, onOpen }: Pick<ViewProps, "tasks" | 
                   </td>
                 );
               })}
-              <td className="map-prog"><ProgressBar t={t} size="sm" /></td>
+              <td className="map-prog">{progressOf(t).done}/{t.runs.length}</td>
             </tr>
           ))}
         </tbody>

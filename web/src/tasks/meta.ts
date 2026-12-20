@@ -21,7 +21,7 @@ export function runMeta(r: Pick<TaskRun, "state" | "jobStatus" | "pending">): { 
 export const COLUMNS: Array<{ status: TaskStatus; label: string; hint: string }> = [
   { status: "todo", label: "To do", hint: "Not started yet" },
   { status: "active", label: "In progress", hint: "Queued or working on at least one site" },
-  { status: "review", label: "Needs you", hint: "A site waits for an approval, was stopped, failed, or was skipped" },
+  { status: "review", label: "Needs review", hint: "A site waits for an approval, was stopped, failed, or was skipped" },
   { status: "done", label: "Done", hint: "Done on every site" },
 ];
 

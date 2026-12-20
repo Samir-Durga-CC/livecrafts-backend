@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, setToken } from "../api";
-import { Icon } from "../icons";
+import { Icon, Lu } from "../icons";
 
 /**
  * The first screen of a backend that has accounts: sign in - or, on a fresh backend, create the owner account.
@@ -9,6 +9,7 @@ import { Icon } from "../icons";
  * first cannot take it. "Use the root key" stays available for scripts and for getting back in.
  */
 export function SignIn({ reason }: { reason?: string }) {
+  const [visible, setVisible] = useState(false);
   const [status, setStatus] = useState<{ setupNeeded: boolean; rootTokenRequired: boolean } | null>(null);
   const [mode, setMode] = useState<"in" | "setup" | "root">("in");
   const [f, setF] = useState({ email: "", name: "", password: "", password2: "", rootToken: "" });
@@ -61,19 +62,20 @@ export function SignIn({ reason }: { reason?: string }) {
           </>
         ) : (
           <>
-            <h1>Sign in</h1>
+            <h1>Sign in</h1><p className="muted">Use your workspace account.</p>
             <label>Email <input type="email" required value={f.email} onChange={set("email")} autoComplete="username" autoFocus /></label>
-            <label>Password <input type="password" required value={f.password} onChange={set("password")} autoComplete="current-password" /></label>
+            <div className="password-line"><label>Password<input type={visible ? "text" : "password"} required value={f.password} onChange={set("password")} autoComplete="current-password" /></label>
+            <button type="button" className="icon-btn" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={()=>setVisible(!visible)}><Icon.Eye size={17}/></button></div>
           </>
         )}
         {err && <div className="banner error">{err}</div>}
-        <button className="btn primary" disabled={busy || !status}>{busy ? "One moment…" : mode === "setup" ? "Create the owner account" : mode === "root" ? "Open with the root key" : "Sign in"}</button>
+        <button className="btn primary" disabled={busy || !status || (mode==="in" && (!f.email.trim() || !f.password))}>{busy ? "One moment…" : mode === "setup" ? "Create the owner account" : mode === "root" ? "Open with the root key" : "Sign in"}</button>
         {!status?.setupNeeded && (
           <button type="button" className="btn ghost sm" onClick={() => { setErr(""); setMode(mode === "root" ? "in" : "root"); }}>
-            {mode === "root" ? "Sign in with an account instead" : "Use the root key instead"}
+            {mode === "root" ? "Sign in with an account instead" : <><Lu.KeyRound size={16}/> Administrator sign-in</>}
           </button>
         )}
-        {mode === "in" && <p className="muted small">No account yet? Ask the owner of this Livecrafts to create one for you.</p>}
+        {mode === "in" && <p className="muted small">Need access? Ask your workspace admin.</p>}
       </form>
     </div>
   );

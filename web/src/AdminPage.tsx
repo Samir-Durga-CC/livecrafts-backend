@@ -76,6 +76,16 @@ export default function AdminPage() {
 /* ------------------------------------------------------------------ overview */
 
 function Overview() {
+  const [recent,setRecent]=useState<AdminJobRow[]>([]);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => api.adminJobs().then(({ jobs }) => {
+      if (active) setRecent(jobs.slice().sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0,5));
+    }).catch(() => { if (active) setRecent([]); });
+    void refresh();
+    const timer = setInterval(refresh, 30000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
   const [o, setO] = useState<AdminOverview | null>(null);
   const [crashes, setCrashes] = useState<string | null>(null);
   const [err, setErr] = useState("");
@@ -90,13 +100,16 @@ function Overview() {
   const c = o.connector;
   return (
     <>
+      <div className="ad-online"><b>● Server connected</b><span>{o.running.length} active jobs · {o.counts.sites} websites</span></div>
       <div className="stats-row">
-        <StatTile label="Up for" value={ago(o.process.uptimeS)} hint={`pid ${o.process.pid} · ${o.process.node}`} />
+        <StatTile label="Uptime" value={ago(o.process.uptimeS)} hint={`pid ${o.process.pid} · ${o.process.node}`} />
         <StatTile label="Memory" value={`${o.process.rssMb} MB`} hint={`${o.process.heapMb} MB heap`} />
         <StatTile label="Errors today" value={n(o.today.errors)} hint={`${n(o.today.warnings)} warnings`} tone={o.today.errors ? "danger" : undefined} />
         <StatTile label="Tokens today" value={short(o.today.tokens)} hint={`${o.counts.jobs} chats · ${o.counts.sites} sites · ${o.counts.accounts} accounts`} />
       </div>
       <section className="us-block">
+        {recent.length>0&&<><h2>Recent jobs</h2><div className="table-wrap"><table className="table-v"><thead><tr><th>Website</th><th>Job</th><th>Status</th><th>Updated</th></tr></thead>
+        <tbody>{recent.map(j=><tr key={j.id}><td>{j.site||"New website"}</td><td>{j.prompt.slice(0,80)}</td><td>{j.status.replaceAll("_"," ")}</td><td>{when(j.updatedAt)}</td></tr>)}</tbody></table></div></>}
         <h2>Running now</h2>
         {o.running.length === 0 ? <p className="muted small">Nothing is running.</p> : (
           <table className="us-table"><tbody>

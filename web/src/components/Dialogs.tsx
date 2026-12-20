@@ -6,7 +6,8 @@ import { ConnectionsSection } from "./Connections";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { DialogFrame, confirmAction } from "./ui";
 
-export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Site) => void }) {
+export function SiteDialog({ onClose, onAdded, inline }: { inline?: boolean; onClose: () => void; onAdded: (s: Site) => void }) {
+  const [reveal,showPassword]=useState(false);
   const [f, setF] = useState({ name: "", url: "", username: "", appPassword: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -20,24 +21,24 @@ export function SiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded:
     finally { setBusy(false); }
   }
 
-  return (
-    <DialogFrame onClose={onClose} label="Connect a WordPress site">
-      <form className="dialog" onSubmit={submit}>
-        <h2>Connect a WordPress site</h2>
+  const form = (
+      <form className={inline ? "connect-form" : "dialog"} onSubmit={submit}>
+        <h2>{inline ? "Connect your site" : "Connect a WordPress site"}</h2>
         <p className="muted">The site needs the Livecrafts plugin installed and active. We check the login before saving.</p>
-        <label>Site name <input value={f.name} onChange={set("name")} placeholder="Aeromatic (optional)" /></label>
+        {!inline && <label>Site name <input value={f.name} onChange={set("name")} placeholder="Aeromatic (optional)" /></label>}
         <label>Site address <input required value={f.url} onChange={set("url")} placeholder="https://example.com" /></label>
         <label>WordPress username <input required value={f.username} onChange={set("username")} placeholder="admin" autoComplete="off" /></label>
-        <label>Application Password <input required type="password" value={f.appPassword} onChange={set("appPassword")} placeholder="xxxx xxxx xxxx xxxx xxxx xxxx" autoComplete="new-password" /></label>
+        <div className="password-line"><label>Application password <input required type={reveal?"text":"password"} value={f.appPassword} onChange={set("appPassword")} placeholder="xxxx xxxx xxxx xxxx xxxx xxxx" autoComplete="new-password" /></label>
+        <button type="button" className="icon-btn" aria-label={reveal?"Hide password":"Show password"} onClick={()=>showPassword(!reveal)}><Icon.Eye size={16}/></button></div>
         <p className="muted small">Create it in WordPress: Users → Profile → Application Passwords. This is not your normal login password.</p>
         {err && <div className="banner error">{err}</div>}
         <div className="dialog-actions">
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy}>{busy ? "Checking…" : "Connect"}</button>
+          {!inline && <button type="button" className="btn" onClick={onClose}>Cancel</button>}
+          <button className="btn primary" disabled={busy}>{busy ? "Checking…" : "Connect site"}</button>
         </div>
       </form>
-    </DialogFrame>
   );
+  return inline ? form : <DialogFrame onClose={onClose} label="Connect a WordPress site">{form}</DialogFrame>;
 }
 
 export function FullAccessBanner() {

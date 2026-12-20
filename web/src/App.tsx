@@ -1,3 +1,4 @@
+import { StartPage } from "./StartPage";
 import type { AgentFrame } from "./workspace/AgentPointer";
 import { baseTool, stepDoing, stepTarget } from "./components/StepTrail";
 import { pendingLogs, clearTransfer } from "./runLogs";
@@ -525,7 +526,7 @@ export default function App({ route }: { route: Route }) {
     if (logs) setLogDraft(undefined);
   };
   const composer = (compact: boolean) => (
-    <Composer compact={compact} disabled={(working || waiting) && !jobId} model={model} context={ctx} externalFile={attachedFile}
+    <Composer draft={starting ? example : undefined} compact={compact} disabled={(working || waiting) && !jobId} model={model} context={ctx} externalFile={attachedFile}
       onStop={working && jobId ? stop : undefined} stopping={stopping}
       onAsk={(working || waiting) && jobId ? text => sendDraft(text, [], true) : undefined}
       chips={logs ? <>{commentChips}<div className="run-attachment">
@@ -555,7 +556,7 @@ export default function App({ route }: { route: Route }) {
           </div>
         )}
       </>}
-      placeholder={logs ? "Ask about these logs, or send to analyze them" : waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Describe what to change on the selected element(s)…" : site ? `Ask for any change on ${site.name}` : "Describe the new website, or attach a screenshot / reference URL…"}
+      placeholder={logs ? "Ask about these logs, or send to analyze them" : waiting ? "Waiting for your approval above. Ask anything meanwhile" : working ? (stopping ? "Stopping" : "Ask anything meanwhile") : paused ? (pauseKind === "edit" ? "Type your corrected request" : "Type a note for the assistant") : comments.length ? "Describe what to change on the selected element(s)…" : site ? `Ask for any change on ${site.name}` : starting ? "Describe your website or paste a reference URL…" : "Describe the new website, or attach a screenshot / reference URL…"}
       onClearContext={(k) => setCtx((c) => ({ ...c, [k]: undefined }))} onSend={(text, ids) => sendDraft(text, ids)}
       dictate={{ siteId: siteId || undefined, pageUrl: ctx.pageUrl }}
       addItems={[
@@ -651,6 +652,9 @@ export default function App({ route }: { route: Route }) {
     </Tabs>
   );
 
+  const [example, setExample] = useState<{text:string; n:number}>();
+  const starting = view === "work" && !siteId && !jobId && !projectId && !logs && !shell.client && !comments.length;
+  useEffect(()=>{ if(!starting) setExample(undefined); },[starting]);
   const showChat = view === "work" && (narrow ? !mobilePane || layout === "chat" : layout === "chat" || layout === "split");
   const showPane = view === "work" && (narrow ? mobilePane && layout !== "chat" : layout !== "chat");
   const both = showChat && showPane;
@@ -658,7 +662,7 @@ export default function App({ route }: { route: Route }) {
   const siteOn = view === "work" && showPane && tab === "browser";
   return (
     <div className={cx("ws in-shell", `ws-${layout}`, swapped && "ws-swapped", narrow && "ws-narrow")}>
-      <HeaderSlot side="left">
+      {starting ? <HeaderSlot side="left"><span className="app-crumb"><a href="/">Workspace</a> / New session</span></HeaderSlot> : <><HeaderSlot side="left">
         <Menu open={menu === "site"} onOpenChange={(o) => setMenu(o ? "site" : "")}>
           <MenuTrigger className="ws-site" aria-label="Choose a site"><b>{site?.name ?? "No site"}</b>{host && <span className="ws-site-host mono">{host}</span>}<Icon.ChevronDown size={14} /></MenuTrigger>
           <MenuContent side="bottom" align="start" sideOffset={6} className="site-menu">
@@ -762,13 +766,13 @@ export default function App({ route }: { route: Route }) {
         <Tip content="Review draft changes"><button type="button" className="btn primary sm ws-review" aria-label={`Review changes${changeCount ? `, ${changeCount}` : ""}`} onClick={() => showTab("changes")}>
           <Icon.List size={15} className="ws-show-sm" /><span className="ws-hide-sm">Review changes</span>{changeCount > 0 && <span className="btn-count num">{changeCount}</span>}
         </button></Tip>
-      </HeaderSlot>
+      </HeaderSlot></>}
 
       {deploying && site && <DeployDialog siteId={site.id} siteName={site.name} onClose={() => setDeploying(false)} />}
       {migrationSite && <HostingerMigration key={migrationSite} siteId={migrationSite} close={()=>setMigrationSite("")}/>}
       <div className="ws-body">
 
-        {view === "quickstart" ? (
+        {starting ? <StartPage composer={<>{problem && <div role="alert" className="banner error">{problem}</div>}{composer(false)}</>} choose={text=>setExample({text,n:Date.now()})} added={s=>{refreshSites();selectSite(s.id);}}/> : view === "quickstart" ? (
           <main className="ws-settings thin-scroll">
             <div style={{ maxWidth: 680, margin: "24px auto", padding: "0 16px" }}>
               <QuickStartCard onConnect={() => setDialog("site")} onClose={() => setView("work")} />

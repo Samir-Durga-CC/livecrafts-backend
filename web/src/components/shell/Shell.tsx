@@ -32,7 +32,7 @@ const MIN_SIDE = 240;
 const SIDE_KEY = "lc_sidebar_width";
 function useSidebarWidth() {
   const [viewport, setViewport] = useState(window.innerWidth);
-  const [preferred, setPreferred] = useState(() => Number(localStorage.getItem(SIDE_KEY)) || 306);
+  const [preferred, setPreferred] = useState(() => Number(localStorage.getItem(SIDE_KEY)) || 248);
   useEffect(() => {
     const resize = () => setViewport(window.innerWidth);
     window.addEventListener("resize", resize);
@@ -55,7 +55,7 @@ function useSidebarWidth() {
       }}
       onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) setPreferred(clamp(e.clientX)); }}
       onPointerUp={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) save(e.clientX); }}
-      onDoubleClick={() => save(306)}
+      onDoubleClick={() => save(248)}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 40 : 10;
         const next = { ArrowLeft: width - step, ArrowRight: width + step, Home: MIN_SIDE, End: max }[e.key];
@@ -102,7 +102,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const openNote = (url?: string, section?: Parameters<typeof markRead>[0]) => { if (section) markRead(section); if (url) navigate(url); };
 
   return (
-    <div className={cx("lc-app", sideShown && "with-side")} style={{ "--sidebar-width": sidebar.width + "px" } as CSSProperties}>
+    <div className={cx("lc-app", `route-${route.key}`, sideShown && "with-side")} style={{ "--sidebar-width": sidebar.width + "px" } as CSSProperties}>
       {sideShown && <div className="app-side"><Sidebar route={route} />{sidebar.divider}</div>}
       <div className="app-col">
         <header className="app-top">
@@ -113,7 +113,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
           ) : (
             <button type="button" className="icon-btn" aria-label="Open the menu" onClick={() => setSheet(true)}><Icon.Menu size={18} /></button>
           )}
-          {route.key !== "chat" && <span className="app-crumb">{route.key ? LABEL[route.key] : "Livecrafts"}</span>}
+          {route.key !== "chat" && <span className="app-crumb">{route.key !== "autopilot" && route.key !== "run" && <><a href="/">Workspace</a> / </>}{route.key ? LABEL[route.key] : "Livecrafts"}</span>}
           <div className="app-slot left" ref={shell.setLeftSlot} />
           <span className="grow" />
           <div className="app-slot right" ref={shell.setRightSlot} />

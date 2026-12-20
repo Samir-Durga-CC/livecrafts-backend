@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {docFor} from "./ComponentsPage";
+import { useRef,useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "./api";
 import { Icon, Lu } from "./icons";
 import type { Site, TemplateRow, TemplatesReport } from "./types";
@@ -16,6 +17,25 @@ const withFlag = (url: string) => url + (url.includes("?") ? "&" : "?") + "lc_te
 const ago = (iso: string) => { const s = (Date.now() - Date.parse(iso)) / 1000; return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 
 /** The Library's Templates tab, for one website. */
+function TemplateThumb({siteId,row}:{siteId:string;row:TemplateRow}){
+  const box=useRef<HTMLDivElement>(null);
+  const [markup,setMarkup]=useState("");
+  useEffect(()=>{
+    let active=true;
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(e=>e.isIntersecting))return;
+      observer.disconnect();
+      api.renderTemplate(siteId,row.id,row.variants?.[0]).then(r=>{
+        if(active)setMarkup(docFor({...r,css:r.css??[]},1280));
+      }).catch(()=>{if(active)setMarkup("unavailable")});
+    });
+    if(box.current)observer.observe(box.current);
+    return ()=>{active=false;observer.disconnect()};
+  },[siteId,row]);
+  return <div className="template-thumb" ref={box}>{markup==="unavailable"?"No preview":markup?
+    <iframe sandbox="" tabIndex={-1} title={row.id+" preview"} srcDoc={markup}/>:"Loading…"}</div>;
+}
+
 export function TemplatesTab({ siteId, site }: { siteId: string; site?: Site }) {
   const [report, setReport] = useState<TemplatesReport | null>(null);
   const [error, setError] = useState("");
@@ -29,11 +49,12 @@ export function TemplatesTab({ siteId, site }: { siteId: string; site?: Site }) 
   }, [siteId]);
   useEffect(load, [load]);
 
+  const [query,search]=useState("");
   const rows = report?.components ?? [];
   const used = rows.filter(isUsed);
   const total = rows.reduce((n, t) => n + uses(t), 0);
   const top = [...used].sort((a, b) => uses(b) - uses(a))[0];
-  const shown = useMemo(() => rows.filter((t) => filter === "all" || (filter === "used") === isUsed(t)).sort((a, b) => uses(b) - uses(a) || a.id.localeCompare(b.id)), [rows, filter]);
+  const shown = useMemo(() => rows.filter(t=>(t.title+" "+t.id).toLowerCase().includes(query.trim().toLowerCase())&&(filter === "all" || (filter === "used") === isUsed(t))).sort((a, b) => uses(b) - uses(a) || a.id.localeCompare(b.id)), [rows, filter,query]);
 
   return (
       <div className="lib-panel tpl-v">
@@ -53,7 +74,7 @@ export function TemplatesTab({ siteId, site }: { siteId: string; site?: Site }) 
               {report.version && <StatTile label="Library version" value={report.version} hint={site ? site.name : undefined} />}
             </div>
 
-            <div className="tb-bar">
+            <div className="tb-bar"><input type="search" aria-label="Search templates" value={query} placeholder="Search templates…" onChange={e=>search(e.target.value)}/>
               <Segmented size="sm" aria-label="Show" value={filter} onValueChange={setFilter}
                 items={[{ value: "all", label: `All (${rows.length})` }, { value: "used", label: `Used (${used.length})` }, { value: "unused", label: `Not used (${rows.length - used.length})` }]} />
               <span className="grow" />
@@ -66,7 +87,7 @@ export function TemplatesTab({ siteId, site }: { siteId: string; site?: Site }) 
                 <tbody>
                   {shown.map((t) => (
                     <tr key={t.id} className={isUsed(t) ? "" : "dim"}>
-                      <td><b>{t.id}</b><div className="tpl-sub"><code>[{t.shortcode}]</code></div></td>
+                      <td><TemplateThumb key={t.id} siteId={siteId} row={t}/><b>{t.title||t.id}</b>{t.preview&&/^https?:\/\//.test(t.preview)&&<a className="btn sm" href={t.preview} target="_blank" rel="noreferrer">Preview ↗</a>}<div className="tpl-sub"><code>[{t.shortcode}]</code></div></td>
                       <td className="num"><span className={`tpl-count ${isUsed(t) ? "on" : ""}`}>{uses(t)}</span></td>
                       <td>{isUsed(t) ? <Badge tone="success" dot>Used</Badge> : <Badge tone="outline">Not used</Badge>}</td>
                       <td>

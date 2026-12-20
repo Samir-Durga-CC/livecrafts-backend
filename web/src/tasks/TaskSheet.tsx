@@ -5,7 +5,7 @@ import { Icon } from "../icons";
 import type { ApprovalMode, BoardSite, BoardTask, Priority } from "../types";
 import { Badge, Segmented, SidePanel, confirmAction, toast } from "../components/ui";
 import { COLUMNS, MODES, PRIORITIES, ago, canStart, canStop, modeLabel, progressOf, sessionUrl } from "./meta";
-import { JiraKey, Labels, PriorityIcon, ProgressBar, RunBadge, SitePicker } from "./parts";
+import { JiraKey, Labels, PriorityIcon, RunBadge, SitePicker } from "./parts";
 
 /**
  * A task's detail, beside the board: every site with its state and session, the instructions, Jira, and the
@@ -73,7 +73,6 @@ export function TaskSheet({ task, sites, jiraConnected, onClose, onChanged, onDe
         ? <EditTask task={task} sites={sites} onCancel={() => setEditing(false)} onSaved={(t) => { onChanged(t); setEditing(false); toast.success("Saved"); }} />
         : <>
           <section className="ts-section">
-            <ProgressBar t={task} />
             <div className="ts-sites">
               {task.runs.map((r) => {
                 const s = siteMap.get(r.siteId);
