@@ -269,13 +269,12 @@ console.log("\n6e) the site is kept between messages and chats");
     for (let i = 0; i < 20 && disk === first; i++) await new Promise((r) => setTimeout(r, 25));
     assert.notEqual(disk, first); assert.ok(!disks.has(first) && disks.has(disk!)); ok("each save replaces the site's last disk (the old one is deleted)");
     failDiskBoot = true; calls.length = 0;
-    const h3 = await sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work");
-    assert.equal(calls[0], "create:image"); ok("a saved disk that is gone: a fresh WordPress, with a warning, not a failed chat");
+    await assert.rejects(() => sandboxOpenCodeHost({ provider, wordpress: wp() })({} as any, "/work"), /Could not restore/);
+    assert.ok(!calls.includes("create:image")); ok("restore failure never substitutes an empty site");
     failDiskBoot = false; calls.length = 0;
     await assert.rejects(() => sandboxOpenCodeHost({ provider, wordpress: wp(false, "site_k2") })({} as any, "/work"));
     await new Promise((r) => setTimeout(r, 60));
     assert.ok(!calls.some((c) => c.startsWith("save:"))); ok("a site whose WordPress never came up saves nothing (the last good disk stays)");
-    h3.close(); await new Promise((r) => setTimeout(r, 400));
   } finally { globalThis.fetch = realFetch; if (keepIdle === undefined) delete process.env.LC_SITE_BOX_IDLE_MS; else process.env.LC_SITE_BOX_IDLE_MS = keepIdle; }
 }
 

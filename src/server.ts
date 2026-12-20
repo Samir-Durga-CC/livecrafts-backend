@@ -1,6 +1,7 @@
 import http from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import nodeCrypto from "node:crypto";
+import { migration, receiveMigration } from "./hostingerMigration.js";
 import fs from "node:fs";
 import sharp from "sharp";
 import path from "node:path";
@@ -281,6 +282,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // The model relay for OpenCode in a sandbox: its own pass check, nothing else of the API.
       if (url.pathname.startsWith(LLM_RELAY_PREFIX)) { await handleLlmRelay(req, res, url); return; }
       // The site router asks where a sandbox website runs now (its own secret, nothing else of the API).
+      if (url.pathname === "/integrations/hostinger/package") return await receiveMigration(req,res);
       if (url.pathname.startsWith(SITE_ROUTER_PREFIX)) { await handleSiteRouterLookup(req, res, url, sites); return; }
       const wantsHtml = req.method === "GET" && String(req.headers.accept ?? "").includes("text/html");
       const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design|wpbox|skills)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
@@ -782,6 +784,15 @@ window.addEventListener('message',function(e){
           if (e instanceof BridgeError && e.status === 404) return send(res, 200, { ok: true, active: false, components: [], note: "The Livecrafts plugin on this site is older than 0.14, so it has no template library. Upload the new plugin zip." });
           return send(res, 200, { ok: false, active: false, components: [], error: (e as Error).message });
         }
+      }
+      m = url.pathname.match(/^\/sites\/([\w-]+)\/hostinger-migration$/);
+      if (m && (req.method === "GET" || req.method === "POST")) {
+        if (isInternalMcp || caller.via === "widget" || (caller.via==="admin" && !config.apiToken) || (caller.via === "account" && caller.account.role !== "owner")) return send(res, 403, {error:"Sign in as an owner or use a configured root key to migrate a site."});
+        const site = sites.get(m[1]);
+        if (!site || !canUseSite(caller,site.id)) return send(res,404,{error:"Unknown site"});
+        const b = req.method==="POST" ? await readJson(req) : {};
+        try { return send(res,200,await migration(site,req.method==="GET"?"status":b.action,b,()=>wakeSandboxSite(site,sites,"Hostinger migration"))); }
+        catch (e) { return send(res,409,{error:(e as Error).message}); }
       }
       // ---- deploy from the app (deploy.ts): the password goes to the plugin, a deploy pass stays here, never in a prompt
       m = url.pathname.match(/^\/sites\/([\w-]+)\/(deploy|deploy-pass)$/);

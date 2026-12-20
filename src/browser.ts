@@ -224,7 +224,7 @@ export async function takePageSlot(): Promise<() => void> {
   return free;
 }
 
-async function openPage(siteUrl: string, url: string | undefined, device: Device, view: View = {}, before?: (page: Page) => void, settle: "load" | "idle" = "load") {
+async function openPage(siteUrl: string, url: string | undefined, device: Device, view: View = {}, before?: (page: Page) => void, settle: "load" | "idle" | "shot" = "load") {
   const origin = new URL(siteUrl).origin;
   if ((blockedUntil.get(origin) ?? 0) > Date.now()) throw new Error(BOT_CHECK);
   const ctx = await contextFor(siteUrl, device);
@@ -233,7 +233,7 @@ async function openPage(siteUrl: string, url: string | undefined, device: Device
   page.once("close", free); // every caller closes its page when done; that frees the slot for the next one
   before?.(page);
   const target = sameOrigin(siteUrl, url, view.preview);
-  const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+  const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: settle === "shot" ? 15000 : 30_000 }).catch(() => null);
   // Hosting/CDN bot protection shows a "checking your browser" page to automated browsers - say so, never pretend.
   // Looked for as soon as the HTML is in, not after the full load; a challenge that passes itself gets a few seconds.
   if (await isChallenge(page)) {
@@ -249,7 +249,7 @@ async function openPage(siteUrl: string, url: string | undefined, device: Device
     }
   }
   blockedUntil.delete(origin);
-  await page.waitForLoadState(settle === "idle" ? "networkidle" : "load", { timeout: settle === "idle" ? 10_000 : 15_000 }).catch(() => { /* a page that never settles is read as it stands */ });
+  if (settle !== "shot") await page.waitForLoadState(settle === "idle" ? "networkidle" : "load", { timeout: settle === "idle" ? 10_000 : 15_000 }).catch(() => { /* a page that never settles is read as it stands */ });
   const status = response ? response.status() : null;
   if (await isChallenge(page)) { // a challenge that only appeared once the page's scripts ran
     blockedUntil.set(origin, Date.now() + BLOCK_MEMORY_MS);
@@ -422,10 +422,27 @@ export async function readPage(siteUrl: string, a: { url?: string; device?: Devi
   } finally { await page.close().catch(() => {}); }
 }
 
+export async function captureVisible(capture: () => Promise<Buffer>, file: string, page: Page, allowBlank = false) {
+  const { default: sharp } = await import("sharp");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await page.waitForTimeout(550);
+    const png = await capture();
+    const sample = await sharp(png).resize(256, 512, { fit: "inside", withoutEnlargement: true }).png().toBuffer();
+    const { channels } = await sharp(sample).stats();
+    if (allowBlank || channels.slice(0, 3).some(c => c.max - c.min > 4)) {
+      await fs.promises.writeFile(file, png);
+      return;
+    }
+  }
+  throw new Error("Screenshot was blank twice. Check the URL and page rendering before retrying.");
+}
+
 export async function screenshotPage(siteUrl: string, a: { url?: string; selector?: string; text?: string; device?: Device; fullPage?: boolean }, view: View = {}) {
   const device = a.device ?? "desktop";
-  const { page } = await openPage(siteUrl, a.url, device, view);
+  const { page, status } = await openPage(siteUrl, a.url, device, view, undefined, "shot");
   try {
+    if (!status || status >= 400) throw new Error("Screenshot navigation failed: " + (status ?? "no response"));
+    await page.waitForLoadState("load", { timeout: 1500 }).catch(() => {});
     const dir = path.join(config.dataDir, "screens");
     fs.mkdirSync(dir, { recursive: true });
     const id = newId("shot");
@@ -434,19 +451,19 @@ export async function screenshotPage(siteUrl: string, a: { url?: string; selecto
     let note = "The screenshot is shown to the person in the chat.";
     if (a.selector || a.text) {
       const loc = a.selector ? page.locator(a.selector).first() : page.getByText(a.text!, { exact: false }).first();
-      if (await loc.count()) { await loc.scrollIntoViewIfNeeded().catch(() => {}); await loc.screenshot({ path: file, timeout: 15_000 }); target = a.selector ?? `text "${a.text}"`; }
-      else await page.screenshot({ path: file, timeout: 20_000 });
+      if (await loc.count()) { await loc.scrollIntoViewIfNeeded({timeout: 2000}).catch(() => {}); await captureVisible(() => loc.screenshot({ animations: "disabled", timeout: 5000 }), file, page); target = a.selector ?? `text "${a.text}"`; }
+      else await captureVisible(() => page.screenshot({ animations: "disabled", timeout: 5000 }), file, page);
     } else if (a.fullPage) {
       // A long page (a home page with ten sections, lazy images, animations) can take longer than Playwright's own
       // limit to paint in one piece. Rather than fail the step, fall back to what fits on the screen - a picture of
       // the top of the page is worth far more to the assistant than an error.
-      try { await page.screenshot({ path: file, fullPage: true, timeout: 45_000 }); }
+      try { await captureVisible(() => page.screenshot({ animations: "disabled", fullPage: true, timeout: 8000 }), file, page); }
       catch {
-        await page.screenshot({ path: file, timeout: 20_000 });
+        await captureVisible(() => page.screenshot({ animations: "disabled", timeout: 5000 }), file, page);
         target = "page (top only)";
         note = "The whole page was too slow to capture in one piece, so this is what fits on the screen. Screenshot a single section (selector / text) to see further down.";
       }
-    } else await page.screenshot({ path: file, timeout: 20_000 });
+    } else await captureVisible(() => page.screenshot({ animations: "disabled", timeout: 5000 }), file, page);
     return { ok: true, screenshotId: id, device, target, url: cleanUrl(page.url()), note };
   } finally { await page.close().catch(() => {}); }
 }
@@ -838,7 +855,7 @@ export async function screenshotExternalUrl(url: string, device: Device = "deskt
     const dir = path.join(config.dataDir, "screens");
     fs.mkdirSync(dir, { recursive: true });
     const id = newId("shot");
-    await page.screenshot({ path: path.join(dir, id + ".png"), fullPage: false, timeout: 20_000 });
+    await captureVisible(() => page.screenshot({ animations: "disabled", timeout: 5000 }), path.join(dir, id + ".png"), page, page.url() === "about:blank");
     return { ok: true, screenshotId: id, device, url: page.url(), title: await page.title().catch(() => "") };
   } finally { await ctx.close().catch(() => {}); }
 }
@@ -1037,7 +1054,7 @@ async function interactiveSnap(page: Page) {
       (document.head || document.documentElement).appendChild(s);
     }
   }).catch(() => {});
-  await page.screenshot({ path: path.join(dir, id + ".png"), fullPage: false, timeout: 20_000 });
+  await captureVisible(() => page.screenshot({ animations: "disabled", timeout: 5000 }), path.join(dir, id + ".png"), page, page.url() === "about:blank");
   const info = await page.evaluate(() => {
     const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
     const interactive = [...document.querySelectorAll("a[href],button,input,select,textarea")].slice(0, 60).map((el, idx) => {
@@ -1427,7 +1444,7 @@ export async function interactiveScreenshot(sessionKey: string, selector?: strin
   const dir = path.join(config.dataDir, "screens");
   fs.mkdirSync(dir, { recursive: true });
   const id = newId("shot");
-  await loc.screenshot({ path: path.join(dir, id + ".png"), timeout: 15_000 });
+  await captureVisible(() => loc.screenshot({ animations: "disabled", timeout: 5000 }), path.join(dir, id + ".png"), sess.page);
   const box = await loc.boundingBox().catch(() => null);
   return { ok: true as const, action: "screenshot" as const, screenshotId: id, url: sess.page.url(), title: await sess.page.title().catch(() => ""), selector, cropped: true,
     box: box ? { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) } : undefined, liveViewUrl: sess.steelDebugUrl };
@@ -1612,8 +1629,8 @@ export async function snapshotPage(siteUrl: string, a: { url?: string; device?: 
       return out;
     });
     let full = true;
-    try { await page.screenshot({ path: file, fullPage: true, timeout: 45_000 }); }
-    catch { full = false; await page.screenshot({ path: file, timeout: 20_000 }); }
+    try { await captureVisible(() => page.screenshot({ animations: "disabled", fullPage: true, timeout: 8000 }), file, page); }
+    catch { full = false; await captureVisible(() => page.screenshot({ animations: "disabled", timeout: 5000 }), file, page); }
     const size = await page.evaluate(() => ({ width: document.documentElement.clientWidth, height: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0) }));
     return { ok: true, screenshotId: id, device, url: cleanUrl(page.url()), width: size.width, height: full ? size.height : Math.min(size.height, 900), full, elements };
   } finally { await page.close().catch(() => {}); }

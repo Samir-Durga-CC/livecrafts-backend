@@ -76,6 +76,15 @@ export interface SandboxWordPress {
 
 /** Disks being saved, by site: the next chat on the site waits for its last chat's save. */
 const saving = new Map<string, Promise<void>>();
+export async function saveCheckpoint(provider: ShellSandboxProvider, id: string, name: string) {
+  if (!provider.saveDisk) throw new Error("No disk storage available");
+  try { await provider.saveDisk(id, name); }
+  catch {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    await provider.saveDisk(id, name);
+  }
+}
+
 const diskName = (key: string) => `lc-site-${key.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 40)}-${Date.now().toString(36)}`;
 
 export interface SandboxHostOptions {
@@ -233,7 +242,8 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
   let adopted: ShellSandbox | null = null;
   const liveId = keep.live?.();
   if (liveId) {
-    adopted = await p.get(liveId).catch(() => null);
+    // A provider outage is not evidence that the live machine disappeared.
+    adopted = await p.get(liveId);
     if (adopted?.status !== "RUNNING") adopted = null;
     if (!adopted) keep.setLive?.(undefined);
   }
@@ -245,7 +255,7 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
   else {
     const disk = keep.disk();
     created = disk
-      ? await p.create({ ...ports, disk }).catch((e) => { o.onLog?.("warn", `The site's saved sandbox could not be used (${(e as Error).message.slice(0, 160)}); starting from a fresh WordPress.`); return p.create({ template, ...ports }); })
+      ? await p.create({ ...ports, disk }).catch((e) => { throw new Error("Could not restore the saved WordPress site. Retry without resetting it. " + (e as Error).message.slice(0, 160)); })
       : await p.create({ template, ...ports });
     keep.setLive?.(created.id);
   }
@@ -275,7 +285,7 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
     // Keep the site for next time: save the disk, then destroy the sandbox; the old disk goes once the new one is saved.
     const name = diskName(keep.key), prev = keep.disk();
     const t = Date.now();
-    const job = p.saveDisk(created.id, name)
+    const job = saveCheckpoint(p, created.id, name)
       .then(async () => {
         keep.saved(name);
         o.onLog?.("info", `Saved the site's sandbox (${why}) in ${((Date.now() - t) / 1000).toFixed(1)}s`);
@@ -380,7 +390,7 @@ export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
     const disk = keep?.disk();
     // The site's own disk (its WordPress as the last chat left it); a fresh one from the image if it is gone.
     const created = disk
-      ? await p.create({ ...ports, disk }).catch((e) => { o.onLog?.("warn", `The site's saved sandbox could not be used (${(e as Error).message.slice(0, 160)}); starting from a fresh WordPress.`); return p.create({ template, ...ports }); })
+      ? await p.create({ ...ports, disk }).catch((e) => { throw new Error("Could not restore the saved WordPress site. Retry without resetting it. " + (e as Error).message.slice(0, 160)); })
       : await p.create({ template, ...ports });
     o.onSandbox?.(created.id);
     let beat: NodeJS.Timeout | null = null;
@@ -392,7 +402,7 @@ export function sandboxOpenCodeHost(o: SandboxHostOptions): StartOpenCodeHost {
       // Keep the site for the next chat: save the disk, then destroy the sandbox; the old disk goes once the new one is saved.
       const name = diskName(keep.key), prev = keep.disk();
       const t = Date.now();
-      const job = p.saveDisk(created.id, name)
+      const job = saveCheckpoint(p, created.id, name)
         .then(async () => {
           keep.saved(name);
           o.onLog?.("info", `Saved the site's sandbox for the next chat in ${((Date.now() - t) / 1000).toFixed(1)}s`);

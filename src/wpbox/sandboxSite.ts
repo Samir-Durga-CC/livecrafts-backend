@@ -135,14 +135,14 @@ export function withSandboxSiteUrl(system: string, oldUrl: string, url: string) 
  * How to build in the box (both notes below): page bodies with Elementor's own MCP tools, the rest of the site (header,
  * footer, menus, colours, fonts, buttons) with the Astra theme's own MCP tools. Both come from lc-wp-mcp.
  */
-export const SITE_TOOLS_NOTE = " BEFORE DESIGNING a new site, page or section: load_skill({\"name\": [\"frontend-design\", \"anti-slop\"]}) "
+export const SITE_TOOLS_NOTE = " One independent website per chat. For two independent clones, explain that each needs a separate New website chat before changing anything. Never overwrite one with the other. For sandbox drafts use the returned temporary preview or call sandbox_preview with pageId, open it in the workspace and check the actual content before sharing. Never give preview=true links or publish to fix a preview. Anyone with the temporary link can view that page for 24 hours. If preview fails, report it." + " BEFORE DESIGNING a new site, page or section: load_skill({\"name\": [\"frontend-design\", \"anti-slop\"]}) "
   + "and decide palette, type and layout for THIS brief first, so it does not look AI-made; review your screenshots against "
   + "anti-slop before saying it is done. DESIGN TOOLS: the theme is Astra, and you have two sets of the site's own tools. "
   + "ELEMENTOR (the elementor server: elementor-create-page, elementor-get-widget-schemas, elementor-build-composition, "
   + "elementor-manage-elements, elementor-manage-global-variable, elementor-manage-classes, elementor-upload-media, "
   + "elementor-publish-document, elementor-manage-revisions to undo ...) builds PAGE BODIES: create the page, read the widget "
   + "schemas, build the composition, set elementor-update-page-settings {template: \"elementor_header_footer\", hide_title: \"yes\"} "
-  + "(Astra's header and footer stay, the content goes edge to edge), then publish it - a draft page shows \"not found\" to "
+  + "(Astra's header and footer stay, the content goes edge to edge), then use sandbox_preview for a draft - a normal draft page shows \"not found\" to "
   + "visitors and in your browser. ASTRA (the astra server: astra-update-global-palette, astra-update-font-heading / -body, "
   + "astra-update-global-buttons, astra-update-header-builder and -design, astra-update-footer-builder and -design, "
   + "astra-update-site-title-logo, astra-update-container-layout, astra-update-post-meta for one page's own title and layout, "
@@ -150,7 +150,9 @@ export const SITE_TOOLS_NOTE = " BEFORE DESIGNING a new site, page or section: l
   + "placement. Set the palette and fonts first so pages and header/footer match, and check text contrast on dark backgrounds "
   + "(the site title and menu take palette colours). Header/footer with Elementor is Elementor Pro (not installed): do not "
   + "suggest buying it or Astra Pro. If the person wants a block theme instead (Twenty Twenty-Five), its pages use template "
-  + "\"page-full-width\" and its header/footer are template parts (`lc-wp wp eval`); the astra tools then stop answering.";
+  + "\"page-full-width\" and its header/footer are template parts (`lc-wp wp eval`); the astra tools then stop answering. "
+  + "For a Hostinger migration, finish the sandbox build and direct the owner to the chat menu > Deploy to Hostinger. "
+  + "Only that owner workflow can approve a transfer. Never ask for an approval code in chat or claim a sandbox publish migrated the site.";
 
 /**
  * Added instead of WP_SANDBOX_NOTE while the chat's website is not made yet: the agent decides whether the request

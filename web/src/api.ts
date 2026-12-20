@@ -311,6 +311,7 @@ export const api = {
   updatePlugin: (siteId: string, plugin: string) => request<PluginJob>("POST", `/sites/${siteId}/plugins/update`, { plugin }),
   pluginJob: (siteId: string, id: string) => request<PluginJob>("GET", `/sites/${siteId}/plugins/jobs/${id}`),
   rollbackPlugin: (siteId: string, plugin: string, to: { backup?: string; version?: string } = {}) => request<PluginActionResult>("POST", `/sites/${siteId}/plugins/rollback`, { plugin, ...to }),
+  hostingerMigration: (siteId:string, body?:unknown) => request<{phase:string;site:string;domain:string;id?:string;error?:string;changes?:number;until?:number;pages?:{id:number;title:string}[]}>(body?"POST":"GET",`/sites/${siteId}/hostinger-migration`,body),
   deployState: (siteId: string) => request<DeployState>("GET", `/sites/${siteId}/deploy`),
   deploy: (siteId: string, body: { password?: string; keepPass?: "today" | "week" | null; notes?: string; force?: boolean }) =>
     request<DeployState & { ok: boolean; result: any }>("POST", `/sites/${siteId}/deploy`, body),

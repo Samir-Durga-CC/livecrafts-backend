@@ -1,3 +1,4 @@
+import { sandboxPreview } from "./draftPreview.js";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { JsonStore } from "../store.js";
@@ -109,6 +110,14 @@ export async function websiteControl(d: WebsiteToolDeps & { wake?: (site: Site) 
 }
 
 export function registerWebsiteTools(mcp: McpServer, d: WebsiteToolDeps & { wake?: (site: Site) => { ok: boolean; error?: string } }) {
+  mcp.registerTool("sandbox_preview", {
+    description: "Get a verified 24-hour guest link for one unprotected sandbox draft page. Anyone with this link can view it. Never publish to resolve a 404.",
+    inputSchema: { pageId: z.number().int().positive() },
+  }, async ({ pageId }) => {
+    const site = d.sites.get(d.siteId);
+    const preview = site && await sandboxPreview(site, pageId).catch(() => undefined);
+    return preview ? text({ preview, expiresInHours: 24 }) : text({ error: "Guest preview unavailable. Check draft status and retry. Do not share an admin link." }, true);
+  });
   mcp.registerTool("create_website", {
     description: "Make this chat's website: a fresh, empty WordPress of its own in your sandbox (a few seconds), with Livecrafts, ACF and Elementor active and the Astra theme. "
       + "Call it when the request needs a website and the chat has none; one per chat (a second call returns the same one). Do not call it for questions. "

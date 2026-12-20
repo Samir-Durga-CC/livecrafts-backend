@@ -596,3 +596,14 @@ when no Chrome/Edge is installed — say so if that happens.
   workspace (company projects live there). Left: stop the Hostinger staging Node.js app; revoke the old personal-workspace
   Railway token; Samir's workspace role back to Member (his call).
   Empty duplicate project "Livecrafts" (cd1a1284…) deleted 2026-12-18 at Samir's request (Railway removes it fully after 2 days).
+
+## 2026-12-20 - local staging changes, not deployed
+- Sandbox draft pages: temporary 24h page grants via sandbox_preview and checkedNew. Installs a sandbox-only MU reader on demand via lc-wp, checks the guest response for page ID. One site per chat guidance.
+- Faster screenshot waits and blank-frame detection. Restore errors no longer substitute a new site, provider lookup errors propagate and checkpoint writes retry once.
+- Passed backend tsc, test/guest-preview.ts (guards, synthetic PNGs, save retry), wpbox-railway (66), website-pool (39).
+- Pending real WordPress/Railway verification: anonymous page, changed ID, expiry, latest draft edits, browser captures and cold wake. Docker engine unavailable locally. Both save attempts failing can still lose changes since last checkpoint.
+
+## 2026-12-20 - Hostinger migration (local, no push or live migration)
+- Chat menu > Deploy to Hostinger. Owner/root only, one configured fresh target, package expires after 15 minutes, explicit homepage/domain and server-side approval code. See docs/hostinger-migration.md for setup, recovery and exclusions.
+- Backend and web typecheck, web build (chunk warning), PHP parsing, test/hostinger-migration.ts and test/hostinger-install.sh passed. Bash fixture simulates WP-CLI, happy path and rollback after a mismatched homepage.
+- Still needs a real disposable Railway to Hostinger rehearsal. No local Docker daemon, no configured SSH destination or approval code. Verify WP-CLI, SQLite export, deployment, rollback, Elementor CSS and media on real infrastructure before production use.

@@ -1,3 +1,4 @@
+import { sandboxPreview } from "./wpbox/draftPreview.js";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -282,8 +283,14 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
     const v = extras.verifier;
     if (res?.ok) changed();
     if (!res?.ok || !res?.preview) return res;
-    if (!v) return { ...res, verification: notRun("page checks are switched off (LC_VERIFY_CHANGES=0).") };
-    return { ...res, verification: await v.newPost(res.preview, e) };
+    const verification = v ? await v.newPost(res.preview, e) : notRun("page checks are switched off (LC_VERIFY_CHANGES=0).");
+    if (bridge.site?.build?.sandboxId?.startsWith("wprw:") && /[?&]page_id=/.test(res.preview)) {
+      const preview = await sandboxPreview(bridge.site, Number(res.id)).catch(() => undefined);
+      return { ...res, verification, preview, previewInfo: preview
+        ? "Anyone with this link can view this draft page for 24 hours. Check its content before sharing."
+        : "Draft saved. Guest link unavailable. Retry sandbox_preview with pageId. Never share preview=true." };
+    }
+    return { ...res, verification };
   };
 
   const reading = {

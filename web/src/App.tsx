@@ -21,6 +21,7 @@ import type { SpeedRunSummary } from "./speed";
 import { QuickStartCard } from "./components/QuickStartCard";
 import { ContextMeter } from "./components/ContextMeter";
 import { DeployDialog } from "./components/DeployDialog";
+import { HostingerMigration } from "./components/HostingerMigration";
 import { HeaderSlot, useShell } from "./components/shell/ShellContext";
 import { Mark } from "./components/shell/Shell";
 import { replaceUrl, type Route } from "./router";
@@ -89,6 +90,7 @@ export default function App({ route }: { route: Route }) {
   const [problem, setProblem] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [deploying, setDeploying] = useState(false);
+  const [migrationSite, setMigrationSite] = useState("");
   const titles = shell.titles;
   const pinned = shell.pinned;
   const [ctx, setCtx] = useState<Context>({ pageUrl: params.get("page") ?? undefined, selectedTarget: params.get("target") ?? undefined });
@@ -746,6 +748,7 @@ export default function App({ route }: { route: Route }) {
             <MenuItem disabled={!jobId} onSelect={() => void deleteChat(jobId)}><Icon.Trash size={15} />Delete chat</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => void copy(`${location.origin}/?site=${siteId}&job=${jobId}`).then((ok) => { if (ok) say("Link copied"); })}><Icon.Share size={15} />Copy link to this chat</MenuItem>
             {narrow && site && <MenuItem onSelect={() => setDeploying(true)}><Icon.Upload size={15} />Deploy to the live site</MenuItem>}
+            {(job?.siteId || siteId) && <MenuItem onSelect={() => setMigrationSite(job?.siteId || siteId)}><Icon.Upload size={15} />Deploy to Hostinger</MenuItem>}
             <MenuSeparator />
             <MenuItem onSelect={() => setView(view === "quickstart" ? "work" : "quickstart")}><Icon.Plug size={15} />Quick start and plugin install</MenuItem>
             {canInstall && <MenuItem onSelect={() => void installApp()}><Icon.Window size={15} />Install as an app</MenuItem>}
@@ -762,6 +765,7 @@ export default function App({ route }: { route: Route }) {
       </HeaderSlot>
 
       {deploying && site && <DeployDialog siteId={site.id} siteName={site.name} onClose={() => setDeploying(false)} />}
+      {migrationSite && <HostingerMigration key={migrationSite} siteId={migrationSite} close={()=>setMigrationSite("")}/>}
       <div className="ws-body">
 
         {view === "quickstart" ? (
