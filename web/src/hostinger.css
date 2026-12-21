@@ -1,27 +1,45 @@
 /* =====================================================================================================================
-   Hostinger-style look with the DORA brand (2026-12-21). Loaded last (main.tsx), so it wins over the older sheets.
-   - Layout after Hostinger hPanel: a dark navy top bar running across the sidebar's head, a white sidebar, white
-     rounded cards with a soft shadow on a pale canvas, "Next steps"-style attention list above the websites.
-   - Brand after DORA (staging.project-in-progress.com/dora): DM Sans, the blue -> violet -> purple gradient on the
-     primary action, the active nav item and the logo mark.
-   Tokens live in theme.css (--primary, --grad, --navy, --sans). This file only re-dresses existing parts.
+   Hostinger hPanel look with the DORA brand (2026-12-21). Loaded last (main.tsx), so it wins over the older sheets.
+   Measured in hPanel itself: see docs/hostinger-hpanel-notes.md.
+   - Frame: the window is navy; a 64px navy top bar; sidebar + content sit on ONE rounded sheet inset 8px from the
+     edges (sidebar grey, content pale). The active nav item is a white pill.
+   - Type: DM Sans, headings in regular/medium weight (hPanel never bolds them), text #18181a / #58585e.
+   - Parts: buttons 32px radius 12 bold; cards radius 24 with a hairline; feature cards radius 32 with a soft shadow;
+     segmented = grey track with a white pill.
+   - Brand after DORA: the violet + gradient on the primary action, the agent button and the logo mark.
    ===================================================================================================================== */
 
-:root {
-  --bg: light-dark(#f4f5fa, #10121a);
-  --line: light-dark(#e6e8f0, #2a2d3a);
-  --line-strong: light-dark(#d3d6e2, #3a3e4e);
-  --r-md: 10px;
-  --r-lg: 16px;
-  --r-xl: 18px;
-  --shadow-card: 0 1px 2px light-dark(rgb(17 26 48 / .04), rgb(0 0 0 / .3)), 0 8px 24px -8px light-dark(rgb(17 26 48 / .10), rgb(0 0 0 / .55));
-  --shadow-card-hover: 0 14px 34px -12px light-dark(rgb(101 71 255 / .25), rgb(0 0 0 / .7));
+/* polish.css re-tints every page but the chat (green primary, white canvas): same selector list, so this wins. */
+:root,
+.lc-app:not(.route-chat,.route-autopilot,.route-run), .lc-app:has(.start-page), .signin {
+  --bg: light-dark(#f5f5f6, #121318);
+  --surface: light-dark(#ffffff, #1b1c23);
+  --inset: light-dark(#f5f5f6, #22232b);
+  --hover: light-dark(rgb(0 0 0 / .05), rgb(255 255 255 / .06));
+  --press: light-dark(rgb(0 0 0 / .08), rgb(255 255 255 / .1));
+  --fg: light-dark(#18181a, #f4f4f6);
+  --fg-2: light-dark(#2e2e33, #dcdce2);
+  --fg-3: light-dark(#58585e, #a9a9b3);
+  --fg-4: light-dark(#7c7c84, #84848e);
+  --line: light-dark(rgb(0 0 0 / .1), rgb(255 255 255 / .1));
+  --line-strong: light-dark(rgb(0 0 0 / .18), rgb(255 255 255 / .2));
+  --primary: light-dark(#5b3ff5, #9b8aff);
+  --primary-hover: light-dark(#4a2fe0, #b0a2ff);
+  --primary-soft: light-dark(#efebff, #262046);
+  --accent-soft: var(--primary-soft);
+  --ring: var(--primary);
+  --navy: #110c29;
+  --side: light-dark(#e9e9ec, #191a21);
+  --r-sm: 8px; --r-md: 12px; --r-lg: 24px; --r-xl: 24px;
+  --shadow-card: none;
+  --shadow-soft: 0 12px 48px -16px light-dark(rgb(0 0 0 / .05), rgb(0 0 0 / .5)), 0 4px 16px -8px light-dark(rgb(0 0 0 / .05), rgb(0 0 0 / .4));
+  --shadow-card-hover: 0 12px 32px -14px light-dark(rgb(17 12 41 / .18), rgb(0 0 0 / .7));
+  --ring-hair: 0 0 0 1px var(--line);
 }
 body { font-family: var(--sans); }
 
-/* ---------------------------------------------------------------- navy top bar (hPanel)
-   color-scheme: dark makes every light-dark() token inside resolve to its dark value, so the controls the chat page
-   puts in the top bar (site switcher, layout menu, Deploy...) stay readable, and the menus they open match. */
+/* ---------------------------------------------------------------- frame: navy window, one rounded sheet */
+.lc-app { background: var(--navy); }
 .app-top, .app-side .sb-head {
   color-scheme: dark;
   --surface: var(--navy);
@@ -29,62 +47,117 @@ body { font-family: var(--sans); }
   --press: rgb(255 255 255 / .14);
   --line: rgb(255 255 255 / .12);
   --line-strong: rgb(255 255 255 / .2);
+  --fg: #f8f9fa; --fg-2: #e6e6ee; --fg-3: rgb(255 255 255 / .66);
   background: var(--navy);
-  color: #f3f4fb;
+  color: #f8f9fa;
 }
-.app-top { height: 56px; border-bottom: 0; padding: 0 14px; }
-.app-top .app-crumb { color: rgb(255 255 255 / .92); font-weight: 600; }
+.app-top { height: 64px; border-bottom: 0; padding: 0 16px 0 12px; gap: 8px; }
+.app-top .app-crumb { color: #fff; font-weight: 500; font-size: 14px; }
 .app-top .app-crumb a { color: rgb(255 255 255 / .6); text-decoration: none; }
 .app-top .app-crumb a:hover { color: #fff; }
-.app-top .icon-btn { color: rgb(255 255 255 / .82); }
-.app-top .icon-btn:hover { color: #fff; }
-.app-top .btn:not(.primary) { background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .14); color: #f3f4fb; }
+.app-top .icon-btn { color: rgb(255 255 255 / .82); border-radius: 12px; }
+.app-top .icon-btn:hover { color: #fff; background: rgb(255 255 255 / .08); }
+.app-top .btn:not(.primary) { background: rgb(255 255 255 / .08); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); border-color: transparent; color: #f8f9fa; }
 .app-top .btn:not(.primary):hover { background: rgb(255 255 255 / .14); }
+.app-top-sep { background: rgb(255 255 255 / .14); }
+.app-bg-count, .app-top .notif-count, .app-top [class*="bell"] .num { background: #d63163; color: #fff; }
 
-/* The sidebar's brand row sits in the same navy band as the top bar: one bar across the window. */
-.app-side { background: light-dark(#ffffff, #141621); border-right-color: var(--line); }
-.app-side .sb { padding-top: 0; }
-.app-side .sb-head { height: 56px; margin: 0 -8px 8px; padding: 0 14px; }
-.sb-brand { color: #fff; font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
-.sb-mark { width: 30px; height: 30px; border-radius: 10px; background: var(--grad); color: #fff; box-shadow: var(--grad-shadow); }
+.app-main { margin: 0 8px 8px 0; border-radius: 0 24px 24px 0; background: var(--bg); }
+.lc-app:not(.with-side) .app-main { margin-left: 8px; border-radius: 24px; }
+
+.app-side {
+  position: relative; padding: 64px 0 8px 8px; border-right: 0; background: var(--navy);
+  --fg-2: light-dark(#18181a, #e6e6ee); --fg-3: light-dark(#58585e, #a9a9b3); --press: var(--hover);
+}
+.lc-app .app-side { background: var(--navy); }
+.app-side .sb {
+  background: var(--side); border-radius: 24px 0 0 24px; padding: 12px 12px 10px; gap: 8px;
+}
+.app-side .sb-head { position: absolute; top: 0; left: 0; right: 0; height: 64px; margin: 0; padding: 0 20px; }
+.app-side .sb-resize { z-index: 2; }
+.app-side .sb-brand { color: #fff; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.sb-mark { width: 34px; height: 34px; border-radius: 11px; background: var(--grad); color: #fff; box-shadow: none; }
 
 /* ---------------------------------------------------------------- sidebar */
+/* "New session" is the agent's front door, like hPanel's "Ask Agent": a soft white pill with the agent in violet. */
 .sb-new.sb-link {
-  height: 40px !important; justify-content: center; gap: 8px; margin-bottom: 4px;
-  border-radius: 12px; background: var(--grad); color: #fff; font-weight: 600; box-shadow: var(--grad-shadow);
+  height: 44px !important; justify-content: flex-start; gap: 10px; margin: 0 0 6px; padding: 0 14px 0 8px;
+  border-radius: 999px; background: light-dark(rgb(255 255 255 / .75), rgb(255 255 255 / .06)); color: var(--fg);
+  font-weight: 600; box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0 / .04), rgb(255 255 255 / .06));
 }
-.sb-new.sb-link .sb-ico { color: #fff; }
-.sb-new.sb-link .sb-text { flex: none; }
-.sb-new.sb-link:hover { background: var(--grad-hover); color: #fff; }
-.sb-link { border-radius: 10px; font-weight: 500; }
-.sb-link.on { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.sb-new.sb-link .sb-ico { width: 28px; height: 28px; border-radius: 999px; background: var(--grad); color: #fff; }
+.sb-new.sb-link .sb-text { flex: 1; }
+.sb-new.sb-link:hover { background: light-dark(#fff, rgb(255 255 255 / .1)); color: var(--fg); }
+.sb-new.sb-link:hover .sb-ico { color: #fff; }
+.sb-link { height: 36px; gap: 12px; padding: 0 12px 0 14px; border-radius: 12px; font-size: 14px; font-weight: 400; color: var(--fg); }
+.sb-link:hover { background: light-dark(rgb(255 255 255 / .55), rgb(255 255 255 / .05)); }
+.sb-link .sb-ico { color: var(--fg); }
+.sb-link.on { background: light-dark(#ffffff, rgb(255 255 255 / .1)); color: var(--fg); font-weight: 500; box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / .04), transparent); }
 .sb-link.on .sb-ico { color: var(--primary); }
-.sb-badge { background: var(--danger-bg); color: var(--danger); font-weight: 700; }
+.sb-label { height: 32px; padding: 0 12px 0 14px; font-size: 13px; font-weight: 500; color: var(--fg-3); }
+.sb-badge { background: #d63163; color: #fff; font-weight: 600; }
+.sb-foot { border-top-color: var(--line); }
 
-/* ---------------------------------------------------------------- buttons */
-.btn { border-radius: var(--r-md); font-weight: 600; }
+/* ---------------------------------------------------------------- buttons (hPanel: 32px, radius 12, bold) */
+.btn {
+  min-height: 32px; border-radius: 12px; font-weight: 700; font-size: 14px;
+  background: var(--surface); border-color: transparent; box-shadow: var(--ring-hair); color: var(--fg);
+}
+.btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--inset); }
+.btn.sm { min-height: 28px; font-size: 13px; border-radius: 10px; }
+.btn.ghost { background: transparent; box-shadow: none; }
+.btn.ghost:hover:not(:disabled) { background: var(--hover); }
+.btn.dark { background: light-dark(#18181a, #f4f4f6); color: light-dark(#f8f9fa, #18181a); box-shadow: none; }
+.btn.dark:hover:not(:disabled) { background: light-dark(#2e2e33, #ffffff); }
 .btn.primary, .btn.primary[data-slot] {
-  background: var(--grad); border-color: transparent; color: #fff; box-shadow: var(--grad-shadow);
+  background: var(--grad); border-color: transparent; color: #fff; box-shadow: none;
 }
-.btn.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--grad-hover); border-color: transparent; }
-.btn.primary:disabled, .btn.primary[aria-disabled="true"] { box-shadow: none; }
+.btn.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--grad-hover); }
+.btn.danger-solid { box-shadow: none; }
+.icon-btn { border-radius: 12px; }
 
-/* ---------------------------------------------------------------- page, cards */
-.page-title { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
-.stat-tile, .site-card, .attention, .sites-table, .report-bar {
-  border-radius: var(--r-lg); box-shadow: var(--shadow-card);
+/* ---------------------------------------------------------------- fields */
+.input, .select-native, .textarea {
+  border-radius: 12px; border-color: transparent; box-shadow: var(--ring-hair); background: var(--surface);
 }
-.stat-tile { padding: 18px 20px; }
-.stat-tile .stat-value { font-size: 28px; font-weight: 700; }
-.site-card:hover { border-color: light-dark(#cfc8ff, #4a3f8f); box-shadow: var(--shadow-card-hover); }
-.segmented, [data-slot="segmented"] { border-radius: 12px; }
-.input { border-radius: var(--r-md); }
+.input:focus, .select-native:focus, .textarea:focus, .input:focus-visible {
+  border-color: transparent; outline: 0; box-shadow: 0 0 0 1px var(--primary), 0 0 0 4px var(--primary-soft);
+}
+
+/* ---------------------------------------------------------------- segmented: grey track, white pill */
+[data-slot="segmented-control"] { padding: 2px; border: 0; border-radius: 12px; background: light-dark(rgb(0 0 0 / .05), rgb(255 255 255 / .06)); }
+[data-slot="segmented-control-indicator"] {
+  border-radius: 10px; background: light-dark(#fff, #34353f);
+  box-shadow: 0 2px 6px light-dark(rgb(0 0 0 / .1), rgb(0 0 0 / .4)), inset 0 0 0 1px light-dark(rgb(0 0 0 / .05), rgb(255 255 255 / .06));
+}
+[data-slot="segmented-control-item"] { height: 28px; padding: 0 12px; border-radius: 10px; font-size: 12px; font-weight: 600; color: var(--fg-3); }
+
+/* ---------------------------------------------------------------- page and type */
+.page { max-width: 1180px; padding: 32px 32px 40px; }
+.page.wide { max-width: none; }
+.page-title { font-size: 28px; line-height: 36px; font-weight: 500; letter-spacing: -.015em; }
+.page-desc, .page-header p { color: var(--fg-3); }
+.section-heading, .sec-title { font-weight: 500; }
+
+/* ---------------------------------------------------------------- cards */
+.card, .stat-tile, .site-card, .attention, .sites-table, .report-bar, .table-card {
+  border-radius: 24px; border: 1px solid var(--line); box-shadow: none; background: var(--surface);
+}
+.stat-tile { padding: 16px 18px; border-radius: 20px; }
+.stat-tile .stat-value { font-size: 26px; font-weight: 600; letter-spacing: -.01em; }
+.site-card:hover { border-color: light-dark(rgb(91 63 245 / .35), rgb(155 138 255 / .4)); box-shadow: var(--shadow-card-hover); }
+.badge, [data-slot="badge"] { border-radius: 8px; }
+
+/* ---------------------------------------------------------------- site tiles (cards view): picture inset like hPanel */
+.site-cards:not(.rows) .site-card { padding: 6px; }
+.site-cards:not(.rows) .site-card-pic { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.site-cards:not(.rows) .site-card-body { padding: 10px 8px 6px; }
 
 /* ---------------------------------------------------------------- Websites: "Needs your attention" as hPanel's Next steps */
-.dash .attention.next-steps { position: static; border-color: var(--line); }
-.next-steps .att-title { padding: 16px 20px; font-size: 15px; }
+.dash .attention.next-steps { position: static; border: 0; border-radius: 32px; padding: 12px; box-shadow: var(--shadow-soft); }
+.next-steps .att-title { padding: 8px 12px 12px; font-size: 16px; font-weight: 500; border: 0; }
 .next-steps .att-hint {
-  display: flex; align-items: center; gap: 14px; margin: 14px 20px; padding: 14px 16px; border-radius: 14px;
+  display: flex; align-items: center; gap: 14px; margin: 0 0 8px; padding: 12px 14px; border-radius: 16px;
   background: linear-gradient(100deg, light-dark(#eef3ff, #1a2140), light-dark(#f3eeff, #241b44));
   border: 1px solid light-dark(#dcd6ff, #3a3170);
 }
@@ -92,19 +165,21 @@ body { font-family: var(--sans); }
 .next-steps .att-hint b { display: block; color: var(--fg); font-size: 14px; }
 .next-steps .att-hint small { color: var(--fg-3); font-size: 13px; }
 .next-steps .att-hint .btn { margin-left: auto; flex: none; }
-.next-steps .att-item { grid-template-columns: auto minmax(0, 1fr); align-items: center; padding: 13px 20px; }
+.next-steps .att-item { grid-template-columns: auto minmax(0, 1fr); align-items: center; min-height: 56px; padding: 10px 14px; margin-top: 8px; border: 0; border-radius: 12px; background: var(--inset); }
+.next-steps .att-item:first-of-type { margin-top: 0; }
 .next-steps .att-body { flex-direction: row; align-items: center; gap: 12px; flex-wrap: wrap; }
 .next-steps .att-name { flex: 0 1 auto; font-size: 14px; }
 .next-steps .att-meta { flex: 1 1 200px; -webkit-line-clamp: 1; }
 .next-steps .att-acts { margin: 0 0 0 auto; flex-wrap: nowrap; }
-.next-steps .att-calm { padding: 14px 20px 16px; }
+.next-steps .att-calm { padding: 6px 12px 10px; }
 
 /* ---------------------------------------------------------------- Websites: one row per site (hPanel website list) */
-.site-cards.rows { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.site-cards.rows { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .site-cards.rows .site-card {
   display: grid; grid-template-columns: 210px minmax(0, 1fr); align-items: stretch; flex-direction: row;
 }
-.site-cards.rows .site-card-pic { border-bottom: 0; margin: 12px 0 12px 12px; border-radius: 12px; overflow: hidden; }
+.site-cards.rows .site-card { padding: 6px; }
+.site-cards.rows .site-card-pic { border: 1px solid var(--line); margin: 0; border-radius: 18px; overflow: hidden; }
 .site-cards.rows .site-card-pic .site-thumb { height: 100%; min-height: 118px; aspect-ratio: auto; }
 .site-cards.rows .site-card-pic .site-thumb img { height: 100%; object-fit: cover; object-position: top; }
 .site-cards.rows .site-card-body {
@@ -128,4 +203,42 @@ body { font-family: var(--sans); }
   .site-cards.rows .site-card-foot { align-items: stretch; max-width: none; }
   .next-steps .att-acts { margin-left: 0; }
   .next-steps .att-hint { flex-wrap: wrap; }
+}
+
+/* ---------------------------------------------------------------- Websites: toolbar card (hPanel's websites header) */
+.dash .sites-bar { padding: 12px 16px; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); gap: 10px; }
+.dash .sites-search { flex: 1 1 280px; max-width: 520px; min-height: 32px; padding-left: 36px;
+  background: var(--surface) no-repeat 12px 50% / 16px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2358585e' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E"); }
+.dash .sites { gap: 12px; }
+.dash-grid { gap: 24px; }
+.dash .stats-row { gap: 12px; }
+.dash-h2 { font-size: 20px; line-height: 28px; font-weight: 500; }
+
+/* ---------------------------------------------------------------- match polish.css's specificity so these win */
+.lc-app .app-side .sb-link { min-height: 36px; padding: 0 12px 0 14px; border-radius: 12px; font-size: 14px; }
+.lc-app .app-side .sb-link.on, .lc-app:has(.start-page) .app-side .sb-link.on {
+  background: light-dark(#ffffff, rgb(255 255 255 / .1)); color: var(--fg); font-weight: 500;
+  box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / .04), transparent);
+}
+.lc-app .app-side .sb-new.sb-link, .lc-app:has(.start-page) .app-side .sb-new.sb-link {
+  min-height: 44px; padding: 0 14px 0 8px; border-radius: 999px; font-weight: 600; color: var(--fg);
+  background: light-dark(rgb(255 255 255 / .75), rgb(255 255 255 / .06));
+}
+.lc-app .app-side .sb-new.sb-link:hover { background: light-dark(#fff, rgb(255 255 255 / .1)); }
+.lc-app .sb-brand-name { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.lc-app .sb-mark { width: 34px; height: 34px; }
+.lc-app:not(.route-chat,.route-run,.route-autopilot) .page-title, .start-page h1, .signin h1 {
+  font-size: clamp(24px, 2vw, 30px); line-height: 1.25; font-weight: 500; letter-spacing: -.015em;
+}
+.lc-app:not(.route-chat,.route-run,.route-autopilot) .page-desc { font-size: 14px; color: var(--fg-3); }
+.lc-app:not(.route-chat,.route-run,.route-autopilot) .page-actions .btn { min-height: 32px; }
+
+/* ---------------------------------------------------------------- phones: thinner frame, tighter page */
+@media (max-width: 700px) {
+  .app-main, .lc-app:not(.with-side) .app-main { margin: 0 6px 6px; border-radius: 20px; }
+  .app-top { height: 56px; }
+  .page { padding: 20px 14px 32px; }
+  .dash .sites-bar { padding: 10px; border-radius: 20px; }
+  .dash .sites-search { flex-basis: 100%; max-width: none; }
+  .site-cards.rows .site-card, .site-card { min-width: 0; max-width: 100%; }
 }

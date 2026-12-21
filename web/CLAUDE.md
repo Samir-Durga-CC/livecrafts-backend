@@ -14,9 +14,13 @@ The app (`/`, `/autopilot`, `/tasks`, `/support`, `/library`, `/admin`, `/model-
 
 ## Visual system
 
-**Look (2026-12-21)** - Hostinger hPanel layout with the DORA brand (staging.project-in-progress.com/dora): a navy
-top bar (`--navy`) that runs across the sidebar's head, a white sidebar, white cards with radius 16 and a soft shadow
-(`--shadow-card`) on a pale canvas. The overrides live in `src/hostinger.css`, loaded last.
+**Look (2026-12-21)** - Hostinger hPanel's frame with the DORA brand (notes: `../docs/hostinger-hpanel-notes.md`):
+the window is navy (`--navy`) with a 64px top bar; the sidebar (`--side`, grey) and the page (`--bg`, pale) sit on one
+sheet inset 8px from the edges with 24px outer corners. The active nav item is a white pill with a violet icon.
+Headings are regular/medium weight, never bold. Buttons 32px, radius 12, bold; cards radius 24 with a hairline and no
+shadow; one feature card per page may be radius 32 with `--shadow-soft` (the Websites "Next steps"). Segmented =
+grey track with a white pill. The overrides live in `src/hostinger.css`, loaded last; polish.css uses
+`.lc-app:not(.route-chat…)` selectors, so rules that must beat it repeat that selector.
 
 **Palette** - graphite neutrals with one brand hue: **DORA violet** (`--primary`, `#5b3ff5` light, `#9b8aff` dark),
 and the DORA gradient `--grad` (blue `#1769ff` → violet `#6547ff` → purple `#a243ff`) on primary buttons, the
@@ -38,12 +42,12 @@ Gradient only through `--grad` on the parts named above; no gradient text, glow 
 `--accent` as a hue…) are bridged in `theme.css` so the older screens still render; don't use them in new code.
 
 **Type** - DM Sans, as in Hostinger hPanel (`--sans`, and `--display` for titles and big numbers), JetBrains Mono (`--mono`, `.mono`)
-for code, addresses and ids. Weights 400/500/600, 700 for page titles and big numbers. Body 13-14px, labels 12.5px. Labels, menu group
-labels and eyebrows are sentence case, never tracked capitals. Every number that can change gets `.num` (tabular figures). Page titles come from `PageHeader` (30px, 700).
+for code, addresses and ids. Weights 400/500/600; titles 500, buttons 700. Body 13-14px, labels 12.5px. Labels, menu group
+labels and eyebrows are sentence case, never tracked capitals. Every number that can change gets `.num` (tabular figures). Page titles come from `PageHeader` (24-30px, 500).
 
-**Shape** - a scale, not one value: `--r-xs` 4 · `--r-sm` 6 · `--r-md` 10 · `--r-lg` 16 · `--r-xl` 18
-(badges 6, buttons and inputs 10, cards and tables 16, dialogs 18; set in `hostinger.css`). Cards: a `--line` border
-on `--surface` with `--shadow-card`; floating layers use `--shadow-pop`; clickable cards lift to `--shadow-card-hover`.
+**Shape** - a scale, not one value: `--r-xs` 4 · `--r-sm` 8 · `--r-md` 12 · `--r-lg` 24 · `--r-xl` 24
+(in `hostinger.css`: badges 8, buttons and inputs 12, cards, tables and dialogs 24). Cards: a `--line` hairline
+on `--surface`, no shadow; floating layers use `--shadow-pop`; clickable cards lift to `--shadow-card-hover`.
 
 **Icons** - one family: `Lu` in `src/icons.tsx` (Lucide's outline set, ISC licence, stroke 1.75) for navigation, page
 headers, stat-tile labels and actions; the older `Icon` set (stroke 1.8, the same grid) stays where it is. Add a
@@ -70,7 +74,7 @@ is handled in `theme.css`; don't add motion outside it. One ambient animation pe
 | Empty, zero or "not for you" state | `EmptyState` (icon + title + one sentence + one action) |
 | Loading | `Skeleton`, shaped like the final layout; `.spin` only in small spots |
 | Status or tag | `Badge` (`default` `outline` `info` `warning` `success` `danger` `dark`) |
-| Buttons | `.btn` + `primary` / `ghost` / `danger` / `danger-solid` / `accent` (widget); `.sm`; icon-only buttons need `aria-label` |
+| Buttons | `.btn` (outline) + `primary` (gradient) / `dark` (strong secondary) / `ghost` / `danger` / `danger-solid` / `accent` (widget); `.sm`; icon-only buttons need `aria-label` |
 | Fields | `.field` > `.field-label` + `.input` / `.textarea` / `.select-native` + `.field-hint` |
 | One of 2-6 options | `Segmented` |
 | On/off setting | `Switch`, inside a `<label>` (`.switch-row` for a described one) |
