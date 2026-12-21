@@ -56,3 +56,45 @@ if (set_transient("lc_page_" . hash("sha256", "${key}"), ${id}, DAY_IN_SECONDS))
   await response.body?.cancel();
   if (response.status === 200 && response.headers.get("x-lc-page") === String(id)) return url.href;
 }
+
+/** Only resolve URLs in this site's own path, even on a shared sandbox host. */
+export function previewTarget(base: string, href: string) {
+  const root = new URL(base);
+  const page = new URL(href);
+  const path = root.pathname.replace(/\/+$/, "");
+  if (root.origin !== page.origin || page.username || page.password ||
+      !(page.pathname === path || page.pathname.startsWith(path + "/"))) return;
+  const tail = page.pathname.slice(path.length).replace(/^\/+|\/+$/g, "");
+  const q = page.searchParams;
+  if (tail && !/^wp-admin(?:\/post\.php)?$|^wp-login\.php$/.test(tail) && !q.has("preview")) return;
+  const id = q.get("page_id") || q.get("preview_id") || q.get("post") || q.get("p");
+  if (id) return /^[1-9]\d*$/.test(id) && Number.isSafeInteger(+id) ? +id : undefined;
+  if (!tail && ![...q.keys()].some(k => !["preview", "lc_preview", "lc_page_view"].includes(k))) return 0;
+}
+
+/** Never guess between several drafts or fall back to WordPress's sample posts index. */
+export async function resolvePreview(site: Site, href: string) {
+  if (!site.build?.sandboxId?.startsWith("wprw:")) return;
+  const id = previewTarget(site.url, href);
+  if (id === undefined) return;
+  const { siteBox } = await import("../opencode/sandboxHost.js");
+  const box = await siteBox(site.id);
+  if (!box) return;
+  const script = `$id = ${id};
+if (!$id && get_option("show_on_front") === "page") $id = (int)get_option("page_on_front");
+if (!$id) {
+  $ids = get_posts(["post_type"=>"page","post_status"=>"draft","has_password"=>false,"fields"=>"ids","numberposts"=>2]);
+  if (count($ids) !== 1) return;
+  $id = $ids[0];
+}
+$p = get_post($id);
+if ($p && $p->post_type === "page" && $p->post_password === "" && in_array($p->post_status, ["publish","draft"], true))
+  echo "LC_TARGET:" . $p->post_status . ":" . $p->ID;`;
+  const result = await box.provider.exec(box.sandboxId, `${RUN_AS_LC} lc-wp wp eval ${shQuote(script)}`, 15);
+  const found = /LC_TARGET:(publish|draft):(\d+)/.exec(result.stdout);
+  if (!found) return;
+  if (found[1] === "draft") return sandboxPreview(site, Number(found[2]));
+  const page = new URL(site.url.replace(/\/+$/, "") + "/");
+  page.searchParams.set("page_id", found[2]);
+  return page.href;
+}

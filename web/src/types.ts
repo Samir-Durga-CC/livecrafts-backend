@@ -1,5 +1,5 @@
 export interface Hosting { provider: "hostinger"; username: string; domain: string; dir: string }
-export interface Site { id: string; name: string; url: string; username: string; createdAt: string; hosting?: Hosting | null }
+export interface Site { sandbox?: boolean; id: string; name: string; url: string; username: string; createdAt: string; hosting?: Hosting | null }
 
 export interface HostingerHealth {
   configured: boolean; connected: boolean; tokenSource: "env" | "saved" | "none";

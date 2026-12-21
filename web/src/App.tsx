@@ -1,8 +1,9 @@
+import { PreviewSite, guestUrl, needsGuest } from "./workspace/guest";
 import { StartPage } from "./StartPage";
 import type { AgentFrame } from "./workspace/AgentPointer";
 import { baseTool, stepDoing, stepTarget } from "./components/StepTrail";
 import { pendingLogs, clearTransfer } from "./runLogs";
-import { setLinkOpener } from "./components/Markdown";
+import { openChatLink, setLinkOpener } from "./components/Markdown";
 import { ErrorNote } from "./components/ErrorNote";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
@@ -137,7 +138,10 @@ export default function App({ route }: { route: Route }) {
     setLayoutState((cur) => { const next = cur === "chat" ? "split" : cur; prefsWs.setLayout(next); return next; });
   }, [setTab]);
   useEffect(() => {
-    setLinkOpener((url) => {
+    let current = true;
+    let click = 0;
+    setLinkOpener(async (url) => {
+      const request = ++click;
       showTab("browser");
       setAgentFrame(undefined);
       const base = sites.find((s) => s.id === siteId)?.url.replace(/\/+$/, "");
@@ -145,10 +149,16 @@ export default function App({ route }: { route: Route }) {
       const target = new URL(url);
       const sameSite = base && (target.origin + target.pathname === base || (target.origin + target.pathname).startsWith(base + "/"));
       if (sameSite && !driver) setNavigate({ url: target.href, n: Date.now() });
-      else setOpenUrl({ url: target.href, n: Date.now() });
+      else {
+        const selected = sites.find(s => s.id === siteId);
+        try {
+          const resolved = selected && needsGuest(selected, url) ? await guestUrl(selected, url) : target.href;
+          if (current && click === request) setOpenUrl({ url: resolved, n: Date.now() });
+        } catch { if (current && click === request) toast.error("Could not verify the draft preview."); }
+      }
     });
-    return () => setLinkOpener(null);
-  }, [showTab, sites, siteId, driver]);
+    return () => { current = false; setLinkOpener(null); };
+  }, [showTab, sites, siteId, driver, jobId]);
   useEffect(() => { try { localStorage.setItem("lc_device", device); } catch { /* ignore */ } }, [device]);
   // A website that lives in a sandbox: open in this tab = its machine is woken now and kept awake (every 3 min while the
   // tab is visible), so a message does not wait for it to come back. Other sites answer { sandbox: false }: no more calls.
@@ -254,7 +264,7 @@ export default function App({ route }: { route: Route }) {
       else if (e.type === "plan" && e.data.websiteName) refreshSites();
       else if (e.type === "site_ready") { refreshSites(); if (e.data.siteId) { const id = String(e.data.siteId); prefsWs.markSeen(id); setSiteId(id); } if (!browserShown) { browserShown = true; showTab("browser"); } }
       else if (e.type === "tool_end" && e.data.ok && WRITE_TOOLS.includes(String(e.data.tool)) && e.data.tool !== "wp_admin_save") {
-        setTab("preview");
+        if (!browserShown) setTab("preview");
         if ((e.data.tool === "create_page" || e.data.tool === "create_post" || e.data.tool === "create_blog_post") && e.data.ui?.link) setNavigate({ url: String(e.data.ui.link), n: Date.now() });
       }
       else if (e.type === "status" && (e.data.status === "completed" || e.data.status === "failed")) {
@@ -416,7 +426,7 @@ export default function App({ route }: { route: Route }) {
     if (jobId) await api.setApprovalMode(jobId, m).catch(guard);
     say(m === "auto" ? "Auto-approve: changes run without asking" : m === "every" ? "Ask for every change" : "Ask once per request");
   }
-  const openInPreview = (url: string) => { showTab("preview"); setNavigate({ url, n: Date.now() }); };
+  const openInPreview = (url: string) => { if (/^https?:\/\//i.test(url) && openChatLink(url)) return; showTab("preview"); setNavigate({ url, n: Date.now() }); };
   const copy = async (t: string) => {
     try { await navigator.clipboard.writeText(t); return true; }
     catch { say("Copy failed"); return false; }
@@ -525,6 +535,15 @@ export default function App({ route }: { route: Route }) {
     else await send(text, ids);
     if (logs) setLogDraft(undefined);
   };
+  const draftPage = useMemo(() => {
+    if (!site?.sandbox || !URL.canParse(site.url)) return;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ui = events[i].data.ui;
+      const link = ui?.preview || ui?.link || ui?.url;
+      if (typeof link === "string" && needsGuest(site, link) && /[?&](page_id|post|preview_id)=\d+/.test(link)) return link;
+    }
+    return site.url;
+  }, [site, events]);
   const composer = (compact: boolean) => (
     <Composer draft={starting ? example : undefined} compact={compact} disabled={(working || waiting) && !jobId} model={model} context={ctx} externalFile={attachedFile}
       onStop={working && jobId ? stop : undefined} stopping={stopping}
@@ -542,6 +561,12 @@ export default function App({ route }: { route: Route }) {
             {(!showPane || tab !== "browser") && (
               <button type="button" className="btn xs" onClick={() => showTab("browser")}><Icon.Window size={12} /> View browser</button>
             )}
+          </div>
+        )}
+        {draftPage && status === "completed" && !browserBusy && driver === null && (
+          <div className="chat-browser-bar">
+            <Icon.Window size={14} /><span className="grow">Website preview</span>
+            <button type="button" className="btn xs" onClick={() => openInPreview(draftPage)}>Open</button>
           </div>
         )}
         {queuedItems.length > 0 && (
@@ -661,6 +686,7 @@ export default function App({ route }: { route: Route }) {
   const healthOn = view === "work" && showPane && tab === "health";
   const siteOn = view === "work" && showPane && tab === "browser";
   return (
+    <PreviewSite.Provider value={site}>
     <div className={cx("ws in-shell", `ws-${layout}`, swapped && "ws-swapped", narrow && "ws-narrow")}>
       {starting ? <HeaderSlot side="left"><span className="app-crumb"><a href="/">Workspace</a> / New session</span></HeaderSlot> : <><HeaderSlot side="left">
         <Menu open={menu === "site"} onOpenChange={(o) => setMenu(o ? "site" : "")}>
@@ -852,6 +878,7 @@ export default function App({ route }: { route: Route }) {
           if (projectDialog === "new") { setProjectId(p.id); setSiteId(p.siteId); setJobId(""); say(`Project "${p.name}" made`); } else say(p.archived ? "Project archived" : "Project saved"); }} />}
       {blogOpen && siteId && <BlogDialog siteId={siteId} onClose={() => setBlogOpen(false)} onSubmit={startBlog} />}
     </div>
+    </PreviewSite.Provider>
   );
 }
 

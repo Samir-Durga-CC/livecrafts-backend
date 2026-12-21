@@ -1,3 +1,6 @@
+import { useContext } from "react";
+import { PreviewSite, needsGuest, openExternal } from "../workspace/guest";
+import { Icon } from "../icons";
 import { useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -26,15 +29,24 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 let linkOpener: ((url: string) => void) | null = null;
 export function setLinkOpener(f: ((url: string) => void) | null) { linkOpener = f; }
 
+export function openChatLink(url: string) {
+  if (linkOpener) { linkOpener(url); return true; }
+  return false;
+}
+
 /** The bot's answer: Markdown (bold, lists, links, tables, code), no raw HTML, with a typing caret while it streams. */
 export function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
+  const site = useContext(PreviewSite);
   return (
     <div className={`md ${streaming ? "streaming" : ""}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           pre: CodeBlock,
-          a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noreferrer" onClick={(e) => {
+          a: ({ node: _n, ...p }) => needsGuest(site, p.href ?? "") ? <span>
+            <button type="button" className="fd-link" onClick={() => linkOpener?.(p.href!)}>{/^https?:/.test(String(p.children)) ? "Draft preview" : p.children} · Open</button>
+            <button type="button" className="ghost-icon xs" aria-label="Open in browser" title="Open in browser" onClick={() => openExternal(site, p.href!)}><Icon.External size={13} /></button>
+          </span> : <a {...p} target="_blank" rel="noreferrer" onClick={(e) => {
             const href = String(p.href ?? "");
             if (!linkOpener || !/^https?:\/\//i.test(href) || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault(); linkOpener(href);

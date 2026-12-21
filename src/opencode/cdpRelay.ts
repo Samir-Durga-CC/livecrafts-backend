@@ -265,7 +265,7 @@ export async function sandboxBrowserShot(jobId: string, scale = 0.5): Promise<{ 
 }
 
 /** Pipe one Playwright MCP connection to Steel, watching it for the pane. */
-export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string | WebSocket) {
+export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string | WebSocket, draftLink?: (url: string) => Promise<string> | undefined) {
   const up = typeof upstreamUrl === "string" ? new WebSocket(upstreamUrl, { perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 }) : upstreamUrl;
   const pendingToUp: (string | Buffer)[] = [];
   const own = new Set<number>();
@@ -298,13 +298,18 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string |
       r.send({ id, ...(sid ? { sessionId: sid } : {}), method, params });
     }),
     tabs: new Map(), seq: 0, mineTargets: new Set(),
-    select: (sid) => setActive(sid),
+    select: (sid) => { if (sid && r.tabs.has(sid)) { selected = sid; setActive(sid); } },
   };
   relays.get(jobId)?.watchers.forEach((l) => r.watchers.add(l));
   relays.set(jobId, r);
   for (const l of waiting.get(jobId) ?? []) r.watchers.add(l);
   waiting.delete(jobId);
   const emit = (m: WpMessage) => { for (const l of r.watchers) { try { l(m); } catch { /* a closed pane must not stop the work */ } } };
+  // A user-selected tab stays visible while the agent works in other tabs.
+  let selected: string | undefined;
+  const follow = (sid: string) => {
+    if (!selected && !personHas(r)) setActive(sid);
+  };
   const setActive = (sid: string | undefined) => {
     if (!sid || !r.pageSessions.has(sid) || r.active === sid) return;
     const was = r.active ? personHas(r) : null;
@@ -321,17 +326,33 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string |
     if (isBinary) return;
     const text = String(raw);
     let m: any; try { m = JSON.parse(text); } catch { return; }
+    // Rewrite preview navigations before Chrome can redirect the agent to wp-login.
+    if (m.method === "Page.navigate" && typeof m.params?.url === "string") {
+      const preview = draftLink?.(m.params.url);
+      if (preview) {
+        void preview.then(url => {
+          if (up.readyState !== WebSocket.OPEN || !r.tabs.has(m.sessionId)) throw Error();
+          follow(m.sessionId);
+          up.send(JSON.stringify({ ...m, params: { ...m.params, url } }));
+        }).catch(() => {
+          if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({
+            id: m.id, sessionId: m.sessionId, error: { code: -32000, message: "Draft preview unavailable. Check the saved page ID." },
+          }));
+        });
+        return;
+      }
+    }
     if (m.method === "Input.dispatchMouseEvent" && m.sessionId) {
-      setActive(m.sessionId);
+      follow(m.sessionId);
       const p = m.params ?? {};
       if (p.type === "mousePressed" || p.type === "mouseMoved") {
         emit({ type: "act", kind: p.type === "mousePressed" ? (p.clickCount === 2 ? "dblclick" : "click") : "hover",
-          x: p.x - 12, y: p.y - 12, w: 24, h: 24, label: "", tab: "t1", px: p.x, py: p.y, dur: p.type === "mouseMoved" ? 120 : 0 } as any);
+          x: p.x - 12, y: p.y - 12, w: 24, h: 24, label: "", tab: r.tabs.get(m.sessionId)?.tab ?? "t1", px: p.x, py: p.y, dur: p.type === "mouseMoved" ? 120 : 0 } as any);
       }
     } else if ((m.method === "Input.insertText" || m.method === "Input.dispatchKeyEvent") && m.sessionId) {
-      setActive(m.sessionId);
-    } else if ((m.method === "Page.navigate" || m.method === "Page.bringToFront") && m.sessionId) {
-      setActive(m.sessionId);
+      follow(m.sessionId);
+    } else if ((m.method === "Page.navigate" || (m.method === "Page.bringToFront" && r.tabs.get(m.sessionId)?.url !== "about:blank")) && m.sessionId) {
+      follow(m.sessionId);
     }
     if (up.readyState === WebSocket.OPEN) up.send(text); else pendingToUp.push(text);
   });
@@ -358,9 +379,11 @@ export function relayCdp(client: WebSocket, jobId: string, upstreamUrl: string |
         targetOf.set(sid, info.targetId);
         const mine = r.mineTargets.delete(info.targetId);
         r.tabs.set(sid, { tab: `t${++r.seq}`, targetId: info.targetId, context: info.browserContextId, url: info.url ?? "", title: info.title ?? "", mine });
+        if (mine) selected = sid;
         if (!r.active || mine) setActive(sid); else emit(tabMsg(r));
       }
     } else if (m.method === "Target.detachedFromTarget") {
+      if (selected === m.params?.sessionId) selected = undefined;
       r.pageSessions.delete(m.params?.sessionId);
       r.tabs.delete(m.params?.sessionId);
       if (r.active === m.params?.sessionId) { r.active = null; r.casting = null; setActive([...r.pageSessions].at(-1)); }

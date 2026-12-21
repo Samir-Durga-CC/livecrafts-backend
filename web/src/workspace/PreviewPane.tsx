@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { PreviewSite, needsGuest, guestUrl, openExternal } from "./guest";
 import { FramePointer, type AgentFrame } from "./AgentPointer";
 import { ConnectionNotice, useOffline } from "./ConnectionNotice";
 import { useEffect, useRef, useState } from "react";
@@ -42,6 +44,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
    */
   onBrowse?: (url: string) => void;
 }) {
+  const site = useContext(PreviewSite);
   const origin = siteUrl ? siteUrl.replace(/\/+$/, "") : "";
   const [tabs, setTabs] = useState([{ id: 1, list: ["/"], at: 0 }]);
   const [active, setActive] = useState(1);
@@ -125,6 +128,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
   }, [origin]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!navigate || !origin || !(navigate.url === origin || navigate.url.startsWith(origin + "/") || navigate.url.startsWith(origin + "?") || navigate.url.startsWith(origin + "#"))) return;
+    if (needsGuest(site, navigate.url)) setView("draft");
     go(navigate.url);
   }, [navigate, origin]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { try { localStorage.setItem("lc_view", view); } catch { /* ignore */ } }, [view]);
@@ -149,11 +153,29 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
     return () => ro.disconnect();
   }, [origin]);
 
-  const full = origin + path;
-  useEffect(() => { if (origin && path) onPage?.(full); }, [full]); // eslint-disable-line react-hooks/exhaustive-deps
-  const draftReady = view === "live" || !siteId || !!token || !!tokenErr;
+  const requested = origin + path;
+  const resolve = !!path && needsGuest(site, requested) && (view === "draft" || path !== "/");
+  const key = JSON.stringify([siteId, requested, stamp]);
+  const [guest, setGuest] = useState<{ key: string; url?: string }>();
+  useEffect(() => {
+    if (!resolve || !site) return;
+    let active = true;
+    void guestUrl(site, requested).then(url => {
+      if (active) setGuest({ key, url });
+    }, () => { if (active) setGuest({ key }); });
+    return () => { active = false; };
+  }, [resolve, key]);
+  const ready = !resolve || (guest?.key === key && !!guest.url);
+  const full = resolve && guest?.key === key && guest.url ? guest.url : requested;
+  useEffect(() => {
+    if (!origin || !path || !ready) return;
+    const address = new URL(resolve ? full : requested);
+    address.searchParams.delete("lc_page_view");
+    onPage?.(address.href);
+  }, [full, ready, resolve]); // eslint-disable-line react-hooks/exhaustive-deps
+  const draftReady = ready && (resolve || view === "live" || !siteId || !!token || !!tokenErr);
   const withToken = (u: string) => { if (view !== "draft" || !token) return u; try { const x = new URL(u); x.searchParams.set(token.param, token.value); return x.href; } catch { return u; } };
-  const src = draftReady ? withToken(withBust(full, stamp)) : "about:blank";
+  const src = draftReady ? (resolve ? full : withToken(withBust(full, stamp))) : "about:blank";
   const loading = loadedSrc !== src;
   const offline = useOffline();
   const [failedSrc, setFailedSrc] = useState("");
@@ -190,7 +212,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
   const pageComments = comments.filter((c) => c.url === full && c.device === device);
   const back = () => { setHist((h) => ({ ...h, at: Math.max(0, h.at - 1) })); setStamp(Date.now()); };
   const forward = () => { setHist((h) => ({ ...h, at: Math.min(h.list.length - 1, h.at + 1) })); setStamp(Date.now()); };
-  const openTab = () => window.open(shot?.url ?? full, "_blank", "noopener");
+  const openTab = () => openExternal(site, shot?.url ?? requested);
   const capturePreview = async () => {
     if (!siteId || capturing || !onAttachScreenshot) return;
     setCapturing(true);
@@ -262,6 +284,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
             <input ref={address} className="mono" placeholder="Enter a website address" value={shot?.url ?? draftPath} onFocus={e => { if (shot) setDismissed(agentFrame?.id ?? ""); e.currentTarget.select(); }} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
           </form>
           <div className="bp-nav">
+            <Tip content="Open in browser"><button type="button" className="ghost-icon xs" aria-label="Open in browser" disabled={!shot && !path} onClick={openTab}><Icon.External size={15} /></button></Tip>
             {onAttachScreenshot && siteId && (
               <Tip content="Add screenshot to chat">
                 <button type="button" className="ghost-icon xs" aria-label="Add screenshot to chat" disabled={capturing || !path || !!shot} onClick={() => void capturePreview()}>
@@ -292,7 +315,12 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
           <img src={shot.src} alt="Agent browser snapshot" />
           <FramePointer key={shot.id} frame={shot} />
         </button>}
-        {!path ? <div className="bp-blank"><b>New tab</b><span>Enter a website address above.</span></div> : <>
+        {!path ? <div className="bp-blank"><b>New tab</b><span>Enter a website address above.</span></div> : !ready ? (
+          <div className="bp-blank" role="status">{guest?.key === key ? <>
+            <b>Draft preview unavailable</b><span>Open a specific saved page or retry when the draft is ready.</span>
+            <button type="button" className="btn sm" onClick={() => setStamp(Date.now())}>Retry</button>
+          </> : <span>Checking preview…</span>}</div>
+        ) : <>
         {(offline || (!commenting && failedSrc === src)) && <ConnectionNotice
           detail={offline ? "Check your internet connection." : "Couldn’t reach " + host + "."}
           retry={() => setStamp(Date.now())} />}

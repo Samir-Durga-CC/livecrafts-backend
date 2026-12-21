@@ -258,7 +258,8 @@ console.log("\n7) tabs: the agent's tabs show in the pane; the person opens, use
   });
   const pair = new WebSocketServer({ port: 0 });
   await new Promise((r) => pair.on("listening", r));
-  const joined = new Promise<void>((r) => pair.on("connection", (server) => { relay.relayCdp(server as any, "job_t", `ws://127.0.0.1:${(chrome.address() as any).port}`); r(); }));
+  const joined = new Promise<void>((r) => pair.on("connection", (server) => { relay.relayCdp(server as any, "job_t", `ws://127.0.0.1:${(chrome.address() as any).port}`,
+    href => href.endsWith("?preview=true") ? Promise.resolve("https://site.example/?page_id=42&lc_page_view=test") : undefined); r(); }));
   const pw = new WebSocket(`ws://127.0.0.1:${(pair.address() as any).port}`);
   await joined;
   const seen: any[] = [];
@@ -272,6 +273,13 @@ console.log("\n7) tabs: the agent's tabs show in the pane; the person opens, use
   assert.deepEqual(lastTabs().list.map((t: any) => t.url), ["https://site.example/", "https://docs.example/"]); ok("the agent opens a second tab: both show in the pane");
   await relay.sandboxPane("job_t", { type: "tab", tab: lastTabs().list[1].id });
   assert.equal(lastTabs().active, lastTabs().list[1].id); ok("clicking a tab shows it");
+  pw.send(JSON.stringify({ id: 500, sessionId: "SA2", method: "Page.navigate", params: { url: "https://site.example/?preview=true" } }));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(got.find(m => m.id === 500)?.params.url, "https://site.example/?page_id=42&lc_page_view=test");
+  ok("agent preview navigation uses the guest URL before reaching Chromium");
+  pw.send(JSON.stringify({ id: 501, sessionId: "SA1", method: "Page.bringToFront" }));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(lastTabs().active, lastTabs().list[1].id); ok("background agent activity preserves the selected tab");
   const before = got.length;
   await relay.sandboxPane("job_t", { type: "mouse", action: "down", x: 5, y: 5 });
   assert.equal(got.slice(before).filter((m) => m.method?.startsWith("Input.")).length, 0); ok("the agent's own tab is not the person's to click");
@@ -284,7 +292,7 @@ console.log("\n7) tabs: the agent's tabs show in the pane; the person opens, use
   ok("+ opens a blank tab in the agent's browser (its context: the agent can see it)");
   assert.equal(lastTabs().list.length, 3); assert.equal(lastTabs().active, lastTabs().list[2].id); assert.equal(lastControl(), "person"); ok("the new tab is shown, and it is the person's");
   await relay.sandboxPane("job_t", { type: "goto", url: "1.1.1.1" });
-  const nav = got.find((m) => m.method === "Page.navigate");
+  const nav = got.find((m) => m.method === "Page.navigate" && m.sessionId === "SP2");
   assert.equal(nav.params.url, "https://1.1.1.1/"); assert.equal(nav.sessionId, "SP2"); ok("typing 1.1.1.1 in it goes to https://1.1.1.1/ in that tab");
   const b2 = got.length;
   await relay.sandboxPane("job_t", { type: "text", text: "hello" });

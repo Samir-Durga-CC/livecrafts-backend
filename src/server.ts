@@ -1,3 +1,4 @@
+import { previewTarget, resolvePreview } from "./wpbox/draftPreview.js";
 import http from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import nodeCrypto from "node:crypto";
@@ -91,7 +92,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   /** What the Section Gallery measured on each site (content box, theme container class, brand). */
   const sectionLayouts = new JsonStore<{ id: string; layout: SiteLayout; at: string }>(path.join(config.dataDir, "section-layouts"));
   const speed = opts.speed ?? defaultSpeedRuns();
-  const publicSite = (s: Site) => ({ id: s.id, name: s.name, url: s.url, username: s.username, createdAt: s.createdAt, hosting: s.hosting ?? null }); // never expose the password
+  const publicSite = (s: Site) => ({ sandbox: !!s.build?.sandboxId?.startsWith("wprw:"), id: s.id, name: s.name, url: s.url, username: s.username, createdAt: s.createdAt, hosting: s.hosting ?? null }); // never expose the password
   let lastHealth: HostingerHealth | null = null;
   const checkHostinger = async () => (lastHealth = await hostinger.health());
   /** Find the site's folder on Hostinger. Best effort: the site still works for content edits without it. */
@@ -436,6 +437,16 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
         if (!f) return send(res, 404, { error: "No picture of this site yet: the server's browser could not open it." });
         res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=3600" });
         return void fs.createReadStream(f).pipe(res);
+      }
+      const guest = url.pathname.match(/^\/sites\/([\w-]+)\/guest-preview$/);
+      if (guest && req.method === "POST") {
+        const site = sites.get(guest[1]);
+        if (!site || !canUseSite(caller, site.id)) return send(res, 404, { error: "Unknown site" });
+        if (caller.via === "widget" || (caller.via === "account" && caller.account.role === "client"))
+          return send(res, 403, { error: "Ask a workspace developer for a draft link." });
+        const body = await readJson(req);
+        const preview = await resolvePreview(site, String(body.url)).catch(() => undefined);
+        return preview ? send(res, 200, { preview }) : send(res, 422, { error: "No verified preview available. Open a specific saved page or retry after the draft is ready." });
       }
       const pt = url.pathname.match(/^\/sites\/([\w-]+)\/preview-token$/);
       if (pt && req.method === "POST") { // the console preview shows the DRAFT view (what editors see) with a short-lived view-only token
@@ -1579,7 +1590,17 @@ window.addEventListener('message',function(e){
       void connectSandboxCdp().then((upstream) => {
         if (socket.destroyed) { upstream.close(); return; }
         socket.once("close", () => upstream.close());
-        cdpWss.handleUpgrade(req, socket, head, (ws) => relayCdp(ws, pass.jobId, upstream));
+        cdpWss.handleUpgrade(req, socket, head, (ws) => relayCdp(ws, pass.jobId, upstream, href => {
+          const site = sites.get(pass.siteId);
+          if (!site?.build?.sandboxId?.startsWith("wprw:") || !URL.canParse(href)) return;
+          const url = new URL(href);
+          if (!url.searchParams.has("preview") || /\/wp-admin\//.test(url.pathname) ||
+              !URL.canParse(site.url) || previewTarget(site.url, href) === undefined) return;
+          return resolvePreview(site, href).then(link => {
+            if (!link) throw Error("Draft unavailable");
+            return link;
+          });
+        }));
       }, (error: Error) => {
         log("warn", "Sandbox browser unavailable", { jobId: pass.jobId, message: error.message });
         runner.emitExternal(pass.jobId, "bg_log", { level: "error", message: error.message });

@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { PreviewSite, openExternal } from "./guest";
 import { AgentPointer } from "./AgentPointer";
 import { ConnectionNotice, useOffline } from "./ConnectionNotice";
 import { BrowserTabs } from "./BrowserTabs";
@@ -121,6 +123,7 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
   const [signedOut, setSignedOut] = useState(false);
   const [act, setAct] = useState<Act | null>(null);
   const [framed, setFramed] = useState(false);
+  const previewSite = useContext(PreviewSite);
   const [opening, setOpening] = useState(false);
   const [hideTabs, setHideTabs] = useState(false);
   const [annotating, setAnnotating] = useState(false);
@@ -636,7 +639,7 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
       action={control ? <button type="button" className="btn sm" onClick={() => void openAdmin()} disabled={opening}><Icon.Window size={14} /> Open wp-admin</button> : undefined} />;
   }
 
-  if ((!jobId || (!open && !opening && !browserActive)) && idleView) {
+  if ((!jobId || (!open && !opening && run !== "starting")) && idleView) {
     return <>{idleView}</>;
   }
 
@@ -671,6 +674,7 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
             </form>
             {screen.device !== "desktop" && <span className="bp-device mono">{screen.width}×{screen.height}</span>}
             <div className="bp-nav">
+              <Tip content="Open in browser"><button type="button" className="ghost-icon xs" aria-label="Open in browser" disabled={!/^https?:/i.test(page.url)} onClick={() => openExternal(previewSite, page.url)}><Icon.External size={15} /></button></Tip>
               {onAttachScreenshot && (
                 <Tip content="Add screenshot to chat">
                   <button type="button" className="ghost-icon xs" aria-label="Add screenshot to chat" disabled={!framed || capturing} onClick={() => void captureToChat()}>
@@ -684,7 +688,7 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
                   <MenuItem onSelect={() => setHideTabs(!hideTabs)}><Icon.Window size={14} />{hideTabs ? "Show tabs" : "Hide tabs"}</MenuItem>
                   {control && <MenuItem onSelect={newTab}><Icon.Plus size={14} />New tab</MenuItem>}
                   {page.url && <MenuItem onSelect={() => { void navigator.clipboard?.writeText(page.url); toast("Address copied"); }}><Icon.Copy size={14} />Copy page address</MenuItem>}
-                  {page.url && <MenuItem onSelect={() => window.open(page.url, "_blank", "noopener")}><Icon.External size={14} />Open in new tab</MenuItem>}
+                  {page.url && <MenuItem onSelect={() => openExternal(previewSite, page.url)}><Icon.External size={14} />Open in new tab</MenuItem>}
                 </MenuContent>
               </Menu>
             </div>

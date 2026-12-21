@@ -304,6 +304,7 @@ export const api = {
   addSection: (siteId: string, body: { id: string; post: number; place?: string; layout?: Record<string, unknown> | null }) => request<{ ok: boolean; name: string; place: string; builder: string; change: any }>("POST", `/sites/${siteId}/sections/add`, body),
   /** Comment mode: a full-page picture of a page and where its elements are on it (draft view unless view is "live"). */
   snapshot: (siteId: string, b: { url?: string; device?: "desktop" | "tablet" | "mobile"; view?: "draft" | "live" }) => request<PageSnapshot>("POST", `/sites/${siteId}/snapshot`, b),
+  guestPreview: (siteId: string, url: string) => request<{ preview: string }>("POST", `/sites/${siteId}/guest-preview`, { url }),
   previewHtml: (siteId: string, b: { url?: string; view?: "draft" | "live" }) => request<{ ok: boolean; html: string; url: string }>("POST", `/sites/${siteId}/preview-html`, b),
   plugins: (siteId: string, refresh = false) => request<PluginList>("GET", `/sites/${siteId}/plugins${refresh ? "?refresh=1" : ""}`),
   pluginHistory: (siteId: string) => request<{ history: PluginHistoryEntry[] }>("GET", `/sites/${siteId}/plugins/history`),

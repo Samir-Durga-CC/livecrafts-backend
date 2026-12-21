@@ -5,8 +5,17 @@ import path from "node:path";
 import sharp from "sharp";
 import type { Page } from "playwright-core";
 import { captureVisible } from "../src/browser.js";
-import { sandboxPreview } from "../src/wpbox/draftPreview.js";
+import { sandboxPreview, previewTarget } from "../src/wpbox/draftPreview.js";
 import type { Site } from "../src/types.js";
+
+const root = "https://box.example/site_1/";
+assert.equal(previewTarget(root, root), 0);
+assert.equal(previewTarget(root, root + "?page_id=42&preview=true"), 42);
+assert.equal(previewTarget(root, root + "wp-admin/post.php?post=12&action=edit"), 12);
+assert.equal(previewTarget(root, root + "?preview_id=8"), 8);
+for (const url of ["https://box.example/site_11/?page_id=5", "https://other.example/site_1/?page_id=5",
+  root + "?page_id=-3", root + "?page_id=1%20", root + "wp-login.php", root + "about/"])
+  assert.equal(previewTarget(root, url), undefined);
 
 const blank = await sharp({ create: { width: 800, height: 500, channels: 3, background: "white" } }).png().toBuffer();
 const painted = await sharp(blank).composite([{ input: Buffer.from('<svg width="100" height="50"><rect width="100" height="50"/></svg>') }]).png().toBuffer();
