@@ -1,9 +1,9 @@
 /* =====================================================================================================================
-   Hostinger hPanel look with the DORA brand (2026-12-21). Loaded last (main.tsx), so it wins over the older sheets.
-   Measured in hPanel itself: see docs/hostinger-hpanel-notes.md.
+   The Livecrafts look (2026-12-21): navy frame, one rounded sheet, DORA violet. Loaded last (main.tsx), so it wins
+   over the older sheets. Measurements and the reasoning: docs/design-reference.md.
    - Frame: the window is navy; a 64px navy top bar; sidebar + content sit on ONE rounded sheet inset 8px from the
      edges (sidebar grey, content pale). The active nav item is a white pill.
-   - Type: DM Sans, headings in regular/medium weight (hPanel never bolds them), text #18181a / #58585e.
+   - Type: DM Sans, headings in regular/medium weight (never bold), text #18181a / #58585e.
    - Parts: buttons 32px radius 12 bold; cards radius 24 with a hairline; feature cards radius 32 with a soft shadow;
      segmented = grey track with a white pill.
    - Brand after DORA: the violet + gradient on the primary action, the agent button and the logo mark.
@@ -242,3 +242,155 @@ body { font-family: var(--sans); }
   .dash .sites-search { flex-basis: 100%; max-width: none; }
   .site-cards.rows .site-card, .site-card { min-width: 0; max-width: 100%; }
 }
+
+/* ---------------------------------------------------------------- Websites, round 3 (after a look on staging)
+   - Use the width: on wide screens the column was 1180px with ~240px of empty canvas on each side.
+   - "Needs your attention" shows 3 rows (Show more for the rest); the agent hand-off is a button in its header.
+   - Site tiles like hPanel's: picture, name, a quiet facts line, one footer; equal heights; the report is a text link. */
+.page.dash { max-width: 1480px; }
+.lc-app .dash .attention.next-steps { padding: 8px 12px 12px; }
+.next-steps .att-title { align-items: center; gap: 10px; padding: 8px 6px 12px; }
+.next-steps .att-count { margin-left: 0; }
+.next-steps .att-agent { margin-left: auto; gap: 6px; font-weight: 600; }
+.next-steps .att-agent svg { color: var(--primary); }
+.next-steps .att-item { min-height: 52px; padding: 8px 10px 8px 12px; }
+.next-steps .att-ico { width: 30px; height: 30px; border-radius: 10px; background: var(--surface); }
+.next-steps .att-name { font-size: 14px; font-weight: 500; }
+.next-steps .att-meta { font-size: 12.5px; }
+.next-steps .att-acts .btn.ghost { box-shadow: none; color: var(--fg-3); }
+.next-steps .att-more { margin-top: 8px; padding: 8px 12px; border: 0; border-radius: 12px; color: var(--primary); font-weight: 600; }
+.next-steps .att-more:hover { background: var(--primary-soft); text-decoration: none; }
+
+/* Roomy tiles (round 4, "looks congested"): three across on a laptop, one action each, more air inside. */
+.dash .site-cards:not(.rows) { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 20px; align-items: stretch; }
+.dash .site-cards:not(.rows) .site-card { height: 100%; padding: 8px; }
+.dash .site-cards:not(.rows) .site-card-body { gap: 14px; padding: 14px 10px 6px; }
+.dash .site-cards:not(.rows) .site-card-name b { font-size: 16px; font-weight: 600; }
+.dash .site-cards:not(.rows) .site-card-name small { margin-top: 2px; font-size: 13px; color: var(--fg-3); }
+.dash .site-cards:not(.rows) .site-facts {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, .8fr); gap: 12px; padding: 12px 14px; border: 0;
+  border-radius: 14px; background: var(--inset);
+}
+.dash .site-cards:not(.rows) .site-facts dt { font-size: 12px; color: var(--fg-3); }
+.dash .site-cards:not(.rows) .site-facts dd { min-height: 22px; margin-top: 4px; font-size: 13.5px; }
+.dash .site-cards:not(.rows) .site-facts .speed { gap: 5px; min-width: 0; white-space: nowrap; }
+.dash .site-cards:not(.rows) .site-facts .speed small { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.dash .site-cards:not(.rows) .site-card-agent { padding: 0 2px; border: 0; }
+.dash .site-cards:not(.rows) .site-card-foot { margin-top: auto; padding: 12px 2px 2px; border-top: 1px solid var(--line); }
+.dash .site-cards:not(.rows) .site-card-foot .cell-link, .dash .site-cards:not(.rows) .site-card-foot .cell-muted { font-size: 12.5px; color: var(--fg-3); }
+/* The picture opens the report: say so on hover and focus instead of a second button. */
+.site-card-peek {
+  position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border-radius: 999px; background: light-dark(rgb(255 255 255 / .94), rgb(27 28 35 / .94)); color: var(--fg);
+  box-shadow: 0 2px 8px rgb(0 0 0 / .12); font-size: 12px; font-weight: 600;
+  opacity: 0; transform: translateY(4px); transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.site-card-peek svg { color: var(--primary); }
+.site-card:hover .site-card-peek, .site-card-pic:focus-visible .site-card-peek { opacity: 1; transform: none; }
+.site-cards.rows .site-card-peek { display: none; }
+@media (pointer: coarse) { .site-card-peek { display: none; } }
+/* Sections breathe: 28px between the header, figures, attention and the list. */
+.page.dash { display: flex; flex-direction: column; gap: 28px; }
+.dash .stats-row { gap: 16px; }
+.dash .site-chip { border-radius: 999px; }
+
+/* ---------------------------------------------------------------- phone speed gauge on the site tiles */
+.dash .site-cards .fact-speed { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.speed-ring { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; animation: speed-ring-in var(--dur-slow) var(--ease-out) both; }
+.speed-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.speed-ring-track { fill: none; stroke: light-dark(rgb(0 0 0 / .08), rgb(255 255 255 / .1)); stroke-width: 4; }
+.speed-ring.none .speed-ring-track { stroke-dasharray: 3 3; }
+.speed-ring-arc { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; }
+.speed-ring b { position: relative; font-family: var(--display); font-size: 14px; font-weight: 700; line-height: 1; color: var(--fg); }
+.speed-ring.good { color: var(--success); }
+.speed-ring.fair { color: var(--warning); }
+.speed-ring.poor { color: var(--danger); }
+.speed-ring.none { color: var(--fg-4); }
+.speed-ring.none b { color: var(--fg-4); font-weight: 500; }
+.speed-ring-skel { flex: none; width: 44px; height: 44px; border-radius: 999px; }
+.speed-ring-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dash .site-cards .speed-ring-text dt { font-size: 12px; color: var(--fg-3); }
+.dash .site-cards .speed-ring-text dd { margin: 0; min-height: 0; }
+.speed-word {
+  display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; white-space: nowrap;
+}
+.speed-word::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+.speed-word.good { background: var(--success-bg); color: var(--success); }
+.speed-word.fair { background: var(--warning-bg); color: var(--warning); }
+.speed-word.poor { background: var(--danger-bg); color: var(--danger); }
+.speed-word.none { padding: 0; background: none; color: var(--fg-3); font-weight: 500; }
+.speed-word.none::before { display: none; }
+@keyframes speed-ring-in { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
+/* Give the gauge's column the room it needs; visits and plugin sit level with it. */
+.dash .site-cards:not(.rows) .site-facts { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, .8fr); align-items: center; }
+.site-cards.rows .fact-speed { display: flex; align-items: center; gap: 10px; }
+
+/* ---------------------------------------------------------------- compact site tiles (round 5)
+   Picture, name, one grey line (address · last activity), a small speed gauge. "Open site" appears over the picture
+   on hover or keyboard focus, and always on touch screens. Visits and plugin version live in the list and the report. */
+.dash .site-cards:not(.rows) { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+.dash .site-cards:not(.rows) .site-card { position: relative; padding: 6px; gap: 0; border-radius: 20px; }
+.dash .site-cards:not(.rows) .site-card-pic { aspect-ratio: 16 / 10; height: auto; border-radius: 14px; overflow: hidden; }
+.dash .site-cards:not(.rows) .site-card-pic img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.dash .site-cards:not(.rows) .site-card-body { gap: 8px; padding: 10px 6px 6px 8px; }
+.dash .site-cards:not(.rows) .site-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dash .site-cards:not(.rows) .site-card-name { flex: 1; min-width: 0; text-align: left; }
+.dash .site-cards:not(.rows) .site-card-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 600; }
+.dash .site-cards:not(.rows) .site-card-name small { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--fg-3); }
+.dash .site-cards:not(.rows) .site-card-agent { padding: 0; font-size: 12.5px; }
+.speed-ring.sm { width: 34px; height: 34px; }
+.speed-ring.sm b { font-size: 11.5px; }
+.speed-ring.sm .speed-ring-track, .speed-ring.sm .speed-ring-arc { stroke-width: 3.5; }
+.speed-ring-skel.sm { width: 34px; height: 34px; }
+.site-card-peek { display: none; }
+.site-card-open {
+  position: absolute; top: 14px; right: 14px; z-index: 2; box-shadow: 0 2px 8px rgb(0 0 0 / .14);
+  opacity: 0; transform: translateY(-4px); transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.site-card-open:not(.primary) { background: var(--surface); }
+.site-card:hover .site-card-open, .site-card:focus-within .site-card-open, .site-card-open.primary { opacity: 1; transform: none; }
+.site-cards.rows .site-card-open { display: none; }
+@media (pointer: coarse) { .site-card-open { opacity: 1; transform: none; } }
+/* the status chip sits top-left, the button top-right: keep them apart on narrow tiles */
+.dash .site-cards:not(.rows) .site-chip { max-width: calc(100% - 120px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------------------------- phone + desktop speed on a tile (round 6) */
+.site-speeds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.site-speed { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px 6px 6px; border-radius: 12px; background: var(--inset); }
+.site-speed .speed-ring.sm { width: 32px; height: 32px; }
+.site-speed-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.site-speed-text small { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--fg-3); }
+.site-speed-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; }
+.site-speed-text .cell-skel { width: 48px; height: 12px; }
+.speed-tone.good { color: var(--success); }
+.speed-tone.fair { color: var(--warning); }
+.speed-tone.poor { color: var(--danger); }
+.speed-tone.none { color: var(--fg-3); font-weight: 500; }
+/* list view: the two scores stacked in one cell */
+.speed-pair { display: inline-flex; flex-direction: column; gap: 3px; }
+.speed-pair .speed { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.speed-pair .speed svg { color: var(--fg-3); }
+.speed-pair .speed b { font-size: 14px; }
+/* The number must clear the ring: 36px ring, thinner stroke, 3-digit scores a size smaller. */
+.site-speed .speed-ring.sm { width: 36px; height: 36px; }
+.speed-ring.sm .speed-ring-track, .speed-ring.sm .speed-ring-arc { stroke-width: 3; }
+.speed-ring.sm b { font-size: 11px; letter-spacing: -.02em; }
+.speed-ring.sm b.wide { font-size: 9.5px; letter-spacing: -.04em; }
+.speed-ring b.wide { font-size: 12px; letter-spacing: -.03em; }
+.site-speed .speed-ring-skel.sm { width: 36px; height: 36px; }
+
+/* ---------------------------------------------------------------- DORA brand: mark + wordmark (round 7)
+   The mark carries its own gradient, so the tile behind it goes. Wordmark: heavy, tight, last letter DORA blue;
+   white on the navy top bar, ink on light pages. */
+.lc-app .sb-mark, .sb-mark { width: 30px; height: 30px; border-radius: 0; background: none; box-shadow: none; }
+.lc-app .sb-mark svg { width: 30px; height: 30px; filter: drop-shadow(0 4px 10px rgb(89 74 255 / .35)); }
+.dora-word { font-family: var(--display); font-weight: 800; letter-spacing: -.02em; line-height: 1; }
+.dora-word > span { color: #526dff; }
+.lc-app .sb-brand-name { font-size: 20px; font-weight: 800; color: #fff; }
+.lc-app .sb-brand-name .dora-word > span { color: #8fa2ff; }
+.signin .signin-brand { display: flex; align-items: center; gap: 10px; font-size: 26px; color: var(--fg); }
+.signin .signin-brand svg { filter: drop-shadow(0 6px 14px rgb(89 74 255 / .25)); }
+[data-theme="dark"] .signin .signin-brand .dora-word > span { color: #8fa2ff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .signin .signin-brand .dora-word > span { color: #8fa2ff; } }
+.brand { display: inline-flex; align-items: center; gap: 8px; }

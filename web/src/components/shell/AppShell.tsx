@@ -5,6 +5,7 @@ import { Icon } from "../../icons";
 import type { AccountInfo } from "../../types";
 import { Sheet, UiRoot, cx, useMediaQuery, useTheme, type ThemePref } from "../ui";
 import { useShellMaybe } from "./ShellContext";
+import { Mark, Wordmark } from "./Shell";
 
 export type NavKey = "dashboard" | "chats" | "chat" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library";
 type Me = { root: boolean; account: AccountInfo | null } | null;
@@ -47,7 +48,7 @@ const THEMES: Array<{ value: ThemePref; label: string; icon: ReactNode }> = [
 export function UserMenu({ me, extra }: { me: Me; extra?: ReactNode }) {
   const [theme, setTheme] = useTheme();
   const acc = me?.account ?? null;
-  const name = acc?.name ?? (me?.root ? "Root key" : "Livecrafts");
+  const name = acc?.name ?? (me?.root ? "Root key" : "DORA");
   const signOut = async () => { await api.logout().catch(() => {}); setToken(""); location.href = "/"; };
   return (
     <Menu>
@@ -74,7 +75,7 @@ export function UserMenu({ me, extra }: { me: Me; extra?: ReactNode }) {
 }
 
 function Brand() {
-  return <a className="brand" href="/" style={{ textDecoration: "none", color: "inherit" }}><span className="logo"><Icon.Sparkle size={14} /></span> Livecrafts</a>;
+  return <a className="brand" href="/" style={{ textDecoration: "none", color: "inherit" }}><Mark size={22} /><Wordmark /></a>;
 }
 
 /**

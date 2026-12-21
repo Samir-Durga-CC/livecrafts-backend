@@ -15,7 +15,7 @@ export function useTween(target: number, durationMs = 650) {
     let frame = 0;
     const start = performance.now();
     const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / durationMs);
+      const t = Math.min(1, Math.max(0, (now - start) / durationMs)); // a frame can be stamped just before start
       const next = from + (target - from) * (1 - Math.pow(1 - t, 4));
       shown.current = next; setValue(next);
       if (t < 1) frame = requestAnimationFrame(tick);

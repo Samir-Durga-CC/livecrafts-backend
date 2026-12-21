@@ -31,7 +31,7 @@ export function NotificationBell({ onOpen }: { onOpen: (url?: string, section?: 
         </div>
         {desktopSupported() && (
           <div className="nb-desktop">
-            <span className="grow">{on ? "Desktop alerts are on, even when Livecrafts is in the background." : "Get an alert on this computer (even out of the browser) when a session, routine, or escalation happens."}</span>
+            <span className="grow">{on ? "Desktop alerts are on, even when DORA is in the background." : "Get an alert on this computer (even out of the browser) when a session, routine, or escalation happens."}</span>
             {on ? <button type="button" className="btn ghost sm" onClick={disableDesktop}>Turn off</button>
               : <button type="button" className="btn primary sm" onClick={() => void enableDesktop()}>Turn on</button>}
           </div>

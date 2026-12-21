@@ -6,7 +6,7 @@ import type { Site, SiteStatus } from "./types";
  * Each site's connection (the plugin's own status call) and its last phone speed score, shared by the Websites page
  * and Settings so moving between them does not ask the sites twice. Kept for the tab's life.
  */
-export interface Check { status: SiteStatus | null; error?: string; phone?: number | null; speedAt?: string; at: number }
+export interface Check { status: SiteStatus | null; error?: string; phone?: number | null; desktop?: number | null; speedAt?: string; at: number }
 const checks = new Map<string, Check>(); // kept across visits to the page in this tab
 const STALE = 5 * 60_000;
 
@@ -24,6 +24,7 @@ export function useChecks(sites: Site[]) {
         status: status.status === "fulfilled" ? status.value : null,
         error: status.status === "rejected" ? (status.reason as Error).message : undefined,
         phone: last?.scores.find((x) => x.device === "mobile")?.performance ?? null,
+        desktop: last?.scores.find((x) => x.device === "desktop")?.performance ?? null,
         speedAt: last?.finishedAt ?? last?.startedAt,
         at: Date.now(),
       });

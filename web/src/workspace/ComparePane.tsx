@@ -51,7 +51,7 @@ export function ComparePane({ data, onAsk, busy }: { data: CompareData | null; o
       <div className="pv2-empty">
         <span className="viewfinder"><Icon.Equal size={22} /></span>
         <b>Nothing to compare yet</b>
-        <p>Ask for a speed fix or a design change and Livecrafts shows the before and after here.</p>
+        <p>Ask for a speed fix or a design change and DORA shows the before and after here.</p>
       </div>
     );
   }

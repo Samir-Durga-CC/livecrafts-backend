@@ -1,7 +1,7 @@
-# Hostinger hPanel: design notes for Livecrafts
+# Livecrafts design reference
 
 Measured in hPanel (hpanel.hostinger.com, signed in) on 2026-12-21: Home, Websites, a site's Dashboard, Analytics,
-Page Speed, Domains. Values are computed styles at 1920 px wide. What we took is in `web/src/hostinger.css`.
+Page Speed, Domains. Values are computed styles at 1920 px wide. What we took is in `web/src/look.css`.
 
 ## Frame ("uplift" layout)
 - The whole window is navy `#110c29`. A 64 px navy top bar runs full width (logo, promo pill, bell with a pink

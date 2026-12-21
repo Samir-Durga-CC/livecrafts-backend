@@ -5,15 +5,15 @@ import { cx, toast } from "./ui";
 export interface HumanError { title: string; hint?: string }
 
 const RULES: Array<{ test: RegExp; title: string; hint?: string }> = [
-  { test: /No tool output found for function call/i, title: "The AI lost track of one of its steps and stopped.", hint: "A hiccup between Livecrafts and the AI service. Running it again usually works." },
+  { test: /No tool output found for function call/i, title: "The AI lost track of one of its steps and stopped.", hint: "A hiccup between DORA and the AI service. Running it again usually works." },
   { test: /rate.?limit|\b429\b|too many requests/i, title: "The AI service is busy right now.", hint: "Wait a minute, then try again." },
   { test: /insufficient_quota|exceeded your current quota|credit balance|billing/i, title: "The AI account has run out of credit.", hint: "Add credit to the AI account in Settings › AI connections, then try again." },
   { test: /input_too_large|context.{0,20}(length|window)|maximum context|prompt is too long|too many tokens/i, title: "This chat has grown too long for the AI to read in one go.", hint: "Start a new session for the next task, or ask for a shorter step." },
-  { test: /Type validation failed|invalid_union|invalid_request_error|Invalid input: expected/i, title: "The AI service sent a reply Livecrafts could not read.", hint: "Usually a one-off. Try again; if it keeps happening, switch the model in the composer." },
+  { test: /Type validation failed|invalid_union|invalid_request_error|Invalid input: expected/i, title: "The AI service sent a reply DORA could not read.", hint: "Usually a one-off. Try again; if it keeps happening, switch the model in the composer." },
   { test: /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid api key|incorrect api key|authentication/i, title: "Access was refused.", hint: "A password or key may have changed. Check the site's connection or the AI key in Settings." },
   { test: /timed? ?out|ETIMEDOUT|deadline exceeded|aborted due to timeout/i, title: "It took too long and timed out.", hint: "The site or service was slow to answer. Try again." },
-  { test: /failed to fetch|networkerror when attempting to fetch|^load failed$/i, title: "Couldn’t connect to Livecrafts.", hint: "Check your connection and try again. If you sent a request, check the chat for a reply first." },
-  { test: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network error|socket hang up|ECONNRESET/i, title: "Livecrafts could not reach the site or service.", hint: "Check the site is online, then try again." },
+  { test: /failed to fetch|networkerror when attempting to fetch|^load failed$/i, title: "Couldn’t connect to DORA.", hint: "Check your connection and try again. If you sent a request, check the chat for a reply first." },
+  { test: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|network error|socket hang up|ECONNRESET/i, title: "DORA could not reach the site or service.", hint: "Check the site is online, then try again." },
   { test: /overloaded|\b5\d\d\b|internal server error|service unavailable|bad gateway/i, title: "The service had a problem on its side.", hint: "Try again in a moment." },
 ];
 

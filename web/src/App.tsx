@@ -404,7 +404,7 @@ export default function App({ route }: { route: Route }) {
     setProblem("");
     try { await api.askOnTheSide(jobId, prompt); } catch (e) { guard(e); throw e; }
   }
-  const ask = (p: string) => { if (working || waiting) { toast("Livecrafts is still working. Send it when this request is done."); return; } void send(p, []).catch(() => {}); if (narrow) setMobilePane(false); };
+  const ask = (p: string) => { if (working || waiting) { toast("DORA is still working. Send it when this request is done."); return; } void send(p, []).catch(() => {}); if (narrow) setMobilePane(false); };
   const [blogOpen, setBlogOpen] = useState(false);
   async function startBlog(prompt: string, fileIds: string[]) {
     setProblem("");

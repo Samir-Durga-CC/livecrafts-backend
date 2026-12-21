@@ -46,7 +46,7 @@ export default function ComponentsPage() {
   return (
     <div className="tpl-page cmp-page">
       <header className="tpl-head">
-        <a className="tpl-back" href={`/library?tab=components${siteId ? `&site=${siteId}` : ""}`}>← Livecrafts</a>
+        <a className="tpl-back" href={`/library?tab=components${siteId ? `&site=${siteId}` : ""}`}>← DORA</a>
         <h1>Components</h1>
         <span className="grow" />
         {sites.length > 1 && (

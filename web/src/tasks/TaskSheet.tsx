@@ -37,7 +37,7 @@ export function TaskSheet({ task, sites, jiraConnected, onClose, onChanged, onDe
   }
   const archive = (archived: boolean) => run("archive", () => api.updateTask(task.id, { archived }), archived ? `${task.key} archived` : `${task.key} restored`);
   async function unlink() {
-    if (!(await confirmAction({ title: `Unlink ${task.jira?.key}?`, description: "The issue stays in Jira. Livecrafts stops commenting on it.", confirmLabel: "Unlink" }))) return;
+    if (!(await confirmAction({ title: `Unlink ${task.jira?.key}?`, description: "The issue stays in Jira. DORA stops commenting on it.", confirmLabel: "Unlink" }))) return;
     await run("jira", () => api.unlinkTaskJira(task.id), "Unlinked from Jira");
   }
 
@@ -141,7 +141,7 @@ function JiraSection({ task, connected, onChanged }: { task: BoardTask; connecte
         <div className="ts-jira">
           <div className="ts-jira-row"><JiraKey jira={task.jira} />{task.jira.status && <Badge tone="outline">{task.jira.status}</Badge>}<span className="grow" />{task.jira.syncedAt && <small className="muted">Updated {ago(task.jira.syncedAt)}</small>}</div>
           {task.jira.summary && task.jira.summary !== task.title && <p className="ts-note">{task.jira.summary}</p>}
-          {task.jira.error ? <p className="ts-site-error">{task.jira.error}</p> : <p className="muted ts-note">Livecrafts comments on the issue when the work starts and when every site has finished, and moves it to In Progress and Done.</p>}
+          {task.jira.error ? <p className="ts-site-error">{task.jira.error}</p> : <p className="muted ts-note">DORA comments on the issue when the work starts and when every site has finished, and moves it to In Progress and Done.</p>}
         </div>
       ) : !connected ? (
         <p className="muted ts-note">Connect your Jira (account menu in the chat → Jira) to link this task to an issue.</p>

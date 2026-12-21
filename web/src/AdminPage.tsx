@@ -49,7 +49,7 @@ export default function AdminPage() {
   return (
     <AppShell active="admin">
       <div className="page ad-page route-enter">
-        <PageHeader title="Admin" eyebrow="Livecrafts backend"
+        <PageHeader title="Admin" eyebrow="DORA backend"
           description={me?.account ? <>Signed in as <b>{me.account.name}</b> ({me.account.role}). What this backend is doing, who may use it, every chat and the log, without a terminal on the server.</>
             : "What this backend is doing, who may use it, every chat and the log, without a terminal on the server."} />
         {err ? <div className="banner error">{err}</div>

@@ -93,7 +93,7 @@ export function reportHtml(run: Pick<SpeedRun, "url" | "startedAt" | "source" | 
     const w = f.savingsMs ? Math.max(4, Math.round((f.savingsMs / maxSave(r)) * 100)) : 0;
     return `<div class="fix"><div class="fnum">${i + 1}</div><div class="fbody"><div class="ftop"><b>${esc(f.title)}</b>${save ? `<span class="save">${esc(save)}</span>` : ""}</div>` +
       `<p>${esc(f.detail)}</p>${w ? `<div class="sbar"><span style="width:${w}%"></span></div>` : ""}` +
-      `<div class="fmeta"><span class="tag">${esc(CATEGORY_LABEL[f.category])}</span><span class="tag ${f.assistant ? "who-a" : "who-h"}">${f.assistant ? "Livecrafts assistant can fix" : "Hosting / plugin setting"}</span></div>` +
+      `<div class="fmeta"><span class="tag">${esc(CATEGORY_LABEL[f.category])}</span><span class="tag ${f.assistant ? "who-a" : "who-h"}">${f.assistant ? "DORA assistant can fix" : "Hosting / plugin setting"}</span></div>` +
       (f.items.length ? `<ul>${f.items.slice(0, 5).map((it) => `<li>${esc(it.label || it.url || it.selector)}</li>`).join("")}${f.items.length > 5 ? `<li class="more">and ${f.items.length - 5} more</li>` : ""}</ul>` : "") + `</div></div>`;
   };
   const summary = (r: SpeedReport) => {
@@ -160,7 +160,7 @@ footer{margin-top:18px;color:#6b7080;font-size:12px;text-align:center}
 <header class="cover"><div><div class="brand">PageSpeed report</div><h1>${esc(siteName || hostOf(run.url))}</h1><div class="url">${esc(run.url)}</div>
 <div class="meta">${when.toLocaleString([], { dateStyle: "long", timeStyle: "short" })} · ${src}${lh} · ${run.reports.map((r) => (r.device === "mobile" ? "Mobile" : "Desktop")).join(" and ")}</div></div>${overview}</header>
 ${run.reports.map(section).join("")}
-<footer>Scores: 90–100 good, 50–89 needs work, 0–49 poor. Lab results vary a little between runs; real-visitor data covers the last 28 days. Made with Livecrafts.</footer>
+<footer>Scores: 90–100 good, 50–89 needs work, 0–49 poor. Lab results vary a little between runs; real-visitor data covers the last 28 days. Made with DORA.</footer>
 </div></body></html>`;
 }
 

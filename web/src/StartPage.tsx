@@ -22,7 +22,7 @@ export function StartPage({ composer, choose, added }: { composer: ReactNode; ch
   return <main className="start-page thin-scroll"><div className="start-inner">
     <div className="start-focus">
       <h1>{connect ? "Connect WordPress" : "What would you like to build?"}</h1>
-      {connect && <p>Connect an existing WordPress site to manage it from Livecrafts.</p>}
+      {connect && <p>Connect an existing WordPress site to manage it from DORA.</p>}
       <div className="start-options">
         <button aria-pressed={!connect} onClick={()=>setConnect(false)}>Build a new site</button>
         <button aria-pressed={connect} onClick={()=>setConnect(true)}>Connect WordPress</button>

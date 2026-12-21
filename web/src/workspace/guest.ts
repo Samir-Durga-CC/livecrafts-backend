@@ -27,7 +27,7 @@ export function openExternal(site: Site | undefined, href: string) {
   const win = window.open("about:blank", "_blank");
   if (!win) return void toast.error("Allow pop-ups to open this preview.");
   win.opener = null;
-  win.document.title = "Livecrafts preview";
+  win.document.title = "DORA preview";
   win.document.body.textContent = "Checking the draft preview…";
   void guestUrl(site, href).then(url => win.location.replace(url)).catch(() => {
     win.close();

@@ -258,7 +258,7 @@ export function LiveBrowserPane({
               <div className="rempty">
                 <div className="r-big"><Icon.Globe size={22} /></div>
                 <strong>Live Agent Browser</strong>
-                <p>Ask Livecrafts to open <code>wp-admin</code>, create a post/page, install a plugin, or click “Open wp-admin” above to watch live mouse hovers &amp; clicks in real time.</p>
+                <p>Ask DORA to open <code>wp-admin</code>, create a post/page, install a plugin, or click “Open wp-admin” above to watch live mouse hovers &amp; clicks in real time.</p>
               </div>
             ) : (
               <div className="lb-canvas" onMouseLeave={() => setHoverPos(null)}>

@@ -17,9 +17,20 @@ import { SitesDialog } from "../SitesDialog";
 import { Sheet, Tip, UiRoot, cx, toast, useMediaQuery, useTheme, type ThemePref } from "../ui";
 import { useShell } from "./ShellContext";
 
-/** The Livecrafts mark: a pointer and the dot it places. */
+/** The DORA mark: a tilted gradient squircle with a white inset (from the DORA site's logo). */
 export function Mark({ size = 16 }: { size?: number }) {
-  return <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true"><path d="M3.2 2.4 12.6 7 8.4 8.3 6.6 12.6z" fill="currentColor" /><circle cx="12.3" cy="12.3" r="1.7" fill="currentColor" /></svg>;
+  const id = "dora-g";
+  return (
+    <svg viewBox="-3 -3 37 37" width={size} height={size} aria-hidden="true">
+      <defs><linearGradient id={id} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#216cff" /><stop offset=".55" stopColor="#6747ff" /><stop offset="1" stopColor="#b34cff" /></linearGradient></defs>
+      <g transform="rotate(-8 15.5 15.5)"><path d="M10 0H13A18 18 0 0 1 31 18V21A10 10 0 0 1 21 31H18A18 18 0 0 1 0 13V10A10 10 0 0 1 10 0Z" fill={`url(#${id})`} /><path d="M13 9H14A8 8 0 0 1 22 17V18A4 4 0 0 1 18 22H17A8 8 0 0 1 9 14V13A4 4 0 0 1 13 9Z" fill="#fff" /></g>
+    </svg>
+  );
+}
+
+/** The DORA wordmark: the last letter in DORA blue. */
+export function Wordmark() {
+  return <span className="dora-word">DOR<span>A</span></span>;
 }
 
 const LABEL: Record<RouteKey, string> = {
@@ -113,7 +124,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
           ) : (
             <button type="button" className="icon-btn" aria-label="Open the menu" onClick={() => setSheet(true)}><Icon.Menu size={18} /></button>
           )}
-          {route.key !== "chat" && <span className="app-crumb">{route.key !== "autopilot" && route.key !== "run" && <><a href="/">Workspace</a> / </>}{route.key ? LABEL[route.key] : "Livecrafts"}</span>}
+          {route.key !== "chat" && <span className="app-crumb">{route.key !== "autopilot" && route.key !== "run" && <><a href="/">Workspace</a> / </>}{route.key ? LABEL[route.key] : "DORA"}</span>}
           <div className="app-slot left" ref={shell.setLeftSlot} />
           <span className="grow" />
           <div className="app-slot right" ref={shell.setRightSlot} />
@@ -233,7 +244,7 @@ function Sidebar({ route }: { route: Route }) {
   return (
     <aside className="sb" aria-label="Sidebar">
       <div className="sb-head">
-        <a href="/" className="sb-brand" aria-label="Livecrafts, all websites"><span className="sb-mark"><Mark /></span><span className="sb-brand-name">Livecrafts</span></a>
+        <a href="/" className="sb-brand" aria-label="DORA, all websites"><span className="sb-mark"><Mark size={26} /></span><span className="sb-brand-name"><Wordmark /></span></a>
       </div>
       <Workspace />
       <div className="sb-actions">{newSession}</div>
@@ -552,7 +563,7 @@ function Account() {
   const shell = useShell();
   const [theme, setTheme] = useTheme();
   const acc = shell.me?.account ?? null;
-  const name = acc?.name ?? (shell.me?.root ? "Root key" : "Livecrafts");
+  const name = acc?.name ?? (shell.me?.root ? "Root key" : "DORA");
   const role = acc ? `${acc.role[0].toUpperCase()}${acc.role.slice(1)}` : shell.me?.root ? "Full access" : "Open backend";
   const signOut = async () => { await api.logout().catch(() => {}); setToken(""); location.href = "/"; };
   return (

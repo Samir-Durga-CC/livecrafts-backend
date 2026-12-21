@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Mark, Wordmark } from "./shell/Shell";
 import { api, setToken } from "../api";
 import { Icon, Lu } from "../icons";
 
@@ -39,7 +40,7 @@ export function SignIn({ reason }: { reason?: string }) {
   return (
     <div className="signin">
       <form className="signin-card" onSubmit={submit}>
-        <div className="signin-brand"><span className="logo"><Icon.Sparkle size={16} /></span> Livecrafts</div>
+        <div className="signin-brand"><Mark size={30} /><Wordmark /></div>
         {mode === "setup" ? (
           <>
             <h1>Create the owner account</h1>

@@ -90,7 +90,7 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
       {info && !info.connected && !token && (
         <>
           <p className="muted small">
-            Connect the CLI on your computer to Livecrafts. Keep the connector running while you chat.
+            Connect the CLI on your computer to DORA. Keep the connector running while you chat.
           </p>
           <div className="dialog-actions left">
             <button className="btn primary sm" disabled={busy} onClick={() => void create()}>{busy ? "Making a token…" : info.hasToken ? "Connect again (new token)" : "Connect your computer"}</button>
@@ -120,7 +120,7 @@ export function YourComputer({ onChange }: { onChange: () => void }) {
           <div className="dialog-actions left">
             <a className="btn sm" href={scriptUrl} download="livecrafts-connector.mjs"><Icon.Upload size={14} /> Download livecrafts-connector.mjs</a>
           </div>
-          <p className="muted small"><span className="spin" /> Waiting for your computer to connect… leave its window open while you use Livecrafts. (Already in the repo? Run <code>node tools/connector.mjs</code> directly.)</p>
+          <p className="muted small"><span className="spin" /> Waiting for your computer to connect… leave its window open while you use DORA. (Already in the repo? Run <code>node tools/connector.mjs</code> directly.)</p>
         </>
       )}
 

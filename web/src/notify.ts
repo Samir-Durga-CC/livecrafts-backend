@@ -116,10 +116,10 @@ async function showSystem(n: Note) {
   const opts: NotificationOptions = { body: n.body, tag: n.key ?? `${n.section}:${n.title}`, icon: "/icons/icon-192.png?v=lc2", badge: "/icons/icon-192.png?v=lc2", data: { url: n.url ?? "/" } };
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg?.active) return void (await reg.showNotification("Livecrafts · " + n.title, opts));
+    if (reg?.active) return void (await reg.showNotification("DORA · " + n.title, opts));
   } catch { /* fall back below */ }
   try {
-    const w = new Notification("Livecrafts · " + n.title, opts);
+    const w = new Notification("DORA · " + n.title, opts);
     w.onclick = () => { window.focus(); if (n.url && n.url !== location.pathname + location.search) location.assign(n.url); w.close(); };
   } catch { /* blocked */ }
 }

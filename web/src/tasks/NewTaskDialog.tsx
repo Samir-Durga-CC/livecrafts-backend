@@ -160,13 +160,13 @@ export function JiraImportDialog({ sites, jiraConnected, onConnect, onClose, onC
 
   if (!jiraConnected) return (
     <Modal onClose={onClose} title="Import from Jira" size="md">
-      <EmptyState compact icon={<Icon.Ticket size={22} />} title="Connect your Jira first" description="Livecrafts reads and updates issues as you, with your own Jira token. Nobody else's token is used."
+      <EmptyState compact icon={<Icon.Ticket size={22} />} title="Connect your Jira first" description="DORA reads and updates issues as you, with your own Jira token. Nobody else's token is used."
         action={<button type="button" className="btn primary" onClick={onConnect}>Connect Jira</button>} />
     </Modal>
   );
 
   return (
-    <Modal onClose={onClose} size="lg" title="Import from Jira" description="Pick open issues; each becomes a task on the sites you choose. Livecrafts comments on the issue as the work goes."
+    <Modal onClose={onClose} size="lg" title="Import from Jira" description="Pick open issues; each becomes a task on the sites you choose. DORA comments on the issue as the work goes."
       footer={<>
         <span className="muted num modal-foot-note">{picked.length && siteIds.length ? `${picked.length} issue${picked.length === 1 ? "" : "s"} × ${siteIds.length} site${siteIds.length === 1 ? "" : "s"}` : "Pick issues and sites"}</span>
         <button type="button" className="btn" onClick={onClose}>Cancel</button>

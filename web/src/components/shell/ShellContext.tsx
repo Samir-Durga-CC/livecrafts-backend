@@ -167,7 +167,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       }
       if (j.status === "completed") notify({ key: `job:${j.id}:completed`, siteId: j.siteId || undefined, section: "chat", title: "Session finished", body: name, url, tone: "ok" });
       else if (j.status === "failed") notify({ key: `job:${j.id}:failed`, siteId: j.siteId || undefined, section: "chat", title: "Session stopped with a problem", body: name, url, tone: "error" });
-      else if (j.status === "waiting_approval") notify({ key: `job:${j.id}:waiting_approval`, siteId: j.siteId || undefined, section: "chat", title: "Livecrafts needs your OK", body: name, url, tone: "warn" });
+      else if (j.status === "waiting_approval") notify({ key: `job:${j.id}:waiting_approval`, siteId: j.siteId || undefined, section: "chat", title: "DORA needs your OK", body: name, url, tone: "warn" });
     }
   }, [jobs, loaded, titles, sites]);
 

@@ -225,7 +225,7 @@ export function BrowserPane({ jobId, running, waiting = false, browserActive = f
           if (m.state === "ready" && m.note && !m.phase) toast(String(m.note));
           setRun(m.state);
           setPhase(typeof m.phase === "string" ? m.phase : "");
-          if (m.state === "signed-out") { setSignedOut(true); if (m.note === "waiting") notify({ section: "browser", title: "Sign-in needed", body: "Livecrafts is waiting for you to sign in to wp-admin in the Browser tab.", url: `${location.pathname}${location.search.replace(/([?&])tab=[^&]*/, "$1tab=browser")}`, tone: "warn" }); }
+          if (m.state === "signed-out") { setSignedOut(true); if (m.note === "waiting") notify({ section: "browser", title: "Sign-in needed", body: "DORA is waiting for you to sign in to wp-admin in the Browser tab.", url: `${location.pathname}${location.search.replace(/([?&])tab=[^&]*/, "$1tab=browser")}`, tone: "warn" }); }
           if (m.state === "ready") setSignedOut(false);
           if (m.state === "closed") {
             setOpen(false); setFramed(false); setAct(null); setBy("assistant");

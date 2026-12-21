@@ -109,7 +109,7 @@ export default function TasksPage() {
   const sel = tasks.filter((t) => selected.has(t.id));
   const mapSites = site && siteMap.has(site) ? new Map([[site, siteMap.get(site)!]]) : siteMap;
 
-  useEffect(() => { document.title = `${needsYou ? `(${needsYou}) ` : ""}Tasks · Livecrafts`; }, [needsYou]);
+  useEffect(() => { document.title = `${needsYou ? `(${needsYou}) ` : ""}Tasks · DORA`; }, [needsYou]);
   // A task that left the board (deleted, archived) closes; a selection keeps only tasks still on it.
   useEffect(() => { if (data && openKey && !openTask) setOpenKey(""); }, [data, openKey, openTask]);
   useEffect(() => {
@@ -316,7 +316,7 @@ function Onboarding({ onNew, onImport }: { onNew: () => void; onImport: () => vo
   return (
     <div className="card-v tb-onboard anim-rise">
       <EmptyState icon={<Icon.Board size={22} />} title="One task, many sites"
-        description="Write a task once and pick the sites. Livecrafts runs a session on each, a few at a time, and shows every site's progress here."
+        description="Write a task once and pick the sites. DORA runs a session on each, a few at a time, and shows every site's progress here."
         action={<div className="tb-onboard-actions">
           <button type="button" className="btn primary" onClick={onNew}><Icon.Plus size={15} />New task</button>
           <button type="button" className="btn" onClick={onImport}><Icon.Ticket size={15} />Import from Jira</button>

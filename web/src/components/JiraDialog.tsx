@@ -46,9 +46,9 @@ export function JiraDialog({ onClose }: { onClose: () => void }) {
         )}
         {edit && (
           <>
-            <p className="muted small">Jira Cloud only. The token stays on the Livecrafts backend and is never shown again.</p>
+            <p className="muted small">Jira Cloud only. The token stays on the DORA backend and is never shown again.</p>
             <ol className="conn-steps">
-              <li>Open <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noreferrer">Atlassian → Security → API tokens <Icon.External size={12} /></a> and create a token named "Livecrafts".</li>
+              <li>Open <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noreferrer">Atlassian → Security → API tokens <Icon.External size={12} /></a> and create a token named "DORA".</li>
               <li>Paste it below with the email you sign in to Atlassian with.</li>
             </ol>
             <label>Jira site <input required value={f.siteUrl} onChange={set("siteUrl")} placeholder="your-team.atlassian.net" /></label>

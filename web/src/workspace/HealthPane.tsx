@@ -276,7 +276,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
                 : <Badge tone={IMPACT_TONE[s.impact]}>{s.impact !== "low" && <Icon.Alert size={12} />}{IMPACT_LABEL[s.impact]}</Badge>}
               {s.status === "progress"
                 ? <button type="button" className="btn sm" onClick={() => void mark(s, "fixed")} title="Take it off the list; the next speed test shows whether it is really gone">Done</button>
-                : <button type="button" className="btn sm" disabled={busy} onClick={() => fix(s)}>Fix with Livecrafts</button>}
+                : <button type="button" className="btn sm" disabled={busy} onClick={() => fix(s)}>Fix with DORA</button>}
               {s.markKeys?.length ? (
                 <button type="button" className="btn ghost sm" onClick={() => void mark(s, s.status === "progress" ? "open" : "skipped")}
                   title={s.status === "progress" ? "Put it back on the list" : "Not worth fixing on this site: hide it until it changes"}>

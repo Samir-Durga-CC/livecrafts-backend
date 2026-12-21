@@ -85,7 +85,7 @@ export function DeployDialog({ siteId, siteName, onClose, onDeployed }: { siteId
           <>
             <label>{asks}
               <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
-              <small className="muted">Sent to your site to check it. Livecrafts does not keep it, and the AI never sees it.</small>
+              <small className="muted">Sent to your site to check it. DORA does not keep it, and the AI never sees it.</small>
             </label>
             <label>Note for the release history <small className="muted">(optional)</small>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} placeholder="New homepage hero, pricing table fix" />

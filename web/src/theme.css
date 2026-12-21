@@ -46,7 +46,7 @@
 
   /* the one emphasis: graphite ink */
   /* Pine: the one primary action per view (the workspace design, 2026-12-10). Everything else stays graphite. */
-  /* DORA violet (2026-12-21, Hostinger-style redesign): the primary action and what is switched on. Buttons and the
+  /* DORA violet (2026-12-21 redesign): the primary action and what is switched on. Buttons and the
      active nav item use the DORA gradient (--grad); every other use of --primary stays a flat violet. */
   --primary: light-dark(#5b3ff5, #9b8aff);
   --primary-hover: light-dark(#4a2fe0, #b0a2ff);
@@ -55,7 +55,7 @@
   --grad: linear-gradient(100deg, #1769ff 0%, #6547ff 48%, #a243ff 100%);
   --grad-hover: linear-gradient(100deg, #0f5ae6 0%, #5638f0 48%, #9033f0 100%);
   --grad-shadow: 0 6px 16px -6px rgb(101 71 255 / .55);
-  --navy: #0f1430;                                 /* the top bar (Hostinger hPanel) */
+  --navy: #0f1430;                                 /* the frame and top bar */
   --accent: light-dark(var(--g-800), #e4e4e4);     /* text and icons that mark the active thing */
   --accent-ink: var(--primary-ink);
   --accent-soft: light-dark(#e9e9e9, #2a2b2e);

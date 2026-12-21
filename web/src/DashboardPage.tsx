@@ -10,6 +10,7 @@ import { useShell } from "./components/shell/ShellContext";
 import { elapsed, useTick } from "./components/TaskCard";
 import { AppShell } from "./components/shell/AppShell";
 import { EmptyState, PageHeader, Segmented, Skeleton, StatTile, Tip, cx, toast } from "./components/ui";
+import { useTween } from "./components/ui/hooks";
 import { navigate } from "./router";
 import { isRun, type JobSummary, type Site } from "./types";
 import { runHref } from "./router";
@@ -43,6 +44,7 @@ export default function DashboardPage() {
   const { sites, jobs, autopilot, loaded, client } = shell;
   const live = useChecks(sites);
   const [filter, setFilter] = useState<Filter>("all");
+  const [attOpen, setAttOpen] = useState(false);
   const [view, setView] = useState<View>(() => { const v = localStorage.getItem(VIEW_KEY); return v === "list" || v === "cards" ? v : "rows"; });
   const [reportId, inspect] = useState("");
   const [traffic, setTraffic] = useState<Record<string, Traffic>>({});
@@ -73,7 +75,7 @@ export default function DashboardPage() {
     for (const j of jobs) if ((j.status === "failed" || j.status === "interrupted") && !isRun(j) && Date.now() - Date.parse(j.updatedAt) < DAY)
       out.push({ key: `fail-${j.id}`, tone: "danger", kind: "failed", title: shell.titleOf(j), detail: j.error ? humanizeError(j.error).title : "The run stopped before it finished.", site: siteName(j.siteId) || "New website", action: "Open", go: () => navigate(chatUrl(j)),
         alt: { label: "Retry", go: () => { api.resume(j.id).then(() => { toast.success("Running again"); shell.refreshJobs(); }).catch((e) => toast.error((e as Error).message)); } } });
-    for (const s of sites) { const c = live.get(s.id); if (c && (c.error || c.status?.ok === false)) out.push({ key: `down-${s.id}`, tone: "danger", kind: "offline", title: `Livecrafts cannot reach ${s.name}`, detail: "Check that the site is up and the Livecrafts plugin is active.", site: host(s.url), action: "Check connection", go: () => shell.openDialog("sites"), alt: { label: "Visit site", go: () => window.open(s.url, "_blank", "noopener") } }); }
+    for (const s of sites) { const c = live.get(s.id); if (c && (c.error || c.status?.ok === false)) out.push({ key: `down-${s.id}`, tone: "danger", kind: "offline", title: `DORA cannot reach ${s.name}`, detail: "Check that the site is up and the Livecrafts plugin is active.", site: host(s.url), action: "Check connection", go: () => shell.openDialog("sites"), alt: { label: "Visit site", go: () => window.open(s.url, "_blank", "noopener") } }); }
     return out;
   }, [jobs, autopilot, sites, live]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -156,19 +158,14 @@ export default function DashboardPage() {
 
         {loaded && sites.length > 0 && (
           <aside className={cx("attention next-steps", needs.length === 0 && "calm")} aria-labelledby="att-title">
-            <h2 id="att-title" className="att-title">{needs.length ? <Lu.CircleAlert size={16} /> : <Lu.CircleCheck size={16} />}Needs your attention{needs.length > 0 && <span className="att-count num">{needs.length}</span>}</h2>
-            {needs.length > 0 && !client && (
-              <div className="att-hint">
-                <span className="att-hint-ico" aria-hidden="true"><Lu.Bot size={18} /></span>
-                <span><b>Hand these to the agent</b><small>Start a session and ask it to look into what is stuck or can’t be reached.</small></span>
-                <button type="button" className="btn primary sm" onClick={() => shell.openChat({})}>Start a session</button>
-              </div>
-            )}
+            <h2 id="att-title" className="att-title">{needs.length ? <Lu.CircleAlert size={16} /> : <Lu.CircleCheck size={16} />}Needs your attention{needs.length > 0 && <span className="att-count num">{needs.length}</span>}
+              {needs.length > 0 && !client && <button type="button" className="btn sm att-agent" onClick={() => shell.openChat({})}><Lu.Bot size={14} />Hand these to the agent</button>}
+            </h2>
             {needs.length === 0 ? (
               <p className="att-calm">Nothing right now. Approvals, stopped runs, stuck Automation and sites that can’t be reached show up here.</p>
             ) : (
               <ul className="att-list">
-                {needs.slice(0, 6).map((n) => (
+                {needs.slice(0, attOpen ? 6 : 3).map((n) => (
                   <li key={n.key} className={cx("att-item", n.tone)}>
                     <span className="att-ico" aria-hidden="true">{n.kind === "approve" ? <Lu.CircleCheck size={15} /> : n.kind === "offline" ? <Lu.Globe size={15} /> : n.kind === "escalated" ? <Lu.Headset size={15} /> : <Lu.TriangleAlert size={15} />}</span>
                     <div className="att-body">
@@ -183,7 +180,8 @@ export default function DashboardPage() {
                 ))}
               </ul>
             )}
-            {needs.length > 6 && <button type="button" className="att-more num" onClick={() => setFilter("needs")}>And {needs.length - 6} more · show these websites</button>}
+            {needs.length > 3 && !attOpen && <button type="button" className="att-more num" onClick={() => setAttOpen(true)}>Show {Math.min(needs.length, 6) - 3} more</button>}
+            {needs.length > 6 && attOpen && <button type="button" className="att-more num" onClick={() => setFilter("needs")}>And {needs.length - 6} more · show these websites</button>}
           </aside>
         )}
 
@@ -220,7 +218,7 @@ export default function DashboardPage() {
               ) : (
                 <table className="sites-table">
                   <thead>
-                    <tr><th scope="col">Website</th><th scope="col">Connection</th><th scope="col">Phone speed</th><th scope="col">Daily visits</th><th scope="col">Agent</th><th scope="col">Last activity</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+                    <tr><th scope="col">Website</th><th scope="col">Connection</th><th scope="col">Speed</th><th scope="col">Daily visits</th><th scope="col">Agent</th><th scope="col">Last activity</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
                   </thead>
                   <tbody>
                     {shown.map((s) => <SiteRow {...reportProps(s.id)} key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
@@ -311,7 +309,7 @@ function SiteMenu({ site, open, onRefreshThumb }: { site: Site; open: string; on
 type SiteState = { inspect:()=>void; visits?:number; site: Site; check?: Check; list: JobSummary[]; asking?: JobSummary; working: JobSummary[]; paused?: JobSummary; down: boolean; flagged: boolean; v: number; onRefreshThumb: () => void };
 
 /** One website as a card: its picture, whether it answers, how fast it is on a phone, and what the agent is doing. */
-function SiteCard({ inspect, visits, site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
+function SiteCard({ inspect, site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
   const shell = useShell();
   const open = `/?site=${encodeURIComponent(site.id)}`;
   const last = list[0];
@@ -320,27 +318,22 @@ function SiteCard({ inspect, visits, site, check, list, asking, working, paused,
     <article onClick={e=>{if(!(e.target as Element).closest("a,button,[role=menuitem],[role=menu]"))inspect()}} className={cx("site-card", down && "down", asking && "ask")}>
       <button type="button" onClick={inspect} className="site-card-pic" aria-label={`View ${site.name} report`}>
         <SiteThumb site={site} v={v} down={down} />
+        <span className="site-card-peek" aria-hidden="true"><Lu.Activity size={14} />Health, traffic &amp; history</span>
         <span className={cx("site-chip", !check ? "wait" : down ? "bad" : "ok")}>
           {!check ? <><span className="spin" aria-hidden="true" />Checking</> : down ? <><span className="net-dot" aria-hidden="true" />Can’t reach</> : <><span className="net-dot" aria-hidden="true" />Online{st?.ms ? <span className="num"> · {st.ms} ms</span> : null}</>}
         </span>
       </button>
+      <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm site-card-open", asking && "primary")}>{asking ? "Review" : "Open site"}</a>
       <div className="site-card-body">
         <div className="site-card-head">
-          <button onClick={inspect} className="site-card-name"><b>{site.name}</b><small>{host(site.url)}</small></button>
+          <button onClick={inspect} className="site-card-name">
+            <b>{site.name}</b>
+            <small>{host(site.url)}<span aria-hidden="true"> · </span>{last ? <span className="num" title={shell.titleOf(last)}>{ago(last.updatedAt)} ago</span> : "No chats yet"}</small>
+          </button>
           <SiteMenu site={site} open={open} onRefreshThumb={onRefreshThumb} />
         </div>
-        <dl className="site-facts">
-          <div><dt>Phone speed</dt><dd><Speed check={check} /></dd></div>
-          <div><dt>Daily visits</dt><dd title="Latest imported day">{visits?.toLocaleString()??"—"}</dd></div>
-          <div><dt>Plugin</dt><dd>{!check ? <Skeleton className="cell-skel" /> : st?.plugin ? <span className="mono">{st.plugin}</span> : <span className="cell-muted">–</span>}</dd></div>
-        </dl>
-        <div className="site-card-agent"><AgentCell asking={asking} working={working} paused={paused} /></div>
-        <button className="btn report-link" onClick={inspect}>Health, traffic & history →</button>
-        <div className="site-card-foot">
-          {last ? <a href={sessionHref(last, open)} className="cell-link" title={shell.titleOf(last)}><Lu.Clock size={13} /><span className="num">{ago(last.updatedAt)}</span><span className="site-card-last">{shell.titleOf(last)}</span></a>
-            : <span className="cell-muted">No chats yet</span>}
-          <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm", asking && "primary")}>{asking ? "Review" : "Open site"}</a>
-        </div>
+        <SpeedPair check={check} />
+        {(asking || working.length > 0 || paused) && <div className="site-card-agent"><AgentCell asking={asking} working={working} paused={paused} /></div>}
       </div>
     </article>
   );
@@ -367,7 +360,7 @@ function SiteRow({ inspect, visits, site, check, list, asking, working, paused, 
               {st?.plugin && <small className="cell-sub mono">plugin {st.plugin}</small>}
             </span>}
       </td>
-      <td data-label="Phone speed"><Speed check={check} /></td>
+      <td data-label="Speed"><Speed check={check} /></td>
       <td data-label="Daily visits"><button className="link" onClick={inspect}>{visits?.toLocaleString()??"View report"}</button></td>
       <td data-label="Agent"><AgentCell asking={asking} working={working} paused={paused} /></td>
       <td data-label="Last activity">
@@ -382,17 +375,65 @@ function SiteRow({ inspect, visits, site, check, list, asking, working, paused, 
   );
 }
 
+const speedTone = (n?: number | null) => n == null ? "none" : n >= 90 ? "good" : n >= 50 ? "fair" : "poor";
+const speedWord = (n?: number | null) => ({ good: "Fast", fair: "Average", poor: "Slow", none: "Not tested" })[speedTone(n)];
+
+/** A speed score as a small gauge: the arc and the number count up together; colour plus a word say how it did. */
+function SpeedRing({ check, device = "phone", compact }: { check?: Check; device?: "phone" | "desktop"; compact?: boolean }) {
+  const p = device === "phone" ? check?.phone : check?.desktop;
+  const shown = useTween(p ?? 0, 900);
+  const label = device === "phone" ? "Phone speed" : "Desktop speed";
+  if (!check) return compact ? <Skeleton className="speed-ring-skel sm" /> : <><Skeleton className="speed-ring-skel" /><span className="speed-ring-text"><dt>{label}</dt><dd><Skeleton className="cell-skel" /></dd></span></>;
+  const tone = speedTone(p), word = speedWord(p);
+  const R = 17, C = 2 * Math.PI * R;
+  return (
+    <>
+      <span className={cx("speed-ring", tone, compact && "sm")} role="img" aria-label={p == null ? `${label} not tested` : `${label} ${p} out of 100, ${word.toLowerCase()}`}
+        title={`${label}: ${word}` + (check.speedAt ? ` · tested ${ago(check.speedAt)} ago` : "")}>
+        <svg viewBox="0 0 44 44" aria-hidden="true">
+          <circle className="speed-ring-track" cx="22" cy="22" r={R} />
+          {p != null && <circle className="speed-ring-arc" cx="22" cy="22" r={R} strokeDasharray={C} strokeDashoffset={C * (1 - shown / 100)} />}
+        </svg>
+        <b className={cx("num", p != null && p >= 100 && "wide")} aria-hidden="true">{p == null ? "–" : Math.round(shown)}</b>
+      </span>
+      {!compact && <span className="speed-ring-text">
+        <dt>{label}</dt>
+        <dd><span className={cx("speed-word", tone)}>{word}</span></dd>
+      </span>}
+    </>
+  );
+}
+
+/** Phone and desktop speed side by side on a tile, each with its device icon and word. */
+function SpeedPair({ check }: { check?: Check }) {
+  return (
+    <div className="site-speeds">
+      {(["phone", "desktop"] as const).map((d) => {
+        const n = d === "phone" ? check?.phone : check?.desktop;
+        return (
+          <div key={d} className="site-speed">
+            <SpeedRing check={check} device={d} compact />
+            <span className="site-speed-text">
+              <small>{d === "phone" ? <Lu.Smartphone size={12} /> : <Lu.Monitor size={12} />}{d === "phone" ? "Phone" : "Desktop"}</small>
+              {check ? <b className={cx("speed-tone", speedTone(n))}>{speedWord(n)}</b> : <Skeleton className="cell-skel" />}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Speed({ check }: { check?: Check }) {
   if (!check) return <Skeleton className="cell-skel" />;
-  const p = check.phone;
-  if (p == null) return <span className="cell-muted">Not tested</span>;
-  const tone = p >= 90 ? "good" : p >= 50 ? "fair" : "poor";
-  const word = tone === "good" ? "Fast" : tone === "fair" ? "Could be faster" : "Slow";
-  return (
-    <span className={cx("speed", tone)} title={check.speedAt ? `Tested ${ago(check.speedAt)} ago` : undefined}>
-      <b className="num">{p}</b><small>{word}</small>
+  if (check.phone == null && check.desktop == null) return <span className="cell-muted">Not tested</span>;
+  const one = (n: number | null | undefined, d: "Phone" | "Desktop") => (
+    <span className={cx("speed", speedTone(n))} title={`${d}: ${speedWord(n)}`}>
+      {d === "Phone" ? <Lu.Smartphone size={13} /> : <Lu.Monitor size={13} />}<span className="sr-only">{d}</span>
+      <b className="num">{n ?? "–"}</b><small>{speedWord(n)}</small>
     </span>
   );
+  return <span className="speed-pair" title={check.speedAt ? `Tested ${ago(check.speedAt)} ago` : undefined}>{one(check.phone, "Phone")}{one(check.desktop, "Desktop")}</span>;
 }
 
 /** What the agent is doing on the site this moment: asking, working (step and tool), or nothing. */

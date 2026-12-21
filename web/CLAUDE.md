@@ -14,12 +14,12 @@ The app (`/`, `/autopilot`, `/tasks`, `/support`, `/library`, `/admin`, `/model-
 
 ## Visual system
 
-**Look (2026-12-21)** - Hostinger hPanel's frame with the DORA brand (notes: `../docs/hostinger-hpanel-notes.md`):
+**Look (2026-12-21)** - a navy frame with the DORA brand (reference: `../docs/design-reference.md`):
 the window is navy (`--navy`) with a 64px top bar; the sidebar (`--side`, grey) and the page (`--bg`, pale) sit on one
 sheet inset 8px from the edges with 24px outer corners. The active nav item is a white pill with a violet icon.
 Headings are regular/medium weight, never bold. Buttons 32px, radius 12, bold; cards radius 24 with a hairline and no
 shadow; one feature card per page may be radius 32 with `--shadow-soft` (the Websites "Next steps"). Segmented =
-grey track with a white pill. The overrides live in `src/hostinger.css`, loaded last; polish.css uses
+grey track with a white pill. The overrides live in `src/look.css`, loaded last; polish.css uses
 `.lc-app:not(.route-chat…)` selectors, so rules that must beat it repeat that selector.
 
 **Palette** - graphite neutrals with one brand hue: **DORA violet** (`--primary`, `#5b3ff5` light, `#9b8aff` dark),
@@ -41,12 +41,12 @@ New session button and the logo mark only. Violet is the primary action and the 
 Gradient only through `--grad` on the parts named above; no gradient text, glow or glass. The old names (`--text`, `--muted`, `--card`, `--ok`, `--bad`,
 `--accent` as a hue…) are bridged in `theme.css` so the older screens still render; don't use them in new code.
 
-**Type** - DM Sans, as in Hostinger hPanel (`--sans`, and `--display` for titles and big numbers), JetBrains Mono (`--mono`, `.mono`)
+**Type** - DM Sans (`--sans`, and `--display` for titles and big numbers), JetBrains Mono (`--mono`, `.mono`)
 for code, addresses and ids. Weights 400/500/600; titles 500, buttons 700. Body 13-14px, labels 12.5px. Labels, menu group
 labels and eyebrows are sentence case, never tracked capitals. Every number that can change gets `.num` (tabular figures). Page titles come from `PageHeader` (24-30px, 500).
 
 **Shape** - a scale, not one value: `--r-xs` 4 · `--r-sm` 8 · `--r-md` 12 · `--r-lg` 24 · `--r-xl` 24
-(in `hostinger.css`: badges 8, buttons and inputs 12, cards, tables and dialogs 24). Cards: a `--line` hairline
+(in `look.css`: badges 8, buttons and inputs 12, cards, tables and dialogs 24). Cards: a `--line` hairline
 on `--surface`, no shadow; floating layers use `--shadow-pop`; clickable cards lift to `--shadow-card-hover`.
 
 **Icons** - one family: `Lu` in `src/icons.tsx` (Lucide's outline set, ISC licence, stroke 1.75) for navigation, page

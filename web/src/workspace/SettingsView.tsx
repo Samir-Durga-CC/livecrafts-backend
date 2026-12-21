@@ -130,7 +130,7 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
 
         <TabsPanel value="notifications" className="st-panel">
           <Section title="Overall notifications">
-            <Row label="Enable notifications" hint="Turn off to mute all session, routine, escalation, and health alerts across Livecrafts.">
+            <Row label="Enable notifications" hint="Turn off to mute all session, routine, escalation, and health alerts across DORA.">
               <Switch
                 checked={!notePrefs.mutedAll}
                 onCheckedChange={(on) => {
@@ -141,7 +141,7 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
               />
             </Row>
             {desktopSupported() && (
-              <Row label="Desktop alerts (out of browser)" hint="Show OS notifications when Livecrafts is in another tab or minimized.">
+              <Row label="Desktop alerts (out of browser)" hint="Show OS notifications when DORA is in another tab or minimized.">
                 <Switch
                   checked={notePrefs.desktop}
                   disabled={notePrefs.mutedAll}
