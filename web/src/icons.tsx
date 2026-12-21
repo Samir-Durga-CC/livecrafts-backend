@@ -139,6 +139,7 @@ export const Lu = {
   Image: (p: P) => lu(<><rect width="18" height="18" x="3" y="3" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></>, p),
   UserRound: (p: P) => lu(<><circle cx="12" cy="8" r="5" /><path d="M20 21a8 8 0 0 0-16 0" /></>, p),
   LayoutGrid: (p: P) => lu(<><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /></>, p),
+  Rows: (p: P) => lu(<><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M21 12H3" /></>, p),
   Globe: (p: P) => lu(<><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20" /></>, p),
   Search: (p: P) => lu(<><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>, p),
   Plus: (p: P) => lu(<path d="M5 12h14M12 5v14" />, p),

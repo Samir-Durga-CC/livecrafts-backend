@@ -35,7 +35,7 @@ interface Need {
 }
 
 type Filter = "all" | "needs" | "working" | "down";
-type View = "cards" | "list";
+type View = "rows" | "cards" | "list";
 const VIEW_KEY = "lc_dash_view";
 
 export default function DashboardPage() {
@@ -43,7 +43,7 @@ export default function DashboardPage() {
   const { sites, jobs, autopilot, loaded, client } = shell;
   const live = useChecks(sites);
   const [filter, setFilter] = useState<Filter>("all");
-  const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards"));
+  const [view, setView] = useState<View>(() => { const v = localStorage.getItem(VIEW_KEY); return v === "list" || v === "cards" ? v : "rows"; });
   const [reportId, inspect] = useState("");
   const [traffic, setTraffic] = useState<Record<string, Traffic>>({});
   const inspected = sites.find(s=>s.id===reportId);
@@ -154,6 +154,39 @@ export default function DashboardPage() {
           </div>
         )}
 
+        {loaded && sites.length > 0 && (
+          <aside className={cx("attention next-steps", needs.length === 0 && "calm")} aria-labelledby="att-title">
+            <h2 id="att-title" className="att-title">{needs.length ? <Lu.CircleAlert size={16} /> : <Lu.CircleCheck size={16} />}Needs your attention{needs.length > 0 && <span className="att-count num">{needs.length}</span>}</h2>
+            {needs.length > 0 && !client && (
+              <div className="att-hint">
+                <span className="att-hint-ico" aria-hidden="true"><Lu.Bot size={18} /></span>
+                <span><b>Hand these to the agent</b><small>Start a session and ask it to look into what is stuck or can’t be reached.</small></span>
+                <button type="button" className="btn primary sm" onClick={() => shell.openChat({})}>Start a session</button>
+              </div>
+            )}
+            {needs.length === 0 ? (
+              <p className="att-calm">Nothing right now. Approvals, stopped runs, stuck Automation and sites that can’t be reached show up here.</p>
+            ) : (
+              <ul className="att-list">
+                {needs.slice(0, 6).map((n) => (
+                  <li key={n.key} className={cx("att-item", n.tone)}>
+                    <span className="att-ico" aria-hidden="true">{n.kind === "approve" ? <Lu.CircleCheck size={15} /> : n.kind === "offline" ? <Lu.Globe size={15} /> : n.kind === "escalated" ? <Lu.Headset size={15} /> : <Lu.TriangleAlert size={15} />}</span>
+                    <div className="att-body">
+                      <b className="att-name" title={n.title}>{n.title}</b>
+                      <small className="att-meta">{n.site && <span className="att-site">{n.site}</span>}{n.detail}</small>
+                      <div className="att-acts">
+                        <button type="button" className="btn sm" onClick={n.go}>{n.action}</button>
+                        {n.alt && <button type="button" className="btn ghost sm" onClick={n.alt.go}>{n.alt.label}</button>}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {needs.length > 6 && <button type="button" className="att-more num" onClick={() => setFilter("needs")}>And {needs.length - 6} more · show these websites</button>}
+          </aside>
+        )}
+
         {!loaded ? <SitesSkeleton /> : !sites.length ? (
           <EmptyState icon={<Lu.Globe size={22} />} title={client ? "No website yet" : "Your first website"}
             description={client ? "Your team gives you access to a site; it shows here once they do." : "Connect a WordPress site you already have, or describe a new one and the agent builds it."}
@@ -178,10 +211,10 @@ export default function DashboardPage() {
                   <button type="button" className="icon-btn" aria-label="Check every site again" onClick={live.recheck}><Lu.RefreshCw size={15} /></button>
                 </Tip>
                 <Segmented aria-label="View" size="sm" value={view} onValueChange={(v) => pickView(v as View)}
-                  items={[{ value: "cards", label: <><Lu.LayoutGrid size={15} /><span className="sr-only">Cards</span></>, title: "Cards" }, { value: "list", label: <><Icon.List size={15} /><span className="sr-only">List</span></>, title: "List" }]} />
+                  items={[{ value: "rows", label: <><Lu.Rows size={15} /><span className="sr-only">Rows</span></>, title: "Rows" }, { value: "cards", label: <><Lu.LayoutGrid size={15} /><span className="sr-only">Cards</span></>, title: "Cards" }, { value: "list", label: <><Icon.List size={15} /><span className="sr-only">List</span></>, title: "List" }]} />
               </div>
-              {view === "cards" ? (
-                <div className="site-cards">
+              {view !== "list" ? (
+                <div className={cx("site-cards", view === "rows" && "rows")}>
                   {shown.map((s) => <SiteCard {...reportProps(s.id)} key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
                 </div>
               ) : (
@@ -198,29 +231,6 @@ export default function DashboardPage() {
             </section>
 
             <Activity jobs={jobs.filter(j=>siteName(j.siteId)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,6)} />
-            <aside className={cx("attention", needs.length === 0 && "calm")} aria-labelledby="att-title">
-              <h2 id="att-title" className="att-title">{needs.length ? <Lu.CircleAlert size={16} /> : <Lu.CircleCheck size={16} />}Needs your attention{needs.length > 0 && <span className="att-count num">{needs.length}</span>}</h2>
-              {needs.length === 0 ? (
-                <p className="att-calm">Nothing right now. Approvals, stopped runs, stuck Automation and sites that can’t be reached show up here.</p>
-              ) : (
-                <ul className="att-list">
-                  {needs.slice(0, 6).map((n) => (
-                    <li key={n.key} className={cx("att-item", n.tone)}>
-                      <span className="att-ico" aria-hidden="true">{n.kind === "approve" ? <Lu.CircleCheck size={15} /> : n.kind === "offline" ? <Lu.Globe size={15} /> : n.kind === "escalated" ? <Lu.Headset size={15} /> : <Lu.TriangleAlert size={15} />}</span>
-                      <div className="att-body">
-                        <b className="att-name" title={n.title}>{n.title}</b>
-                        <small className="att-meta">{n.site && <span className="att-site">{n.site}</span>}{n.detail}</small>
-                        <div className="att-acts">
-                          <button type="button" className="btn sm" onClick={n.go}>{n.action}</button>
-                          {n.alt && <button type="button" className="btn ghost sm" onClick={n.alt.go}>{n.alt.label}</button>}
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {needs.length > 6 && <button type="button" className="att-more num" onClick={() => setFilter("needs")}>And {needs.length - 6} more · show these websites</button>}
-            </aside>
           </div>
         )}
 

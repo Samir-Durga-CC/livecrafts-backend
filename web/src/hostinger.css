@@ -1,0 +1,131 @@
+/* =====================================================================================================================
+   Hostinger-style look with the DORA brand (2026-12-21). Loaded last (main.tsx), so it wins over the older sheets.
+   - Layout after Hostinger hPanel: a dark navy top bar running across the sidebar's head, a white sidebar, white
+     rounded cards with a soft shadow on a pale canvas, "Next steps"-style attention list above the websites.
+   - Brand after DORA (staging.project-in-progress.com/dora): DM Sans, the blue -> violet -> purple gradient on the
+     primary action, the active nav item and the logo mark.
+   Tokens live in theme.css (--primary, --grad, --navy, --sans). This file only re-dresses existing parts.
+   ===================================================================================================================== */
+
+:root {
+  --bg: light-dark(#f4f5fa, #10121a);
+  --line: light-dark(#e6e8f0, #2a2d3a);
+  --line-strong: light-dark(#d3d6e2, #3a3e4e);
+  --r-md: 10px;
+  --r-lg: 16px;
+  --r-xl: 18px;
+  --shadow-card: 0 1px 2px light-dark(rgb(17 26 48 / .04), rgb(0 0 0 / .3)), 0 8px 24px -8px light-dark(rgb(17 26 48 / .10), rgb(0 0 0 / .55));
+  --shadow-card-hover: 0 14px 34px -12px light-dark(rgb(101 71 255 / .25), rgb(0 0 0 / .7));
+}
+body { font-family: var(--sans); }
+
+/* ---------------------------------------------------------------- navy top bar (hPanel)
+   color-scheme: dark makes every light-dark() token inside resolve to its dark value, so the controls the chat page
+   puts in the top bar (site switcher, layout menu, Deploy...) stay readable, and the menus they open match. */
+.app-top, .app-side .sb-head {
+  color-scheme: dark;
+  --surface: var(--navy);
+  --hover: rgb(255 255 255 / .08);
+  --press: rgb(255 255 255 / .14);
+  --line: rgb(255 255 255 / .12);
+  --line-strong: rgb(255 255 255 / .2);
+  background: var(--navy);
+  color: #f3f4fb;
+}
+.app-top { height: 56px; border-bottom: 0; padding: 0 14px; }
+.app-top .app-crumb { color: rgb(255 255 255 / .92); font-weight: 600; }
+.app-top .app-crumb a { color: rgb(255 255 255 / .6); text-decoration: none; }
+.app-top .app-crumb a:hover { color: #fff; }
+.app-top .icon-btn { color: rgb(255 255 255 / .82); }
+.app-top .icon-btn:hover { color: #fff; }
+.app-top .btn:not(.primary) { background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .14); color: #f3f4fb; }
+.app-top .btn:not(.primary):hover { background: rgb(255 255 255 / .14); }
+
+/* The sidebar's brand row sits in the same navy band as the top bar: one bar across the window. */
+.app-side { background: light-dark(#ffffff, #141621); border-right-color: var(--line); }
+.app-side .sb { padding-top: 0; }
+.app-side .sb-head { height: 56px; margin: 0 -8px 8px; padding: 0 14px; }
+.sb-brand { color: #fff; font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.sb-mark { width: 30px; height: 30px; border-radius: 10px; background: var(--grad); color: #fff; box-shadow: var(--grad-shadow); }
+
+/* ---------------------------------------------------------------- sidebar */
+.sb-new.sb-link {
+  height: 40px !important; justify-content: center; gap: 8px; margin-bottom: 4px;
+  border-radius: 12px; background: var(--grad); color: #fff; font-weight: 600; box-shadow: var(--grad-shadow);
+}
+.sb-new.sb-link .sb-ico { color: #fff; }
+.sb-new.sb-link .sb-text { flex: none; }
+.sb-new.sb-link:hover { background: var(--grad-hover); color: #fff; }
+.sb-link { border-radius: 10px; font-weight: 500; }
+.sb-link.on { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.sb-link.on .sb-ico { color: var(--primary); }
+.sb-badge { background: var(--danger-bg); color: var(--danger); font-weight: 700; }
+
+/* ---------------------------------------------------------------- buttons */
+.btn { border-radius: var(--r-md); font-weight: 600; }
+.btn.primary, .btn.primary[data-slot] {
+  background: var(--grad); border-color: transparent; color: #fff; box-shadow: var(--grad-shadow);
+}
+.btn.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--grad-hover); border-color: transparent; }
+.btn.primary:disabled, .btn.primary[aria-disabled="true"] { box-shadow: none; }
+
+/* ---------------------------------------------------------------- page, cards */
+.page-title { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
+.stat-tile, .site-card, .attention, .sites-table, .report-bar {
+  border-radius: var(--r-lg); box-shadow: var(--shadow-card);
+}
+.stat-tile { padding: 18px 20px; }
+.stat-tile .stat-value { font-size: 28px; font-weight: 700; }
+.site-card:hover { border-color: light-dark(#cfc8ff, #4a3f8f); box-shadow: var(--shadow-card-hover); }
+.segmented, [data-slot="segmented"] { border-radius: 12px; }
+.input { border-radius: var(--r-md); }
+
+/* ---------------------------------------------------------------- Websites: "Needs your attention" as hPanel's Next steps */
+.dash .attention.next-steps { position: static; border-color: var(--line); }
+.next-steps .att-title { padding: 16px 20px; font-size: 15px; }
+.next-steps .att-hint {
+  display: flex; align-items: center; gap: 14px; margin: 14px 20px; padding: 14px 16px; border-radius: 14px;
+  background: linear-gradient(100deg, light-dark(#eef3ff, #1a2140), light-dark(#f3eeff, #241b44));
+  border: 1px solid light-dark(#dcd6ff, #3a3170);
+}
+.next-steps .att-hint-ico { flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: var(--grad); color: #fff; }
+.next-steps .att-hint b { display: block; color: var(--fg); font-size: 14px; }
+.next-steps .att-hint small { color: var(--fg-3); font-size: 13px; }
+.next-steps .att-hint .btn { margin-left: auto; flex: none; }
+.next-steps .att-item { grid-template-columns: auto minmax(0, 1fr); align-items: center; padding: 13px 20px; }
+.next-steps .att-body { flex-direction: row; align-items: center; gap: 12px; flex-wrap: wrap; }
+.next-steps .att-name { flex: 0 1 auto; font-size: 14px; }
+.next-steps .att-meta { flex: 1 1 200px; -webkit-line-clamp: 1; }
+.next-steps .att-acts { margin: 0 0 0 auto; flex-wrap: nowrap; }
+.next-steps .att-calm { padding: 14px 20px 16px; }
+
+/* ---------------------------------------------------------------- Websites: one row per site (hPanel website list) */
+.site-cards.rows { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.site-cards.rows .site-card {
+  display: grid; grid-template-columns: 210px minmax(0, 1fr); align-items: stretch; flex-direction: row;
+}
+.site-cards.rows .site-card-pic { border-bottom: 0; margin: 12px 0 12px 12px; border-radius: 12px; overflow: hidden; }
+.site-cards.rows .site-card-pic .site-thumb { height: 100%; min-height: 118px; aspect-ratio: auto; }
+.site-cards.rows .site-card-pic .site-thumb img { height: 100%; object-fit: cover; object-position: top; }
+.site-cards.rows .site-card-body {
+  display: grid; align-items: center; gap: 10px 24px; padding: 14px 20px;
+  grid-template-columns: minmax(180px, 1.3fr) minmax(300px, 2fr) auto;
+  grid-template-areas: "head facts foot" "agent facts foot";
+}
+.site-cards.rows .site-card-head { grid-area: head; }
+.site-cards.rows .site-facts { grid-area: facts; margin: 0; }
+.site-cards.rows .site-card-agent { grid-area: agent; margin: 0; padding: 0; border: 0; }
+.site-cards.rows .report-link { display: none; }
+.site-cards.rows .site-card-foot { grid-area: foot; flex-direction: column; align-items: flex-end; gap: 8px; margin: 0; padding: 0; border: 0; max-width: 240px; }
+.site-cards.rows .site-card-foot .cell-link { max-width: 240px; }
+@media (max-width: 1100px) {
+  .site-cards.rows .site-card-body { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head foot" "facts facts" "agent agent"; }
+}
+@media (max-width: 700px) {
+  .site-cards.rows .site-card { grid-template-columns: minmax(0, 1fr); }
+  .site-cards.rows .site-card-pic { margin: 12px 12px 0; }
+  .site-cards.rows .site-card-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "facts" "agent" "foot"; }
+  .site-cards.rows .site-card-foot { align-items: stretch; max-width: none; }
+  .next-steps .att-acts { margin-left: 0; }
+  .next-steps .att-hint { flex-wrap: wrap; }
+}

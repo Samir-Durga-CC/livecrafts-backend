@@ -14,9 +14,14 @@ The app (`/`, `/autopilot`, `/tasks`, `/support`, `/library`, `/admin`, `/model-
 
 ## Visual system
 
-**Palette** - graphite, anchored on `#2f3032` and `#bebfbf`, with one brand hue: **Pine** (`--primary`, `#1f6f5c` light,
-`#4fb394` dark). Pine is the primary action and the one thing switched on (Comment mode, Auto-approve, the count on
-"Review changes"); everything else is graphite, and colour beyond Pine means state, never decoration. Every token is `light-dark(light, dark)`; the theme follows the OS and
+**Look (2026-12-21)** - Hostinger hPanel layout with the DORA brand (staging.project-in-progress.com/dora): a navy
+top bar (`--navy`) that runs across the sidebar's head, a white sidebar, white cards with radius 16 and a soft shadow
+(`--shadow-card`) on a pale canvas. The overrides live in `src/hostinger.css`, loaded last.
+
+**Palette** - graphite neutrals with one brand hue: **DORA violet** (`--primary`, `#5b3ff5` light, `#9b8aff` dark),
+and the DORA gradient `--grad` (blue `#1769ff` → violet `#6547ff` → purple `#a243ff`) on primary buttons, the
+New session button and the logo mark only. Violet is the primary action and the one thing switched on (Comment mode, Auto-approve, the count on
+"Review changes"); everything else is graphite, and colour beyond violet means state, never decoration. Every token is `light-dark(light, dark)`; the theme follows the OS and
 `[data-theme]` on `<html>` pins it (`setTheme()`, stored as `lc_theme`; `applyTheme()` runs before the first render).
 
 | Use | Token |
@@ -24,21 +29,21 @@ The app (`/`, `/autopilot`, `/tasks`, `/support`, `/library`, `/admin`, `/model-
 | Canvas · card / dialog · well, table head · hover fill | `--bg` · `--surface` · `--inset` · `--hover` |
 | Text: primary · body · muted · faint (large text, icons) | `--fg` · `--fg-2` · `--fg-3` · `--fg-4` |
 | Lines: default · inputs and hover | `--line` · `--line-strong` |
-| Primary action, and what is switched on (Pine) | `--primary` `--primary-hover` `--primary-ink` · soft fill `--primary-soft` |
+| Primary action, and what is switched on (violet) | `--primary` `--primary-hover` `--primary-ink` · soft fill `--primary-soft` |
 | The selected thing · its soft fill and line · focus ring | `--accent` · `--accent-soft` `--accent-line` · `--ring` |
 | State: **blue working**, **amber needs you**, **green done**, **red failed** | `--info` `--warning` `--success` `--danger`, each with `-bg` and `-line` |
 | Live | `--signal` (`.live-dot`) |
 
-No purple, gradients, gradient text, glow or glass. The old names (`--text`, `--muted`, `--card`, `--ok`, `--bad`,
+Gradient only through `--grad` on the parts named above; no gradient text, glow or glass. The old names (`--text`, `--muted`, `--card`, `--ok`, `--bad`,
 `--accent` as a hue…) are bridged in `theme.css` so the older screens still render; don't use them in new code.
 
-**Type** - IBM Plex Sans (`--sans`, and `--display` for titles and big numbers), JetBrains Mono (`--mono`, `.mono`)
-for code, addresses and ids. Weights 400/500/600. Body 13-14px, labels 12.5px. Labels, menu group
-labels and eyebrows are sentence case, never tracked capitals. Every number that can change gets `.num` (tabular figures). Page titles come from `PageHeader` (24px).
+**Type** - DM Sans, as in Hostinger hPanel (`--sans`, and `--display` for titles and big numbers), JetBrains Mono (`--mono`, `.mono`)
+for code, addresses and ids. Weights 400/500/600, 700 for page titles and big numbers. Body 13-14px, labels 12.5px. Labels, menu group
+labels and eyebrows are sentence case, never tracked capitals. Every number that can change gets `.num` (tabular figures). Page titles come from `PageHeader` (30px, 700).
 
-**Shape** - a scale, not one value: `--r-xs` 4 · `--r-sm` 6 (badges) · `--r-md` 8 (buttons, inputs) · `--r-lg` 10
-(cards, tables) · `--r-xl` 12 (dialogs). Cards are flat: a `--line` border on `--surface`, no shadow. Shadows only on
-floating layers (`--shadow-pop`) and as hover feedback on clickable cards.
+**Shape** - a scale, not one value: `--r-xs` 4 · `--r-sm` 6 · `--r-md` 10 · `--r-lg` 16 · `--r-xl` 18
+(badges 6, buttons and inputs 10, cards and tables 16, dialogs 18; set in `hostinger.css`). Cards: a `--line` border
+on `--surface` with `--shadow-card`; floating layers use `--shadow-pop`; clickable cards lift to `--shadow-card-hover`.
 
 **Icons** - one family: `Lu` in `src/icons.tsx` (Lucide's outline set, ISC licence, stroke 1.75) for navigation, page
 headers, stat-tile labels and actions; the older `Icon` set (stroke 1.8, the same grid) stays where it is. Add a
@@ -105,7 +110,7 @@ menu opened inside a dialog lands on top of it, and its Cancel doesn't close the
   instead of fetching your own copy. `Shell` draws the one sidebar (Websites, Automation, Tasks, Support, Library,
   Insights, the chat history as a tree - website › project › chats, a site's default project has no folder - with
   "All conversations" (Ctrl/Cmd K opens `/chats` with its search focused), Settings and the account), a fixed top
-  bar and a fixed status line. The active item is a Pine tint with a Pine icon.
+  bar and a fixed status line. The active item is a violet tint with a violet icon.
 - **Routes are client-side** (`src/router.ts`): `/` is the Websites dashboard, `/` with chat params (`site`, `job`,
   `layout`…) or `/chat` is the chat, `/chats`, `/autopilot`, `/support`, `/tasks`, `/admin`, `/model-usage`,
   `/library` (tabs Templates, Components, Section usage: `?tab=components|sections`; `/templates` and

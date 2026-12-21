@@ -29,6 +29,7 @@ import "./chat.css";
 import "./workspace/browser-panel.css";
 import "./automation.css";
 import "./polish.css";
+import "./hostinger.css";
 
 // The saved light/dark choice, before the first paint.
 applyTheme();
