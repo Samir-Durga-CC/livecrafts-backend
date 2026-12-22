@@ -20,8 +20,10 @@ export interface ShellData {
   me: Me;
   health: Health;
   sites: Site[];
-  /** Websites that are not WordPress. Only the Websites page shows them: nothing else can work on them. */
+  /** HTML websites, without WordPress. The chat edits their files; Automation, plugins and the Library cannot use them. */
   webSites: Site[];
+  /** Both kinds: for everything that is not WordPress-only (chats, projects, names). */
+  allSites: Site[];
   jobs: JobSummary[];
   projects: Project[];
   background: { jobs: JobSummary[]; speedRuns: SpeedRunSummary[] };
@@ -77,6 +79,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [health, setHealth] = useState<Health>(null);
   const [sites, setSites] = useState<Site[]>([]);
   const [webSites, setWebSites] = useState<Site[]>([]);
+  const allSites = useMemo(() => [...sites, ...webSites], [sites, webSites]);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [background, setBackground] = useState<ShellData["background"]>({ jobs: [], speedRuns: [] });
@@ -270,7 +273,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   }, [jobs]);
 
   const value = useMemo<ShellApi>(() => ({
-    me, health, sites, webSites, jobs, projects, background, autopilot, titles, pinned, online, loaded, client,
+    me, health, sites, webSites, allSites, jobs, projects, background, autopilot, titles, pinned, online, loaded, client,
     refresh, refreshJobs, refreshSites, setProjects, openDialog: setDialog, dialog,
     openBackground: () => setBackgroundOpen(true), backgroundOpen, closeBackground: () => setBackgroundOpen(false),
     requireSignIn: (reason?: string) => { setToken(""); setSignIn(reason ?? ""); }, signIn,

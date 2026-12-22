@@ -227,7 +227,7 @@ export default function TasksPage() {
         ) : !data ? (
           err ? <div className="banner error tb-error">{err.message}<button type="button" className="btn sm" onClick={() => void load()}>Try again</button></div> : <BoardSkeleton />
         ) : !sites.length ? (
-          <EmptyState icon={<Icon.Globe size={22} />} title="Connect a site first" description="Tasks run on your WordPress sites. Add one in the chat (Sites), then come back to give it work." action={<a className="btn primary" href="/">Open the chat</a>} />
+          <EmptyState icon={<Icon.Globe size={22} />} title="Connect a site first" description="Tasks run on your websites. Add one in the chat (Sites), then come back to give it work." action={<a className="btn primary" href="/">Open the chat</a>} />
         ) : !tasks.length && !filtered ? (
           <Onboarding onNew={() => setDialog("new")} onImport={() => setDialog("jira")} />
         ) : (

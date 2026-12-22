@@ -638,3 +638,14 @@ when no Chrome/Edge is installed — say so if that happens.
 - Web: `shell.webSites`, `Site.kind === "web"`; `siteChecks.ts` now follows a running speed test and says when one failed.
 - Verified: `test/web-sites.ts` (7, in `npm test`), typechecks, build, local preview with the real vuzone.ai at 1366 and 375.
   Not seen: real speed scores (the preview has no PageSpeed key), signed-in staging.
+
+## 2026-12-22 - Edit HTML websites in the chat (same branch, after 37b4393)
+- An HTML website now has chats, projects, tasks, support, drafts, preview, Changes with diff and undo, and Deploy, like a WordPress site.
+- `src/webBridge.ts` = `WebBridge extends Bridge`: the plugin's job done in our data folder (`data/web-ledger`, `web-drafts`, `web-releases`).
+  Deploy (a person's click, no password; staff only): live file changed since the draft = stop; upload over Hostinger; read back; open the pages;
+  any failure puts the old files back. `RemoteFiles.readText` is exact to the byte or refuses. Hostinger's API cannot delete files.
+- `src/webTools.ts` = the assistant's tools and instructions there. `src/webPreview.ts` = `/web-preview/<pass>/`: drafts over the live
+  site, sandboxed to its own origin (never add allow-same-origin: the site's scripts would run as our app).
+- `findSite` / `everySite` (webSites.ts) for both kinds; plain `sites` stays WordPress only. Not for HTML sites: Automation, plugins, Library, blog dialog.
+- Tests: `test/web-edit.ts` (in `npm test`). `PREVIEW_WEB_DIR=<copy of a site folder> node --import tsx test/preview.ts` shows it locally.
+- Not verified: a real deploy over Hostinger, a real model, and whether staging's saved Hostinger token can see vuzone.ai.

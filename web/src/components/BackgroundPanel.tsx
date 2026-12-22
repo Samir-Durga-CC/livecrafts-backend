@@ -33,7 +33,7 @@ export function BackgroundPanel({ initial, titles, currentJobId, onOpen, onClose
   usePoll(() => { api.backgroundTasks().then(setData).catch(() => {}); }, 2000);
   useTick(true);
   const shell = useShell();
-  const siteName = (id: string) => shell.sites.find((x) => x.id === id)?.name ?? "";
+  const siteName = (id: string) => shell.allSites.find((x) => x.id === id)?.name ?? "";
   // an Automation run is named by its website first (every site of a routine shares the routine's name)
   const name = (j: JobSummary) => j.origin
     ? `${siteName(j.siteId) || "Website"} · ${j.origin.title}`

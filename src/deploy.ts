@@ -2,6 +2,7 @@ import { Bridge, BridgeError } from "./bridge.js";
 import { secrets } from "./secrets.js";
 import { log } from "./usage.js";
 import type { Site } from "./types.js";
+import { WebBridge } from "./webBridge.js";
 
 /**
  * Deploying drafts to the live site, from the app's Deploy dialog and from the assistant (deploy_site).
@@ -15,6 +16,8 @@ import type { Site } from "./types.js";
 export interface DeployRequest { password?: string; keepPass?: "today" | "week" | null; notes?: string; force?: boolean; by: string }
 
 export async function deploySite(site: Site, r: DeployRequest) {
+  // An HTML website has no password of its own: being signed in here as an owner or developer is the authority.
+  if (site.kind === "web") return new WebBridge(site).publish({ by: r.by, notes: r.notes, force: r.force });
   const b = new Bridge(site);
   let auth: { password?: string; pass?: string };
   if (r.password && r.keepPass) {
@@ -42,6 +45,7 @@ export async function deploySite(site: Site, r: DeployRequest) {
 
 /** What the Deploy dialog shows: the drafts that would go live, and the assistant's pass for this site. */
 export async function deployState(site: Site) {
+  if (site.kind === "web") return { check: await new WebBridge(site).deployCheck(), passesSupported: false, pass: null, history: [] };
   const b = new Bridge(site);
   const [check, passes] = await Promise.all([b.deployCheck(), b.deployPasses().catch(() => null)]);
   const mine = secrets.deployPass(site.id);

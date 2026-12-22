@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import { bridgeFor, WebBridge } from "./webBridge.js";
+import { makeWebTools, webBrowser } from "./webTools.js";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -69,26 +71,27 @@ export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions
     instructions: 'For an explicit WordPress page clone use load_skill({"name":"clone"}), then clone_reference_page once with url and reason. Compare the draft preview with the original and repair that draft. For style inspiration use study_reference instead.',
   });
   const files = opts.files ?? new FileStore();
-  const bridge = new Bridge(site);
+  const bridge = bridgeFor(site);
+  const web = bridge instanceof WebBridge ? bridge : null; // an HTML website: its files as drafts, no WordPress
   const hg = secrets.hostingerToken() ? hostinger : null;
   const effFull = config.fullAccess || secrets.fullAccess();
   const fullAccess = opts.fullAccess ?? effFull;
   const allowCli = opts.allowCli ?? (config.allowCli || effFull);
   const allowThemeWrites = opts.allowThemeWrites ?? (config.allowThemeWrites || effFull);
-  const remote = combineRemotes(pluginFiles(bridge), hg ? hg.filesFor(site) : null);
-  const siteFiles = new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, ref: () => opts.ref ?? "mcp", fullAccess });
+  const remote = web ? null : combineRemotes(pluginFiles(bridge), hg ? hg.filesFor(site) : null);
+  const siteFiles = !remote ? null : new SiteFiles({ siteId: site.id, siteUrl: site.url, remote, ref: () => opts.ref ?? "mcp", fullAccess });
   const skills = new Skills();
   const tok = () => bridge.previewToken().then((r) => r.token);
   const optTok = () => tok().catch(() => undefined);
 
-  const browser = {
+  const browser = web ? webBrowser(web) : {
     inspect: async (a: any) => inspectElement(site.url, a, { preview: await optTok() }),
     screenshot: async (a: any) => screenshotPage(site.url, a, { preview: await optTok() }),
     design: async (a: any) => analyzeDesign(site.url, a, { preview: await optTok() }),
     read: async (a: any) => (a.view === "live" ? readPage(site.url, a) : readPage(site.url, a, { preview: await optTok() })),
   };
 
-  const verifier = config.verifyChanges
+  const verifier = config.verifyChanges && !web
     ? new Verifier({
         siteUrl: site.url,
         previewToken: tok,
@@ -101,7 +104,8 @@ export function createLivecraftsMcpServer(site: Site, opts: LivecraftsMcpOptions
       })
     : null;
 
-  const tools = makeTools(bridge, files, {
+  const tools: Record<string, any> = (web ? makeWebTools.bind(null, web) : makeTools.bind(null, bridge))(files, {
+    draftFiles: web ? (u: string) => web.draftAt(u) : undefined,
     siteFiles,
     allowThemeWrites,
     fullAccess,

@@ -10,7 +10,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday:
  * kept. They can also let the assistant deploy by itself until tonight or for 7 days - a deploy pass the site makes and
  * this backend keeps away from the AI. Each deploy with the pass is in the site's release history and access log.
  */
-export function DeployDialog({ siteId, siteName, onClose, onDeployed }: { siteId: string; siteName: string; onClose: () => void; onDeployed?: () => void }) {
+export function DeployDialog({ web, siteId, siteName, onClose, onDeployed }: { /** An HTML website: no password of its own, a hosting account instead. */ web?: boolean; siteId: string; siteName: string; onClose: () => void; onDeployed?: () => void }) {
   const [st, setSt] = useState<DeployState | null>(null);
   const [loadErr, setLoadErr] = useState("");
   const [password, setPassword] = useState("");
@@ -26,6 +26,7 @@ export function DeployDialog({ siteId, siteName, onClose, onDeployed }: { siteId
   const conflicts = st?.check.conflicts?.length ?? 0;
   const errors = st?.check.errors?.length ?? 0;
   const nothing = !!st && items.length === 0;
+  const noHosting = !!web && st?.check.hosting === false;
   const asks = st?.check.asks_for === "deploy_password" ? "Deploy password" : "Your WordPress password";
 
   async function deploy(e: React.FormEvent) {
@@ -52,7 +53,8 @@ export function DeployDialog({ siteId, siteName, onClose, onDeployed }: { siteId
     <DialogFrame onClose={onClose} label="Deploy">
       <form className="dialog deploy-dialog" onSubmit={deploy}>
         <h2>Deploy to {siteName}</h2>
-        <p className="muted small">Visitors see your draft changes after you deploy. Every deploy can be rolled back from the release history.</p>
+        <p className="muted small">Visitors see your draft changes after you deploy. {web ? "The old files are kept: undo a change in Review changes, or ask the assistant to take back a whole deploy." : "Every deploy can be rolled back from the release history."}</p>
+        {noHosting && <div className="banner error" role="alert">DORA cannot put files on this website yet: it is not on the hosting account connected in Settings › Browser, hosting, speed. Your drafts are kept.</div>}
 
         {!st && !loadErr && <p className="muted small" role="status">Checking the drafts…</p>}
         {loadErr && <div className="banner error" role="alert">{loadErr}</div>}
@@ -83,10 +85,10 @@ export function DeployDialog({ siteId, siteName, onClose, onDeployed }: { siteId
 
         {!nothing && st && (
           <>
-            <label>{asks}
+            {!web && <label>{asks}
               <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
               <small className="muted">Sent to your site to check it. DORA does not keep it, and the AI never sees it.</small>
-            </label>
+            </label>}
             <label>Note for the release history <small className="muted">(optional)</small>
               <input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} placeholder="New homepage hero, pricing table fix" />
             </label>
@@ -104,7 +106,7 @@ export function DeployDialog({ siteId, siteName, onClose, onDeployed }: { siteId
         {err && <div className="banner error" role="alert">{err}</div>}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>{nothing ? "Close" : "Cancel"}</button>
-          {!nothing && <button className="btn primary" disabled={busy || !st || !password || errors > 0 || (conflicts > 0 && !force)}>{busy ? "Deploying…" : "Deploy"}</button>}
+          {!nothing && <button className="btn primary" disabled={busy || !st || (!web && !password) || noHosting || errors > 0 || (conflicts > 0 && !force)}>{busy ? "Deploying…" : "Deploy"}</button>}
         </div>
       </form>
     </DialogFrame>

@@ -21,9 +21,11 @@ const { FileStore } = await import("../src/files.js");
 const { buildAgent } = await import("../src/agent.js");
 const { JobRunner } = await import("../src/jobs.js");
 const { createApp } = await import("../src/server.js");
+const { webSiteStore } = await import("../src/webSites.js");
 const { secrets } = await import("../src/secrets.js");
 const { mockModel, call, say } = await import("./mockModel.js");
 const { startFakeSite } = await import("./fakeSite.js");
+const { startWebFolder } = await import("./webFolder.js");
 
 const fake = await startFakeSite();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -63,6 +65,14 @@ const model = mockModel(async ({ prompt }: any) => {
     if (plans === 3) return step(3);
     return say("**Weekly check finished.**\n\n- Health check: the home page loads, no errors.\n- Updates: the hero title change was approved and saved as a draft.\n- Nothing needs your attention.");
   }
+  // An HTML website (PREVIEW_WEB_DIR): "replace <old> with <new>", "deploy", "undo"
+  const said = user.trim().split("\n").at(-1)!; // without the page note the app puts first
+  const swap = said.match(/^\s*replace\s+(.+?)\s+with\s+([^\n]+)/i);
+  if (/Screenshot of /.test(user)) return say("Done. It is a **draft**: the preview shows it, visitors see it after you press **Deploy**.");
+  if (swap) return !ran.length ? call("find_text", { text: swap[1] }) : ran.at(-1) === "find_text"
+    ? (out?.hits?.length ? call("edit_file", { path: out.hits[0].path, find: swap[1], replace: swap[2], reason: `Change “${swap[1]}” to “${swap[2]}”` }) : say("I did not find that text."))
+    : ran.at(-1) === "edit_file" && out?.ok ? call("screenshot_page", {}) : say(out?.ok === false ? `That did not work: ${out.error}` : "Done. It is a **draft**: the preview shows it, visitors see it after you press **Deploy**.");
+  if (/^\s*(deploy|put it live)/i.test(said)) return ran.length ? say("Press **Deploy** to put it live.") : call("deploy_site", { reason: "You asked to put the drafts live" });
   if (/^\s*fail\b/i.test(user)) {
     if (!plans) return plan(0);
     throw new Error(PROVIDER_ERROR);
@@ -118,8 +128,11 @@ secrets.setSiteSecret("site_preview", fake.s.secret);
 sites.put({ id: "site_preview2", name: "Northwind (preview)", url: fake.url, username: "admin", appPassword: "demo demo demo", createdAt: new Date().toISOString() });
 secrets.setSiteSecret("site_preview2", fake.s.secret);
 sites.put({ id: "site_offline", name: "Old shop (offline preview)", url: "http://127.0.0.1:9", username: "admin", appPassword: "demo demo demo", createdAt: new Date().toISOString() });
-const runner = new JobRunner(jobs, sites, buildAgent(files, { model, hostinger: null, browser: null }));
+// An HTML website served from a COPY of its folder: PREVIEW_WEB_DIR=<folder>. A deploy writes into that folder.
+const web = process.env.PREVIEW_WEB_DIR ? await startWebFolder(process.env.PREVIEW_WEB_DIR) : null;
+if (web) webSiteStore().put({ id: "web_preview", name: process.env.PREVIEW_WEB_NAME ?? "HTML site (preview)", url: web.url, createdAt: new Date().toISOString() });
+const runner = new JobRunner(jobs, sites, buildAgent(files, { model, hostinger: null, ...(web ? {} : { browser: null }) }));
 const port = Number(process.env.PREVIEW_PORT ?? 8799);
-createApp(runner, sites, files).listen(port, "127.0.0.1", () => {
+createApp(runner, sites, files, web ? { web: { skipHostCheck: true, remoteFor: () => web.remote } } : {}).listen(port, "127.0.0.1", () => {
   console.log(`\nLivecrafts PREVIEW  →  http://127.0.0.1:${port}\n  data: ${process.env.LC_DATA_DIR}\n  try: "fail" | "slow" | "steps" | "change the hero title to Welcome"\n`);
 });

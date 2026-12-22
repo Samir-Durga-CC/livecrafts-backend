@@ -140,7 +140,25 @@ function sameOrigin(siteUrl: string, url?: string, preview?: string) {
 export const cleanUrl = (u: string) => { try { const x = new URL(u); for (const k of ["lcv", "lc_preview", "lc_login"]) x.searchParams.delete(k); return x.href; } catch { return u; } };
 
 /** How a page is looked at: preview = a preview token (draft view); none = as a visitor (live site). */
-export interface View { preview?: string }
+export interface View {
+  preview?: string;
+  /** An HTML website's drafts (webBridge.ts): the file to answer an address of the site with instead of the live one. */
+  files?: DraftFiles;
+}
+export type DraftFiles = (address: string) => { body: Buffer; type: string } | null;
+
+const draftPages = new WeakSet<Page>();
+async function serveDrafts(page: Page, siteUrl: string, files?: DraftFiles) {
+  if (draftPages.has(page)) { draftPages.delete(page); await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {}); }
+  if (!files) return;
+  draftPages.add(page);
+  const origin = new URL(siteUrl + "/").origin;
+  const mine = (u: URL) => u.origin === origin;
+  await page.route(mine, async (route) => {
+    const f = route.request().method() === "GET" ? files(route.request().url()) : null;
+    await (f ? route.fulfill({ status: 200, contentType: f.type, body: f.body, headers: { "Cache-Control": "no-store" } }) : route.fallback()).catch(() => {});
+  });
+}
 
 /** The context for this site and screen size, built once and then reused. */
 async function contextFor(siteUrl: string, device: Device): Promise<BrowserContext> {
@@ -232,6 +250,7 @@ async function openPage(siteUrl: string, url: string | undefined, device: Device
   const page = await ctx.newPage().catch((e) => { free(); throw e; });
   page.once("close", free); // every caller closes its page when done; that frees the slot for the next one
   before?.(page);
+  if (view.files) await serveDrafts(page, siteUrl, view.files);
   const target = sameOrigin(siteUrl, url, view.preview);
   const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: settle === "shot" ? 15000 : 30_000 }).catch(() => null);
   // Hosting/CDN bot protection shows a "checking your browser" page to automated browsers - say so, never pretend.
@@ -1194,6 +1213,7 @@ export async function interactiveOpen(sessionKey: string, url: string, siteUrl?:
     }
   }
   await ensureScreencast(sessionKey);
+  if (siteUrl) await serveDrafts(sess.page, siteUrl, view.files);
   await sess.page.goto(u.href, { waitUntil: "domcontentloaded", timeout: 25_000 });
   await sess.page.waitForLoadState("load", { timeout: 6_000 }).catch(() => {});
   await sess.page.waitForTimeout(450);

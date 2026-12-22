@@ -124,14 +124,14 @@ export interface TaskInput {
 export class Board {
   private store: JsonStore<BoardTask>;
   private runner?: JobRunner;
-  private sites?: JsonStore<Site>;
+  private sites?: Pick<JsonStore<Site>, "get" | "list">;
   private timer?: NodeJS.Timeout;
   private busy = false;
 
   constructor(dir = path.join(config.dataDir, "board")) { this.store = new JsonStore<BoardTask>(dir); }
 
   /** Connects the board to the sessions and starts following them (once; later calls do nothing). */
-  attach(runner: JobRunner, sites: JsonStore<Site>) {
+  attach(runner: JobRunner, sites: Pick<JsonStore<Site>, "get" | "list">) {
     if (this.runner) return;
     this.runner = runner; this.sites = sites;
     // Runs that were queued when the server stopped are still queued: the first tick starts them.

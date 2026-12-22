@@ -18,7 +18,7 @@ export default function ChatsPage() {
   const [q, setQ] = useState("");
   const [site, setSite] = useState("");
   const [show, setShow] = useState<Show>("all");
-  const name = (id: string) => shell.sites.find((s) => s.id === id)?.name ?? (id ? "Removed site" : "New website");
+  const name = (id: string) => shell.allSites.find((s) => s.id === id)?.name ?? (id ? "Removed site" : "New website");
   const chats = useMemo(() => shell.jobs.filter((j) => !isRun(j)), [shell.jobs]); // runs are on Automation
   const list = useMemo(() => chats.filter((j) => {
     if (site && (site === "_none" ? j.siteId : j.siteId !== site)) return false;
@@ -32,13 +32,13 @@ export default function ChatsPage() {
   return (
     <AppShell active="chats">
       <div className="page route-enter chats">
-        <PageHeader title="Chats" description={shell.loaded ? <span className="num">{chats.length} chat{chats.length === 1 ? "" : "s"} across {shell.sites.length} website{shell.sites.length === 1 ? "" : "s"}</span> : "Loading"}
+        <PageHeader title="Chats" description={shell.loaded ? <span className="num">{chats.length} chat{chats.length === 1 ? "" : "s"} across {shell.allSites.length} website{shell.allSites.length === 1 ? "" : "s"}</span> : "Loading"}
           actions={<button type="button" className="btn primary" onClick={() => shell.openChat({})}><Icon.Plus size={15} />New session</button>} />
         <div className="chats-bar">
           <input className="input chats-search" type="search" placeholder="Search chats" aria-label="Search chats" value={q} onChange={(e) => setQ(e.target.value)} />
           <select className="select-native" aria-label="Website" value={site} onChange={(e) => setSite(e.target.value)}>
             <option value="">All websites</option>
-            {shell.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {shell.allSites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             {hasNoSite && <option value="_none">New websites</option>}
           </select>
           <Segmented aria-label="Show" size="sm" value={show} onValueChange={(v) => setShow(v as Show)}

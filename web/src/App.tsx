@@ -60,7 +60,7 @@ export default function App({ route }: { route: Route }) {
   // The address this page opened with; later links reach it as route changes (see "Links into the chat" below).
   const [params] = useState(() => new URLSearchParams(location.search));
   const [health, setHealth] = useState<{ model: string; authRequired: boolean; fullAccess?: boolean; themeWrites?: boolean; allowCli?: boolean; fullAccessSource?: "env" | "saved" | "default" } | null>(null);
-  const sites = shell.sites;
+  const sites = shell.allSites;
   const [siteId, setSiteId] = useState<string>(params.get("site") ?? "");
   const jobs = shell.jobs;
   const [jobId, setJobId] = useState<string>(params.get("job") ?? "");
@@ -275,6 +275,7 @@ export default function App({ route }: { route: Route }) {
   }, [jobId, refreshJobs, refreshSites, applyShow, setTab, showTab]);
 
   const site = sites.find((s) => s.id === siteId);
+  const isWeb = site?.kind === "web"; // an HTML website: its files, no WordPress
   const project = projects.find((p) => p.id === projectId);
   const job = jobs.find((j) => j.id === jobId);
   const status = jobId ? lastStatus(events) : "idle";
@@ -417,7 +418,7 @@ export default function App({ route }: { route: Route }) {
   }
   async function revert(g: RequestGroup) {
     setProblem("");
-    try { const r = await api.revertRequest(jobId, g.requestId); setMoreReloads(n => n + 1); say(`Reverted ${r.reverted} change${r.reverted === 1 ? "" : "s"}`); setTab("preview"); }
+    try { const r = await api.revertRequest(jobId, g.requestId); setMoreReloads(n => n + 1); say(r.deploy ? "The old version is back as a draft. Deploy to put it live." : `Reverted ${r.reverted} change${r.reverted === 1 ? "" : "s"}`); setTab("preview"); }
     catch (e) { guard(e); }
   }
   async function changeMode(m: ApprovalMode) {
@@ -609,11 +610,12 @@ export default function App({ route }: { route: Route }) {
       ) : (
         <div className="brief">
           <h1>{project && !project.isDefault ? project.name : `${site.name}, at a glance`}</h1>
-          <p className="muted">{hd.testing && !hd.run ? "Checking speed, plugins and how the site is built. You can ask anything meanwhile." : "Here is what I found. Start with a fix, or ask for anything in plain words."}</p>
+          <p className="muted">{hd.testing && !hd.run ? isWeb ? "Checking its speed. You can ask anything meanwhile." : "Checking speed, plugins and how the site is built. You can ask anything meanwhile." : "Here is what I found. Start with a fix, or ask for anything in plain words."}</p>
           <div className="brief-tiles">
-            <div><span className="hp-label">Built with</span><b>{builderOf(hd.status) || "Reading"}</b></div>
+            <div><span className="hp-label">Built with</span><b>{isWeb ? "HTML files" : builderOf(hd.status) || "Reading"}</b></div>
             <div><span className="hp-label">Phone speed</span><b className="num">{hd.run?.reports.find((r) => r.device === "mobile")?.scores.performance ?? (hd.testing ? "Testing" : "–")}</b></div>
-            <div><span className="hp-label">Plugins to update</span><b className="num">{hd.plugins ? hd.plugins.plugins.filter((p) => p.update && !p.self).length : "–"}</b></div>
+            {isWeb ? <div><span className="hp-label">Desktop speed</span><b className="num">{hd.run?.reports.find((r) => r.device === "desktop")?.scores.performance ?? (hd.testing ? "Testing" : "–")}</b></div>
+              : <div><span className="hp-label">Plugins to update</span><b className="num">{hd.plugins ? hd.plugins.plugins.filter((p) => p.update && !p.self).length : "–"}</b></div>}
             <div><span className="hp-label">Suggestions</span><b className="num">{suggestions.length}</b></div>
           </div>
           {suggestions.length > 0 && (
@@ -778,7 +780,7 @@ export default function App({ route }: { route: Route }) {
             <MenuItem disabled={!jobId} onSelect={() => void deleteChat(jobId)}><Icon.Trash size={15} />Delete chat</MenuItem>
             <MenuItem disabled={!jobId} onSelect={() => void copy(`${location.origin}/?site=${siteId}&job=${jobId}`).then((ok) => { if (ok) say("Link copied"); })}><Icon.Share size={15} />Copy link to this chat</MenuItem>
             {narrow && site && <MenuItem onSelect={() => setDeploying(true)}><Icon.Upload size={15} />Deploy to the live site</MenuItem>}
-            {(job?.siteId || siteId) && <MenuItem onSelect={() => setMigrationSite(job?.siteId || siteId)}><Icon.Upload size={15} />Deploy to Hostinger</MenuItem>}
+            {(job?.siteId || siteId) && !isWeb && <MenuItem onSelect={() => setMigrationSite(job?.siteId || siteId)}><Icon.Upload size={15} />Deploy to Hostinger</MenuItem>}
             <MenuSeparator />
             <MenuItem onSelect={() => setView(view === "quickstart" ? "work" : "quickstart")}><Icon.Plug size={15} />Quick start and plugin install</MenuItem>
             {canInstall && <MenuItem onSelect={() => void installApp()}><Icon.Window size={15} />Install as an app</MenuItem>}
@@ -794,7 +796,7 @@ export default function App({ route }: { route: Route }) {
         </button></Tip>
       </HeaderSlot></>}
 
-      {deploying && site && <DeployDialog siteId={site.id} siteName={site.name} onClose={() => setDeploying(false)} />}
+      {deploying && site && <DeployDialog web={isWeb} siteId={site.id} siteName={site.name} onClose={() => setDeploying(false)} />}
       {migrationSite && <HostingerMigration key={migrationSite} siteId={migrationSite} close={()=>setMigrationSite("")}/>}
       <div className="ws-body">
 
@@ -806,7 +808,7 @@ export default function App({ route }: { route: Route }) {
           </main>
         ) : view === "settings" ? (
           <main className="ws-settings thin-scroll">
-            <SettingsView key={settingsAt} initial={settingsAt} sites={sites} me={me} model={pick} onModel={choose} fallbackModel={project?.model ?? health?.model}
+            <SettingsView key={settingsAt} initial={settingsAt} sites={shell.sites} me={me} model={pick} onModel={choose} fallbackModel={project?.model ?? health?.model}
               approval={mode} onApproval={(m) => void changeMode(m)} layout={layout} onLayout={setLayout} onClose={() => setView("work")}
               onAddSite={() => setDialog("site")} onManageSites={() => setDialog("sites")} onInstructions={() => setDialog("instructions")} onPassword={() => setDialog("password")}
               onToken={() => setDialog("token")} onJira={() => setDialog("jira")} onSignOut={() => void signOut()} onSites={refreshSites}

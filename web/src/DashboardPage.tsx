@@ -42,7 +42,7 @@ const VIEW_KEY = "lc_dash_view";
 export default function DashboardPage() {
   const shell = useShell();
   const { jobs, autopilot, loaded, client } = shell;
-  const sites = useMemo(() => [...shell.sites, ...shell.webSites], [shell.sites, shell.webSites]);
+  const sites = shell.allSites;
   const live = useChecks(sites);
   const [filter, setFilter] = useState<Filter>("all");
   const [attOpen, setAttOpen] = useState(false);
@@ -127,7 +127,7 @@ export default function DashboardPage() {
       <MenuTrigger className="btn primary"><Lu.Plus size={15} />Add a website<Icon.ChevronDown size={14} /></MenuTrigger>
       <MenuContent side="bottom" align="end" sideOffset={6} className="add-site-menu">
         <MenuItem onSelect={() => shell.openDialog("site")}><Lu.WordPress size={16} /><span className="grow"><b>Connect a WordPress site</b><small>It already exists; install the plugin and sign in</small></span></MenuItem>
-        <MenuItem onSelect={() => shell.openDialog("website")}><Lu.Globe size={16} /><span className="grow"><b>Add any website</b><small>Not WordPress; see its uptime and speed</small></span></MenuItem>
+        <MenuItem onSelect={() => shell.openDialog("website")}><Lu.Globe size={16} /><span className="grow"><b>Add any website</b><small>An HTML website: edit it in the chat, see its speed</small></span></MenuItem>
         <MenuItem onSelect={() => shell.openChat({})}><Lu.Sparkles size={16} /><span className="grow"><b>Build a new site</b><small>Describe it, or paste a site you like</small></span></MenuItem>
       </MenuContent>
     </Menu>
@@ -293,7 +293,7 @@ function sessionHref(j: JobSummary, open: string) {
 function SiteMenu({ site, open, onRefreshThumb, testSpeed }: { site: Site; open: string; onRefreshThumb: () => void; testSpeed: () => void }) {
   const shell = useShell();
   async function remove() {
-    if (!(await confirmAction({ title: `Remove ${site.name}?`, description: <>DORA stops checking <b>{host(site.url)}</b>. Nothing on the website itself changes, and you can add it again any time.</>, confirmLabel: "Remove", destructive: true }))) return;
+    if (!(await confirmAction({ title: `Remove ${site.name}?`, description: <>DORA stops checking <b>{host(site.url)}</b> and forgets its drafts and change history. Nothing on the website itself changes, and you can add it again any time.</>, confirmLabel: "Remove", destructive: true }))) return;
     try { await api.deleteWebSite(site.id); toast.success(`${site.name} removed`); shell.refreshSites(); }
     catch (e) { toast.error((e as Error).message); }
   }
@@ -302,6 +302,8 @@ function SiteMenu({ site, open, onRefreshThumb, testSpeed }: { site: Site; open:
       <MenuTrigger className="icon-btn" aria-label={`More for ${site.name}`}><Icon.More size={16} /></MenuTrigger>
       <MenuContent side="bottom" align="end" sideOffset={6}>
         <MenuItem onSelect={() => window.open(site.url, "_blank", "noopener")}><Lu.ExternalLink size={15} />Open the site</MenuItem>
+        <MenuItem onSelect={() => navigate(`${open}&tab=health&layout=split`)}><Lu.Activity size={15} />Health report</MenuItem>
+        <MenuItem onSelect={() => navigate(`${open}&tab=browser&layout=split`)}><Lu.AppWindow size={15} />Live preview</MenuItem>
         <MenuItem onSelect={testSpeed}><Lu.Gauge size={15} />Test speed</MenuItem>
         <MenuItem onSelect={onRefreshThumb}><Lu.Image size={15} />Refresh the picture</MenuItem>
         <MenuSeparator />
@@ -344,12 +346,12 @@ function SiteCard({ testSpeed, inspect, site, check, list, asking, working, paus
           {!check ? <><span className="spin" aria-hidden="true" />Checking</> : down ? <><span className="net-dot" aria-hidden="true" />Can’t reach</> : <><span className="net-dot" aria-hidden="true" />Online{st?.ms ? <span className="num"> · {st.ms} ms</span> : null}</>}
         </span>
       </button>
-      {site.kind === "web" ? <a href={site.url} target="_blank" rel="noreferrer" className="btn sm site-card-open">Visit site</a> : <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm site-card-open", asking && "primary")}>{asking ? "Review" : "Open site"}</a>}
+      <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm site-card-open", asking && "primary")}>{asking ? "Review" : "Open site"}</a>
       <div className="site-card-body">
         <div className="site-card-head">
           <button onClick={inspect} className="site-card-name">
             <b>{site.name}</b>
-            <small>{host(site.url)}<span aria-hidden="true"> · </span>{last ? <span className="num" title={shell.titleOf(last)}>{ago(last.updatedAt)} ago</span> : site.kind === "web" ? "Not WordPress" : "No chats yet"}</small>
+            <small>{host(site.url)}<span aria-hidden="true"> · </span>{last ? <span className="num" title={shell.titleOf(last)}>{ago(last.updatedAt)} ago</span> : "No chats yet"}</small>
           </button>
           <SiteMenu site={site} open={open} onRefreshThumb={onRefreshThumb} testSpeed={testSpeed} />
         </div>
@@ -383,13 +385,13 @@ function SiteRow({ testSpeed, inspect, visits, site, check, list, asking, workin
       </td>
       <td data-label="Speed"><Speed check={check} /></td>
       <td data-label="Daily visits"><button className="link" onClick={inspect}>{visits?.toLocaleString()??"View report"}</button></td>
-      <td data-label="Agent">{site.kind === "web" ? <span className="cell-muted">Not WordPress</span> : <AgentCell asking={asking} working={working} paused={paused} />}</td>
+      <td data-label="Agent"><AgentCell asking={asking} working={working} paused={paused} /></td>
       <td data-label="Last activity">
         {last ? <a href={sessionHref(last, open)} className="cell-link" title={shell.titleOf(last)}><span className="num">{ago(last.updatedAt)}</span><small className="cell-sub">{shell.titleOf(last)}</small></a>
-          : <span className="cell-muted">{site.kind === "web" ? "–" : "No chats yet"}</span>}
+          : <span className="cell-muted">No chats yet</span>}
       </td>
       <td className="site-acts">
-        {site.kind === "web" ? <a href={site.url} target="_blank" rel="noreferrer" className="btn sm">Visit</a> : <a href={open} className="btn sm">Open</a>}
+        <a href={open} className="btn sm">Open</a>
         <SiteMenu site={site} open={open} onRefreshThumb={onRefreshThumb} testSpeed={testSpeed} />
       </td>
     </tr>

@@ -84,7 +84,9 @@ import { relayCdp, signInManagedWordPress, requestSandboxSignIn, SANDBOX_PANE_TY
 import { connectSandboxCdp } from "./steel.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
-import { checkWebSite, webAddress, webSiteStore, type WebCheckDeps, type WebSite } from "./webSites.js";
+import { bridgeFor, configureWebBridge, forgetWebSite, WebBridge } from "./webBridge.js";
+import { handleWebPreview, webPage } from "./webPreview.js";
+import { asSite, checkWebSite, everySite, findSite, isWeb, webAddress, webSiteStore, type WebCheckDeps, type WebSite } from "./webSites.js";
 import { assertPublic as assertPublicHost } from "./net.js";
 import { defaultSpeedRuns, needsLocalRun, runSummary, runView, sameHost, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 
@@ -96,7 +98,10 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   const speed = opts.speed ?? defaultSpeedRuns();
   /** Websites that are not WordPress (webSites.ts): picture, uptime and speed only. */
   const webSites = webSiteStore();
-  const publicWebSite = (s: WebSite) => ({ kind: "web" as const, id: s.id, name: s.name, url: s.url, username: "", createdAt: s.createdAt, hosting: null });
+  /** Every website, WordPress or not, for what works on both. `sites` alone = WordPress only. */
+  const anySite = { get: (id: string) => findSite(sites, id), list: () => everySite(sites) };
+  configureWebBridge({ skipHostCheck: opts.web?.skipHostCheck, fetchImpl: opts.web?.fetchImpl, remoteFor: opts.web?.remoteFor });
+  const publicWebSite = (s: WebSite) => ({ kind: "web" as const, id: s.id, name: s.name, url: s.url, username: "", createdAt: s.createdAt, hosting: s.hosting ? { provider: "hostinger" as const, domain: s.hosting.domain } : null });
   const publicSite = (s: Site) => ({ sandbox: !!s.build?.sandboxId?.startsWith("wprw:"), id: s.id, name: s.name, url: s.url, username: s.username, createdAt: s.createdAt, hosting: s.hosting ?? null }); // never expose the password
   let lastHealth: HostingerHealth | null = null;
   const checkHostinger = async () => (lastHealth = await hostinger.health());
@@ -290,6 +295,8 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // The site router asks where a sandbox website runs now (its own secret, nothing else of the API).
       if (url.pathname === "/integrations/hostinger/package") return await receiveMigration(req,res);
       if (url.pathname.startsWith(SITE_ROUTER_PREFIX)) { await handleSiteRouterLookup(req, res, url, sites); return; }
+      // An HTML website with its drafts: its own pass, its own origin (webPreview.ts).
+      if (await handleWebPreview(req, res, url)) return;
       const wantsHtml = req.method === "GET" && String(req.headers.accept ?? "").includes("text/html");
       const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design|wpbox|skills|web-sites)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
@@ -399,11 +406,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // ---- accounts and the admin panel (adminRoutes.ts)
       const bearer = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
       const rc = { req, res, url, route, caller, bearer, sites, runner, send, readJson, readBody };
-      if (await handleAccountRoutes(rc)) return;
-      if (await handleProjectRoutes(rc)) return;
+      const rcAll = { ...rc, sites: anySite as typeof sites }; // these only read sites: HTML websites are theirs too
+      if (await handleAccountRoutes(rcAll)) return;
+      if (await handleProjectRoutes(rcAll)) return;
       if (await handleDocumentRoutes(rc)) return;
-      if (await handleBoardRoutes(rc)) return;
-      if (await handleAutopilotRoutes(rc)) return;
+      if (await handleBoardRoutes(rcAll)) return;
+      if (await handleAutopilotRoutes(rcAll)) return;
       if (await handleWpboxRoutes(rc)) return;
       if (await handleSkillRoutes(rc)) return;
 
@@ -411,22 +419,23 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // ---- the workspace's Comment mode: a full-page picture of a page and where its elements are on it
       const sn = url.pathname.match(/^\/sites\/([\w-]+)\/snapshot$/);
       if (sn && req.method === "POST") {
-        const ss = sites.get(sn[1]);
+        const ss = anySite.get(sn[1]);
         if (!ss || !canUseSite(caller, ss.id)) return send(res, 404, { error: "Unknown site" });
         const b = await readJson(req);
         const device = b.device === "mobile" || b.device === "tablet" ? b.device : "desktop";
         const page = typeof b.url === "string" && b.url ? b.url : ss.url;
         if (!sameHost(ss.url, page)) return send(res, 400, { error: "Only pages of this site can be commented on." });
         let preview: string | undefined;
-        if (b.view !== "live") preview = await new Bridge(ss).previewToken().then((t) => t.token).catch(() => undefined);
-        try { return send(res, 200, await snapshotPage(ss.url, { url: page, device }, { preview })); }
+        const drafts = isWeb(ss) && b.view !== "live" ? (u: string) => new WebBridge(ss).draftAt(u) : undefined;
+        if (b.view !== "live" && !isWeb(ss)) preview = await new Bridge(ss).previewToken().then((t) => t.token).catch(() => undefined);
+        try { return send(res, 200, await snapshotPage(ss.url, { url: page, device }, { preview, files: drafts })); }
         catch (e) { return send(res, 502, { error: (e as Error).message }); }
       }
       // ---- a sandbox website's box: GET its state; POST wakes it / keeps it awake while the person has it open (the app
       // calls it every few minutes), so the next message does not wait for the box to come back.
       const bx = url.pathname.match(/^\/sites\/([\w-]+)\/box$/);
       if (bx && (req.method === "GET" || req.method === "POST")) {
-        const ss = sites.get(bx[1]);
+        const ss = anySite.get(bx[1]);
         if (!ss || !canUseSite(caller, ss.id)) return send(res, 404, { error: "Unknown site" });
         if (!isSandboxWordPressSite(ss)) return send(res, 200, { sandbox: false });
         if (req.method === "GET" || ss.build?.pending) return send(res, 200, { sandbox: true, ...siteBoxInfo(ss.id) });
@@ -459,32 +468,34 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       }
       const pt = url.pathname.match(/^\/sites\/([\w-]+)\/preview-token$/);
       if (pt && req.method === "POST") { // the console preview shows the DRAFT view (what editors see) with a short-lived view-only token
-        const ps = sites.get(pt[1]);
+        const ps = anySite.get(pt[1]);
         if (!ps || !canUseSite(caller, ps.id)) return send(res, 404, { error: "Unknown site" });
+        if (isWeb(ps)) return send(res, 200, await new WebBridge(ps).previewToken());
         const r = await new Bridge(ps, caller.via === "widget" ? caller.token : undefined).previewToken();
         return send(res, 200, { token: r.token, param: r.param });
       }
       const ph = url.pathname.match(/^\/sites\/([\w-]+)\/preview-html$/);
       if (ph && req.method === "POST") {
-        const ps = sites.get(ph[1]);
+        const ps = anySite.get(ph[1]);
         if (!ps || !canUseSite(caller, ps.id)) return send(res, 404, { error: "Unknown site" });
         const b = await readJson(req);
         const page = typeof b.url === "string" && b.url ? b.url : ps.url;
         if (!sameHost(ps.url, page)) return send(res, 400, { error: "Only pages of this site can be commented on." });
         try {
           const target = new URL(page);
-          if (b.view !== "live") {
+          const web = isWeb(ps) ? { base: (await new WebBridge(ps).previewToken()).base as string } : null;
+          if (b.view !== "live" && !web) {
             const ptRes = await new Bridge(ps).previewToken().catch(() => null);
             if (ptRes?.token) target.searchParams.set(ptRes.param || "lc_preview", ptRes.token);
           }
-          const r = await fetch(target.href, {
+          const r = web ? await webPage(ps, target.href, web.base, b.view !== "live") : await fetch(target.href, {
             headers: { "User-Agent": "Livecrafts-Preview/1.0", Accept: "text/html,application/xhtml+xml" },
             redirect: "follow",
             signal: AbortSignal.timeout(15_000),
           });
           if (!r.ok) return send(res, 502, { error: `Page returned HTTP ${r.status}` });
           let html = await r.text();
-          const finalUrl = r.url || target.href;
+          const finalUrl = web ? web.base + target.href.slice(ps.url.replace(/\/+$/, "").length + 1) : r.url || target.href;
           if (!/<base\b/i.test(html)) {
             const baseTag = `<base href="${finalUrl.replace(/"/g, "&quot;")}">`;
             html = /<head\b[^>]*>/i.test(html) ? html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseTag}`) : `${baseTag}\n${html}`;
@@ -640,9 +651,9 @@ window.addEventListener('message',function(e){
       }
       const md = url.pathname.match(/^\/sites\/([\w-]+)\/media$/);
       if (md && req.method === "GET") { // the blog form's Media Library picker
-        const ms = sites.get(md[1]);
+        const ms = anySite.get(md[1]);
         if (!ms || !canUseSite(caller, ms.id)) return send(res, 404, { error: "Unknown site" });
-        const list = await new Bridge(ms).mediaList(url.searchParams.get("search") || undefined, Math.max(1, Number(url.searchParams.get("page")) || 1));
+        const list = await bridgeFor(ms).mediaList(url.searchParams.get("search") || undefined, Math.max(1, Number(url.searchParams.get("page")) || 1));
         return send(res, 200, list.map((m: any) => ({ id: m.id, url: m.media_details?.sizes?.medium?.source_url ?? m.source_url, full: m.source_url, alt: m.alt_text ?? "", title: m.title?.rendered ?? "" })));
       }
       // ---- PageSpeed reports (Google PageSpeed Insights, or Lighthouse on this machine for a local site)
@@ -692,6 +703,7 @@ window.addEventListener('message',function(e){
         if (!up.ok) return send(res, 400, { error: up.error });
         const web: WebSite = { id: newId("web"), name: String(b.name ?? "").trim().slice(0, 80) || new URL(address).hostname.replace(/^www\./, ""), url: address, createdAt: new Date().toISOString() };
         webSites.put(web);
+        void new WebBridge(asSite(web)).remote().catch(() => null); // finds its hosting, so the chat can deploy to it
         speed.start(web.id, web.url, ["mobile", "desktop"]); // the first scores, so the tile is not empty
         return send(res, 201, publicWebSite(web));
       }
@@ -699,6 +711,7 @@ window.addEventListener('message',function(e){
       if (wb && req.method === "DELETE") {
         if (!webSites.get(wb[1])) return send(res, 404, { error: "Unknown website" });
         webSites.delete(wb[1]);
+        forgetWebSite(wb[1]);
         return send(res, 200, { ok: true });
       }
       if (route === "GET /sites") return send(res, 200, sites.list().filter((x) => canUseSite(caller, x.id)).map(publicSite));
@@ -744,7 +757,7 @@ window.addEventListener('message',function(e){
         const month = url.searchParams.get("month") || months[0] || new Date().toISOString().slice(0, 7);
         // From the widget: that one website and nothing else, whatever was asked for.
         const site = caller.via === "widget" ? caller.site.id : url.searchParams.get("site") || undefined;
-        const visible = sites.list().filter((x) => canUseSite(caller, x.id));
+        const visible = anySite.list().filter((x) => canUseSite(caller, x.id));
         const named = new Map(visible.map((x) => [x.id, x.name || x.url]));
         return send(res, 200, { ok: true, site: site ?? null, sites: visible.map((x) => ({ id: x.id, name: x.name, url: x.url })),
           // A client sees only what they spent themselves; owners and developers see everyone, or one account.
@@ -837,7 +850,7 @@ window.addEventListener('message',function(e){
       // ---- deploy from the app (deploy.ts): the password goes to the plugin, a deploy pass stays here, never in a prompt
       m = url.pathname.match(/^\/sites\/([\w-]+)\/(deploy|deploy-pass)$/);
       if (m) {
-        const s = sites.get(m[1]);
+        const s = anySite.get(m[1]);
         if (!s || !canUseSite(caller, s.id)) return send(res, 404, { error: "Unknown site" });
         if (caller.via === "widget" || (caller.via === "account" && caller.account.role === "client")) return send(res, 403, { error: "Deploy from your site's Livecrafts widget." });
         try {
@@ -871,7 +884,7 @@ window.addEventListener('message',function(e){
       // ---- "eyes": the widget lends the person's browser to the assistant (live line + answers)
       m = url.pathname.match(/^\/sites\/([\w-]+)\/eyes$/);
       if (m && req.method === "GET") {
-        if (!sites.get(m[1])) return send(res, 404, { error: "Unknown site" });
+        if (!anySite.get(m[1])) return send(res, 404, { error: "Unknown site" });
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
         const off = eyes.connect(m[1], res, String(url.searchParams.get("pageUrl") ?? ""), Number(url.searchParams.get("viewport") ?? 0));
         req.on("close", off);
@@ -884,12 +897,17 @@ window.addEventListener('message',function(e){
       }
       m = url.pathname.match(/^\/sites\/([\w-]+)\/assistant$/);
       if (m && req.method === "GET") { // bot name / welcome text / defaults set in WordPress
-        const s = sites.get(m[1]);
+        const s = anySite.get(m[1]);
         if (!s) return send(res, 404, { error: "Unknown site" });
         return send(res, 200, (await assistantSettings(s, { fresh: url.searchParams.has("fresh") })) ?? {});
       }
       m = url.pathname.match(/^\/sites\/([\w-]+)\/link-hosting$/);
       if (m && req.method === "POST") {
+        const web = webSites.get(m[1]);
+        if (web) {
+          const linked = await new WebBridge(asSite(web)).remote({ again: true }).catch(() => null);
+          return linked ? send(res, 200, publicWebSite(webSites.get(m[1])!)) : send(res, 400, { error: `${new URL(web.url).hostname} is not on the hosting account connected in Settings.` });
+        }
         const s = sites.get(m[1]);
         if (!s) return send(res, 404, { error: "Unknown site" });
         const note = await linkSite(s);
@@ -1285,7 +1303,7 @@ window.addEventListener('message',function(e){
 
       // ---- live background task tracker (active/recent agent jobs, PageSpeed runs, plugin updates)
       if (route === "GET /background-tasks") {
-        const visibleSites = sites.list().filter((s) => canUseSite(caller, s.id));
+        const visibleSites = anySite.list().filter((s) => canUseSite(caller, s.id));
         const activeJobs = runner.summaries("public", publicJob)
           .filter((j) => canUseSite(caller, j.siteId) && (j.status === "running" || j.status === "queued" || j.status === "waiting_approval"));
         const speedRuns = visibleSites.flatMap((s) => speed.history(s.id, undefined, 5).filter((r) => r.status === "running").map(runSummary));
@@ -1295,7 +1313,7 @@ window.addEventListener('message',function(e){
       // ---- StreamableHTTP MCP endpoint: /mcp/:siteId (for Claude CLI --mcp-config, Antigravity, Codex, Cursor)
       const mcpMatch = url.pathname.match(/^\/mcp\/([\w-]+)$/);
       if (mcpMatch) {
-        const ms = sites.get(mcpMatch[1]);
+        const ms = anySite.get(mcpMatch[1]);
         if (!ms || !canUseSite(caller, ms.id)) return send(res, 404, { error: "Unknown site" });
         const mcpJobId = url.searchParams.get("jobId") || undefined;
         // A call made for a chat: it must be that site's chat, it acts with the chat's own role, and every tool call
@@ -1391,7 +1409,7 @@ window.addEventListener('message',function(e){
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/info$/);
       if (m && req.method === "GET") {
         const j = runner.get(m[1]);
-        const s = j ? sites.get(j.siteId) : undefined;
+        const s = j ? anySite.get(j.siteId) : undefined;
         if (!j || !s || !canUseSite(caller, s.id)) return send(res, 404, { error: "Unknown job or site" });
         return send(res, 200, getInteractiveSessionInfo(j.id));
       }
@@ -1399,7 +1417,7 @@ window.addEventListener('message',function(e){
       if (m && req.method === "POST") {
         if (caller.via === "widget" || (caller.via === "account" && caller.account.role === "client")) return send(res, 403, { error: "Interactive browser control is limited to owner/developer accounts." });
         const j = runner.get(m[1]);
-        const s = j ? sites.get(j.siteId) : undefined;
+        const s = j ? anySite.get(j.siteId) : undefined;
         if (!j || !s || !canUseSite(caller, s.id)) return send(res, 404, { error: "Unknown job or site" });
         const b = await readJson(req);
         const action = m[2];
@@ -1517,9 +1535,9 @@ window.addEventListener('message',function(e){
       if (m && req.method === "GET") { // GitHub-style diff of one change (from the site history)
         const j = runner.get(m[1]);
         const c = j?.changes?.find((x) => x.id === m![2]);
-        const s = j ? sites.get(j.siteId) : undefined;
+        const s = j ? anySite.get(j.siteId) : undefined;
         if (!j || !c || !s) return send(res, 404, { error: "Unknown change" });
-        const d = await diffOf(c, new Bridge(s, j.actorToken)).catch(() => null);
+        const d = await diffOf(c, bridgeFor(s, j.actorToken)).catch(() => null);
         return d ? send(res, 200, d) : send(res, 404, { error: "No diff stored for this change." });
       }
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/changes\/(lc_\d+)\/revert$/);
@@ -1556,7 +1574,8 @@ window.addEventListener('message',function(e){
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/admin$/);
       if (m && req.method === "POST") {
         const j = runner.get(m[1]);
-        const s = j ? sites.get(j.siteId) : undefined;
+        const s = j ? anySite.get(j.siteId) : undefined;
+        if (isWeb(s)) return send(res, 400, { error: "This is an HTML website: it has no wp-admin." });
         if (!j || !s || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
         if (caller.via === "widget" && caller.user.deploy !== true) return send(res, 403, { error: "Only people who can deploy changes may use the assistant's browser." });
         if (browserState() === false) return send(res, 503, { error: "This server has no browser (Chrome or Edge), so the assistant cannot work in wp-admin here." });
@@ -1715,8 +1734,9 @@ window.addEventListener('message',function(e){
         // in a chat where the assistant has not opened one - or where only its sandbox browser showed.
         if (m.type === "start" || ((m.type === "newtab" || m.type === "goto") && !wpAdmin.has(jobId))) {
           const job = runner.get(jobId);
-          const site = job ? sites.get(job.siteId) : undefined;
+          const site = job ? anySite.get(job.siteId) : undefined;
           if (!site) return;
+          if (m.type === "start" && isWeb(site)) return wpAdmin.startPersonTab(jobId, site);
           if (m.type === "start") return wpAdmin.openForPerson(jobId, site, new Bridge(site));
           return wpAdmin.startPersonTab(jobId, site, typeof m.url === "string" ? m.url : undefined);
         }
@@ -1808,7 +1828,7 @@ if (runDirectly || process.env.LC_START_SERVER === "1") {
   const files = new FileStore();
   const runner = new JobRunner(jobs, sites, buildAgent(files, { connectedUrls: () => sites.list().map((x) => x.url) }));
   const cutOff = runner.recover();
-  board.attach(runner, sites); // queued board work goes on after a restart
+  board.attach(runner, { get: (id) => findSite(sites, id), list: () => everySite(sites) }); // queued board work goes on after a restart
   autopilot.attach(); // scheduled AMC routines tick every minute from boot
   documents.recover((d) => projects.get(d.projectId)?.model || config.model);
   const server = createApp(runner, sites, files);

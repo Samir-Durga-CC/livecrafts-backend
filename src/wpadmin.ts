@@ -195,7 +195,8 @@ class WpAdminManager {
       const preview = await this.pageFor(s, "preview");
       void preview.goto(this.base(s) + "/", { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
     }
-    await this.personTab(jobId, { type: "newtab", url });
+    // Without WordPress the site itself is the first tab: no empty one in front of it.
+    if (url || site.kind !== "web") await this.personTab(jobId, { type: "newtab", url });
     this.emit(s, { type: "state", state: "ready" });
   }
 

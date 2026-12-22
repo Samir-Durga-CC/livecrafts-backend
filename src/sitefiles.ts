@@ -57,7 +57,7 @@ export function pluginFiles(bridge: Bridge): RemoteFiles {
         .map((f: any) => ({ name: f.path.split("/").pop(), path: f.path, type: "file", bytes: f.bytes }));
     },
     async readViaApi(rel) { return (await bridge.readThemeFile(rel)).content; },
-    async upload(rel, content) { const cur = await bridge.readThemeFile(rel).catch(() => null); await bridge.writeThemeFile(rel, content, cur ? cur.sha1 : "new"); },
+    async upload(rel, content) { const cur = await bridge.readThemeFile(rel).catch(() => null); await bridge.writeThemeFile(rel, String(content), cur ? cur.sha1 : "new"); },
     async readExact(rel) {
       if (supported === false) return null;
       try { const r = await bridge.readThemeFile(rel); supported = true; return { content: r.content, sha1: r.sha1 }; }

@@ -1,6 +1,6 @@
 /**
  * Websites that are not WordPress ("Add any website"): the address a person types, the uptime check, the routes, and
- * that such a website never reaches the list the agent and Automation work from.
+ * that such a website never reaches the WordPress list Automation works from. Editing one: test/web-edit.ts.
  * Run:  node --import tsx test/web-sites.ts
  */
 import fs from "node:fs";
@@ -25,7 +25,7 @@ const listen = (s: http.Server) => new Promise<string>((r) => s.listen(0, "127.0
 
 assert.equal(webAddress(" vuzone.ai "), "https://vuzone.ai");
 assert.equal(webAddress("https://Example.com/shop/?a=1#top"), "https://example.com/shop");
-for (const bad of ["", "ftp://example.com", "https://user:pw@example.com", "file:///etc/passwd"]) assert.throws(() => webAddress(bad), undefined, bad);
+for (const bad of ["", "ftp://example.com", "https://user:pw@example.com", "file:///etc/passwd"]) assert.throws(() => webAddress(bad), Error, bad);
 ok("a typed address becomes https without query or hash; other protocols and logins are refused");
 
 const site = http.createServer((q, r) => {
@@ -63,8 +63,10 @@ assert.deepEqual((await req("GET", "/web-sites")).body.map((s: any) => s.name), 
 ok("add by address; the same address twice and a website that is down are refused");
 assert.deepEqual((await req("GET", "/sites")).body, []);
 assert.equal(sites.list().length, 0);
-assert.equal((await req("POST", "/jobs", { siteId: added.body.id, prompt: "change the title" })).status >= 400, true);
-ok("it is not in the list the agent and Automation use, and a chat cannot be started on it");
+const chat = await req("POST", "/jobs", { siteId: added.body.id, prompt: "change the title" });
+assert.equal(chat.status < 300, true);
+assert.equal(chat.body.siteId, added.body.id);
+ok("it is not in the WordPress list that Automation uses, and a chat can be started on it");
 assert.equal((await req("GET", `/sites/${added.body.id}/status`)).body.ok, true);
 await new Promise((r) => setTimeout(r, 50));
 const speed = await req("GET", `/sites/${added.body.id}/pagespeed`);

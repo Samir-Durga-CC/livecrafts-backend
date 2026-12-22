@@ -22,7 +22,7 @@ export interface ChangeRecord {
 
 /** Build the record for a successful write tool call (null = not a write / nothing was changed). */
 export function recordFor(tool: string, _input: any, out: any): ChangeRecord | null {
-  if (!WRITE_TOOLS.has(tool) || !out || out.ok === false || out.unchanged || !out.change?.id) return null;
+  if ((!WRITE_TOOLS.has(tool) && out?.change?.kind !== "file") || !out || out.ok === false || out.unchanged || !out.change?.id) return null;
   const c = out.change;
   return {
     id: "lc_" + c.id, pluginId: Number(c.id), tool, title: String(c.summary ?? tool).slice(0, 200),
@@ -89,6 +89,7 @@ export async function diffOf(c: ChangeRecord, bridge: Bridge): Promise<{ label: 
   if (Array.isArray(ch.diff) && ch.diff.length) {
     return { label: ch.summary, language: "text", before: ch.diff.map((d: any) => `# ${d.path}\n${text(d.before)}`).join("\n\n"), after: ch.diff.map((d: any) => `# ${d.path}\n${text(d.after)}`).join("\n\n") };
   }
+  if (ch.kind === "file") return { label: ch.summary, language: /\.(html?|css|js|json)$/i.exec(ch.path)?.[1]?.replace("htm", "html").replace("htmll", "html") ?? "text", before: text(ch.payload?.before), after: text(ch.payload?.after) };
   const lang = String(ch.kind).startsWith("css.") ? "css" : String(ch.kind).startsWith("block.") || ch.target === "content" ? "html" : String(ch.kind).startsWith("el.") ? "json" : "text";
   return { label: ch.summary, language: lang, before: text(ch.payload?.before), after: text(ch.payload?.after) };
 }

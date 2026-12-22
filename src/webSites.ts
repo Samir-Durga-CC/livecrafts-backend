@@ -2,15 +2,28 @@ import path from "node:path";
 import { config } from "./config.js";
 import { assertPublic } from "./net.js";
 import { JsonStore } from "./store.js";
+import type { Site } from "./types.js";
 
 /**
- * Websites that are not WordPress (a static site, Webflow, Shopify ...): DORA shows their picture, whether they answer
- * and how fast they are. They live in their own store, never in `sites`: the agent, Automation and every site picker
- * read `sites`, so nothing can try to edit a website that has no plugin.
+ * Websites that are not WordPress (a static HTML site, Webflow, Shopify ...). The chat edits the files of one whose
+ * hosting is connected (webBridge.ts). They live in their own store, never in `sites`: Automation, plugins and
+ * sections read `sites`, so WordPress-only work never meets a website without the plugin. Whatever works for both
+ * kinds looks a site up with findSite / everySite.
  */
-export interface WebSite { id: string; name: string; url: string; createdAt: string }
+export interface WebSite { id: string; name: string; url: string; createdAt: string; hosting?: Site["hosting"] }
 
-export const webSiteStore = () => new JsonStore<WebSite>(path.join(config.dataDir, "web-sites"));
+let store: JsonStore<WebSite> | null = null;
+export const webSiteStore = () => (store ??= new JsonStore<WebSite>(path.join(config.dataDir, "web-sites")));
+
+/** A website as the code for sites sees it: no login, kind "web". */
+export const asSite = (w: WebSite): Site => ({ ...w, kind: "web", username: "", appPassword: "" });
+export const isWeb = (s: { kind?: string } | undefined | null) => s?.kind === "web";
+export const findSite = (sites: { get(id: string): Site | undefined }, id: string): Site | undefined => {
+  if (!/^[\w-]+$/.test(id ?? "")) return undefined;
+  const w = id.startsWith("web_") ? webSiteStore().get(id) : undefined;
+  return w ? asSite(w) : sites.get(id);
+};
+export const everySite = (sites: { list(): Site[] }): Site[] => [...sites.list(), ...webSiteStore().list().map(asSite)];
 
 /** What a person types ("vuzone.ai", "https://vuzone.ai/?x#y") as the address we keep: no query, hash or end slash. */
 export function webAddress(input: string): string {
@@ -23,7 +36,7 @@ export function webAddress(input: string): string {
 }
 
 export interface WebCheck { ok: boolean; ms: number; error?: string; checkedAt: string }
-export interface WebCheckDeps { fetchImpl?: typeof fetch; /** Tests only: allow 127.0.0.1. */ skipHostCheck?: boolean }
+export interface WebCheckDeps { fetchImpl?: typeof fetch; /** Tests only: allow 127.0.0.1. */ skipHostCheck?: boolean; /** Tests only: a fake hosting account. */ remoteFor?: (site: Site) => import("./hostinger.js").RemoteFiles | null }
 
 /**
  * Does the website answer? Every redirect's host must be public too. "Not for you" answers (401, 403, 429) still mean

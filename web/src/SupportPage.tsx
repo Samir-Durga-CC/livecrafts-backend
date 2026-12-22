@@ -29,7 +29,7 @@ export default function SupportPage(){
   const [busy,setBusy]=useState(false);
   const [problem,fail]=useState("");
   const load=useCallback(async()=>{
-    const [ap,s,b]=await Promise.allSettled([api.autopilot(),api.sites(),api.board()]);
+    const [ap,s,b]=await Promise.allSettled([api.autopilot(),api.board().then(b=>b.sites as Site[]),api.board()]);
     if(ap.status==="fulfilled")setEscalations(ap.value.escalations);
     if(s.status==="fulfilled")setSites(s.value);
     if(b.status==="fulfilled")setTasks(b.value.tasks.filter(t=>t.labels.includes("support")));

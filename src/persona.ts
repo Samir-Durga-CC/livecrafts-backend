@@ -15,6 +15,7 @@ const TTL = 60_000;
 export async function assistantSettings(site: Site, opts: { fresh?: boolean } = {}): Promise<AssistantSettings | null> {
   const hit = cache.get(site.id);
   if (!opts.fresh && hit && Date.now() - hit.at < TTL) return hit.value;
+  if (site.kind === "web") return null; // these settings live in WordPress
   let value: AssistantSettings | null = null;
   try {
     const r: any = await new Bridge(site).request("GET", "livecrafts/v1/assistant");

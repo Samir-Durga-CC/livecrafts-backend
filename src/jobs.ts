@@ -1,4 +1,6 @@
 import { friendlyAiError } from "./aiErrors.js";
+import { bridgeFor, WebBridge } from "./webBridge.js";
+import { findSite } from "./webSites.js";
 import type { ModelMessage } from "ai";
 import { config } from "./config.js";
 import { JsonStore, newId } from "./store.js";
@@ -177,7 +179,7 @@ export class JobRunner {
   }
 
   create(siteId: string, prompt: string, context?: string, fileIds: string[] = [], opts: RequestOptions = {}): Job {
-    if (siteId && !this.sites.get(siteId)) throw new Error("Unknown site.");
+    if (siteId && !findSite(this.sites, siteId)) throw new Error("Unknown site.");
     const now = new Date().toISOString();
     const text = context ? `${context}\n\n${prompt}` : prompt;
     const job: Job = { id: newId("job"), siteId, prompt, status: "queued", messages: [userMessage(text, fileIds)], pending: [], events: [], changes: [], createdAt: now, updatedAt: now,
@@ -309,7 +311,8 @@ export class JobRunner {
   async gateToolCall(jobId: string, toolName: string, args: Record<string, any>): Promise<{ ok: true } | { ok: false; error: string }> {
     const job = this.current(jobId);
     const role = job.accountId ? accounts.get(job.accountId)?.role : undefined;
-    const site = this.sites.get(job.siteId);
+    const site = findSite(this.sites, job.siteId);
+    if (site?.kind === "web" && toolName === "deploy_site") return { ok: true }; // it only shows the person the Deploy button
     const mode = job.approvalMode ?? (secrets.fullAccess() ? "auto" : "every");
     const d = decideToolCall({ tool: toolName, args, role, siteUrl: site?.url ?? "", mode, planApproved: mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1) });
     if (d.decision === "allow") return { ok: true };
@@ -381,7 +384,7 @@ export class JobRunner {
 
   private async answerOnTheSide(jobId: string, id: string, question: string) {
     const job = this.current(jobId);
-    const site = this.sites.get(job.siteId);
+    const site = findSite(this.sites, job.siteId);
     const t0 = Date.now();
     try {
       const project = job.siteId ? projects.get(job.projectId ?? defaultProjectId(job.siteId)) : undefined;
@@ -482,9 +485,9 @@ export class JobRunner {
     const newer = blockingChange(job.changes ?? [], c);
     if (newer) throw new Error(`A newer change touches the same thing (“${newer.title}”). Revert that one first.`);
     if (by === "button" && (job.status === "running" || job.status === "queued")) throw new Error("The assistant is working right now. Wait until it finishes, then revert.");
-    const site = this.sites.get(job.siteId);
+    const site = findSite(this.sites, job.siteId);
     if (!site) throw new Error("Site was deleted.");
-    const bridge = new Bridge(site, job.actorToken);
+    const bridge = bridgeFor(site, job.actorToken);
     const mark = (patch: Partial<ChangeRecord>, data: Record<string, unknown>) => {
       const fresh = this.current(jobId); // the job may have moved on while we were reverting
       const rec = (fresh.changes ?? []).find((x) => x.id === changeId)!;
@@ -509,10 +512,10 @@ export class JobRunner {
   async syncChanges(jobId: string): Promise<void> {
     const job = this.jobs.get(jobId);
     if (!job || this.active.has(jobId) || !(job.changes ?? []).some((c) => c.pluginId && !c.revertedAt)) return;
-    const site = this.sites.get(job.siteId);
+    const site = findSite(this.sites, job.siteId);
     if (!site) return;
     try {
-      const ledger = (await new Bridge(site, job.actorToken).changes({ limit: 300 })).changes ?? [];
+      const ledger = (await bridgeFor(site, job.actorToken).changes({ limit: 300 })).changes ?? [];
       const fresh = this.current(jobId);
       if (reconcile(fresh.changes ?? [], ledger)) { fresh.updatedAt = new Date().toISOString(); this.jobs.put(fresh); }
     } catch { /* offline: show what we know */ }
@@ -553,11 +556,12 @@ export class JobRunner {
     const list = (this.current(jobId).changes ?? []).filter((c) => (c.requestId ?? 0) === requestId && !c.revertedAt && c.revert).reverse();
     if (!list.length) throw new Error("Nothing to revert in this request.");
     const done: string[] = [];
+    let deploy = false; // a change that was live already: its old version is a new draft, so the undo waits for a deploy
     for (const c of list) {
-      try { await this.revertChange(jobId, c.id, "button"); done.push(c.title); }
+      try { const r = await this.revertChange(jobId, c.id, "button"); done.push(c.title); if (r.newChange && Number(r.newChange) !== c.pluginId) deploy = true; }
       catch (e) { throw new Error(`Reverted ${done.length} of ${list.length}. Stopped at “${c.title}”: ${(e as Error).message}`); }
     }
-    return { ok: true, reverted: done.length };
+    return { ok: true, reverted: done.length, deploy };
   }
 
   /**
@@ -648,7 +652,7 @@ export class JobRunner {
     job.runStartedAt = new Date().toISOString();
     job.skipReason = undefined; job.error = undefined;
     this.setStatus(job, "running");
-    const bridge = new Bridge(site, job.actorToken);
+    const bridge = bridgeFor(site, job.actorToken);
     const sp = defaultSpeedRuns();
     const signal = ctl.abort.signal;
     const children = new Set<string>();
@@ -989,7 +993,7 @@ export class JobRunner {
       job.reservedWebsite = true;
       this.jobs.put(job);
     }
-    const storedSite = job.siteId ? this.sites.get(job.siteId) : undefined;
+    const storedSite = job.siteId ? findSite(this.sites, job.siteId) : undefined;
     if (job.siteId && !storedSite) { job.error = "Site was deleted."; this.setStatus(job, "failed", { error: job.error }); return; }
     const site: Site = storedSite ?? { id: "", name: "New website", url: "", username: "", appPassword: "", createdAt: job.createdAt };
 
@@ -1053,7 +1057,7 @@ export class JobRunner {
         actorToken: job.actorToken,
         pageUrl: job.pageUrl,
         ref: `${job.id}#${job.requestSeq ?? 1}`,
-        siteContext: (site.build?.pending ? "" : await siteContext(new Bridge(site, job.actorToken), job.pageUrl, cache, site.id)) + this.othersNote(job),
+        siteContext: (site.build?.pending ? "" : await siteContext(bridgeFor(site, job.actorToken), job.pageUrl, cache, site.id)) + this.othersNote(job),
         voice: job.voice,
         cache,
         shouldStop: () => ctl.stop,
@@ -1198,7 +1202,7 @@ export class JobRunner {
           ...(wpSandbox ? { refreshSystem: async (system: string) => {
             const fresh = this.sites.get(site.id) ?? site;
             if (fresh.build?.pending) return system; // no website yet: nothing to read
-            const freshCtx = await siteContext(new Bridge(fresh, job.actorToken), undefined, null, fresh.id).catch(() => "");
+            const freshCtx = await siteContext(bridgeFor(fresh, job.actorToken), undefined, null, fresh.id).catch(() => "");
             return withSandboxSiteUrl(ctx.siteContext && freshCtx ? system.split(ctx.siteContext).join(freshCtx) : system, site.url, fresh.url);
           } } : {}),
           system: claudeCode ? claudeCodeSystem(sys + (wpSandbox ? (site.build?.pending ? NO_WEBSITE_YET_NOTE : WP_SANDBOX_NOTE) : "")) : inSandbox ? sys + (wpSandbox ? WP_SANDBOX_NOTE : "") + "\n\nYOUR MACHINE: you work on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet). Use your own tools there: bash, read/edit/write files, webfetch. " +
@@ -1316,7 +1320,7 @@ export class JobRunner {
           // Show the person what is there NOW, so the card can be a before/after diff.
           // Show the person what a revert would undo.
           if (entry.toolName === "revert_change" && typeof input.changeId === "number") {
-            entry.current = await new Bridge(site, job.actorToken).change(input.changeId).then((r: any) => ({ title: r.change?.summary, status: r.change?.status, by: r.change?.user?.name, at: r.change?.at }), () => null);
+            entry.current = await bridgeFor(site, job.actorToken).change(input.changeId).then((r: any) => ({ title: r.change?.summary, status: r.change?.status, by: r.change?.user?.name, at: r.change?.at }), () => null);
           }
           // A save in the assistant's own browser: show what its screen shows, and keep the unsaved screen open.
           if (entry.toolName === "wp_admin_save") {
@@ -1440,9 +1444,9 @@ function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | 
       // place_component looks at what it placed: show the person the same picture it judged the section on.
       ...(v.screenshotId ? { screenshotId: v.screenshotId, device: v.device, target: v.component } : {}) };
   }
-  if (tool === "edit_file" || tool === "restore_file" || tool === "create_file") return { path: v.path, backupId: v.backupId, verifiedLive: v.verifiedLive, created: v.created };
+  if (tool === "edit_file" || tool === "restore_file" || tool === "create_file") return { path: v.path, backupId: v.backupId, verifiedLive: v.verifiedLive, created: v.created || v.change?.op === "create", ...(v.change?.kind === "file" ? { draft: true } : {}) };
   if (tool === "create_page" || tool === "create_post" || tool === "edit_post_content" || tool === "set_post_status") return { id: v.id, link: v.link, status: v.status };
-  if (tool === "upload_media_from_chat" || tool === "upload_media_from_url" || tool === "generate_image") return { mediaId: v.id, url: v.url };
+  if (tool === "upload_media_from_chat" || tool === "upload_media_from_url" || tool === "generate_image") return v.change?.kind === "file" ? { path: v.path, url: v.url, draft: true } : { mediaId: v.id, url: v.url };
   if (tool === "deploy_site") return { deployed: !!v.deployed, needsPerson: !!v.needsPerson, release: v.release ?? null, items: v.items ?? null, passUntil: v.passUntil ?? null };
   if (tool === "optimize_image") return { mediaId: v.id, url: v.url, summary: v.summary ?? v.note, changed: v.changed };
   if (tool === "view_image" && v.fileId) return { fileId: v.fileId };
@@ -1513,6 +1517,10 @@ function lastRequestText(job: Job): string {
  * what is pasted here is never older than the request it belongs to.
  */
 async function siteContext(bridge: Bridge, pageUrl?: string, cache?: SiteCache | null, siteId?: string): Promise<string> {
+  if (bridge instanceof WebBridge) {
+    const health = siteId ? await healthLines(siteId, defaultSpeedRuns(), null).catch(() => []) : [];
+    return (await bridge.context()) + (health.length ? `\n\nSITE HEALTH (the person sees this in the Health tab):\n${health.join("\n")}` : "");
+  }
   const lines: string[] = [];
   const once = <T>(key: string, read: () => Promise<T>): Promise<T> => (cache ? cache.get(key, read) : read());
   // The status and the page map do not depend on each other, so they are asked for together; the notes need the

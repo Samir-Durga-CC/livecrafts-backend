@@ -1,4 +1,7 @@
 import { ToolLoopAgent } from "ai";
+import { bridgeFor, WebBridge } from "./webBridge.js";
+import { makeWebTools, webBrowser, webSystemPrompt } from "./webTools.js";
+import { isWeb } from "./webSites.js";
 import { WORKSPACE_TEXT } from "./workspace.js";
 import type { LanguageModel } from "ai";
 import { resolveModel as resolveSpec } from "./models.js";
@@ -120,7 +123,7 @@ AN ACF FIELD GROUP
 
 `;
 
-const MODE_TEXT: Record<ApprovalMode, string> = {
+export const MODE_TEXT: Record<ApprovalMode, string> = {
   every: "APPROVAL: every change needs the person's approval; each write shows them an approval card - wait for it.",
   request: "APPROVAL: ONE approval per request. Before the FIRST change of a request, call propose_plan with a short summary and the concrete steps. After the person approves, carry out ALL the steps without asking again. Stay within the plan; if something outside it is needed, propose a new plan.",
   auto: "APPROVAL: auto mode - changes run without asking. Be extra careful: inspect first, keep changes minimal, and report exactly what changed (every change is a draft and can be reverted).",
@@ -138,6 +141,7 @@ const MODE_TEXT: Record<ApprovalMode, string> = {
  * "THIS SITE" is byte-identical for every site, every person and every request.
  */
 export function systemPrompt(site: Site, caps: Capabilities = { files: false, themeWrites: false, browser: false, hostinger: false, skills: "" }): string {
+  if (isWeb(site)) return webSystemPrompt(site, caps, MODE_TEXT[caps.mode ?? "every"]);
   const name = caps.persona?.botName?.trim() || "Livecrafts";
   return `You are a senior WordPress developer and careful editor, working on a live site through Livecrafts.
 You build what the person asks for - content, sections, pages, styles, animations - to a professional standard, the way the site's own builder would, and you never pretend.
@@ -347,10 +351,11 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
   const styles = opts.houseStyles !== undefined ? opts.houseStyles : defaultHouseStyles;
   return (site: Site, job?: JobContext): AgentBundle => {
     const hasSite = !!(site.id && site.url);
-    const bridge = new Bridge(site, job?.actorToken);
+    const bridge = bridgeFor(site, job?.actorToken);
+    const web = bridge instanceof WebBridge ? bridge : null; // an HTML website: its files as drafts, no WordPress
     const hg = opts.hostinger !== undefined ? opts.hostinger : secrets.hostingerToken() ? defaultHostinger : null;
     // Theme files: the Livecrafts plugin (exact + PHP) first, the Hostinger account as fallback for static files.
-    const remote = !hasSite ? null : opts.remoteFiles ? opts.remoteFiles(site, bridge) : combineRemotes(pluginFiles(bridge), hg && site.hosting ? hg.filesFor(site) : null);
+    const remote = !hasSite || web ? null : opts.remoteFiles ? opts.remoteFiles(site, bridge) : combineRemotes(pluginFiles(bridge), hg && site.hosting ? hg.filesFor(site) : null);
     const isOwner = !job?.account?.role || job.account.role === "owner";
     const effFull = secrets.fullAccess();
     const ownerFullAccess = isOwner && effFull;
@@ -361,13 +366,13 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
     const at = (a: any) => ({ ...a, url: a.url || job?.pageUrl });
     // Draft view: the person's own browser when the widget is open (they see the drafts), else the server's browser with
     // a preview token. Live view: always the server's browser as a logged-out visitor.
-    const browser = !hasSite ? null : opts.browser !== undefined ? opts.browser : {
+    const browser = !hasSite ? null : opts.browser !== undefined ? opts.browser : web ? webBrowser(web, at) : {
       inspect: async (a: any) => a.view === "live" ? inspectElement(site.url, at(a)) : viaEyes(site.id, "inspect", at(a), async () => inspectElement(site.url, at(a), { preview: await tok() })),
       screenshot: async (a: any) => a.view === "live" ? screenshotPage(site.url, at(a)) : viaEyes(site.id, "screenshot", at(a), async () => screenshotPage(site.url, at(a), { preview: await tok() })),
       design: async (a: any) => viaEyes(site.id, "design", at(a), async () => analyzeDesign(site.url, at(a), { preview: await tok() })),
       read: async (a: any) => a.view === "live" ? readPage(site.url, at(a)) : viaEyes(site.id, "read", at(a), async () => readPage(site.url, at(a), { preview: await tok() })),
     };
-    const verifier = !hasSite ? null : opts.verifier !== undefined ? opts.verifier : config.verifyChanges ? new Verifier({
+    const verifier = !hasSite || web ? null : opts.verifier !== undefined ? opts.verifier : config.verifyChanges ? new Verifier({
       siteUrl: site.url,
       previewToken: tok,
       liveText: async (url) => {
@@ -396,7 +401,8 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
       };
     }
     // The assistant's own wp-admin browser: a draft save follows the mode, anything that goes live always asks.
-    const wp = !!(hasSite && job?.wpAdmin && job.jobId && browserState() !== false && opts.wpAdmin !== false);
+    if (web) approval.deploy_site = "not-applicable"; // it only shows the person the Deploy button
+    const wp = !!(hasSite && !web && job?.wpAdmin && job.jobId && browserState() !== false && opts.wpAdmin !== false);
     if (wp) approval.wp_admin_save = bg ? bgStatus("wp_admin_save") : wpAdminSaveApproval(writeStatus);
     // A ticket is created, commented on or moved AS the person, in their team's Jira: it asks like a site change does.
     if (job?.jira) for (const name of JIRA_WRITE_TOOLS) approval[name] = bg ? bgStatus(name) : writeStatus;
@@ -419,9 +425,9 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
 - Inspect any uploaded screenshots with view_image and any reference URLs with study_reference / screenshot_url / fetch_url first.
 - For an explicit clone load the clone skill and use an isolated WordPress sandbox when provisioning is available. If no destination is available, state what is missing. For other new sites ask which destination to use unless already specified.
 - Never claim a live WordPress change was written until a site/sandbox is actually connected and verified.`,
-      tools: oneBrowser({ ...makeTools(bridge, files, {
+      tools: oneBrowser({ ...(web ? makeWebTools.bind(null, web) : makeTools.bind(null, bridge))(files, {
         siteFiles, allowThemeWrites: themeWrites, fullAccess: ownerFullAccess, allowCli: ownerCli, hostinger: hg, browser, verifier, skills, houseStyles: styles, connectedUrls: opts.connectedUrls, buildTools: !!site.build, planTool: mode === "request", layoutPicker: job?.layoutPicker !== false,
-        pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", previewToken: () => tok().catch(() => undefined), fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
+        pageUrl: () => job?.pageUrl, ref: () => job?.ref ?? "", previewToken: web ? undefined : () => tok().catch(() => undefined), draftFiles: web ? (u: string) => web.draftAt(u) : undefined, fetchImpl: opts.fetchImpl, allowPrivateImageHosts: opts.allowPrivateImageHosts, generateImage: opts.generateImage,
         speed: opts.speed !== undefined ? opts.speed : defaultSpeedRuns(), siteId: site.id, siteUrl: site.url,
         cache: job?.cache ?? null, role: job?.account?.role, projectId: job?.project?.id, accountId: job?.accountId,
         browserKey: job?.jobId || site.id,

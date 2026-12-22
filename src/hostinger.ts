@@ -144,16 +144,33 @@ export class HostingerClient {
         const res = await this.execute("hosting_files_website-content", { username: p.username, domain: p.domain, path: abs(rel), ...(fromLine ? { from_line: fromLine } : {}), ...(maxLines ? { max_lines: maxLines } : {}) });
         return typeof res === "string" ? res : res?.content ?? res?.text ?? JSON.stringify(res);
       },
+      readText: async (rel) => {
+        // The API answers in lines, without the file's last line break: put it back so the size matches byte for byte.
+        const parts: string[] = [];
+        let total = Infinity, size = 0;
+        for (let from = 1, n = 0; from <= total && n < 60; n++) {
+          const r = await this.execute("hosting_files_website-content", { username: p.username, domain: p.domain, path: abs(rel), from_line: from, max_lines: 2000 });
+          if (typeof r?.content !== "string" || typeof r.size_bytes !== "number") throw new Error(`Hostinger did not return the content of ${rel}.`);
+          if (r.size_bytes === 0) return "";
+          total = Number(r.total_lines) || 1; size = r.size_bytes;
+          parts.push(r.content);
+          const got = r.content.split("\n").length;
+          from += got;
+        }
+        const text = parts.join("\n");
+        const dos = text.replace(/\r?\n/g, "\r\n");
+        return [text, text + "\n", dos, dos + "\r\n"].find((t) => Buffer.byteLength(t, "utf8") === size) ?? null;
+      },
       upload: async (rel, content) => {
         const creds = await this.execute("hosting_files_generate-upload-url", { username: p.username, domain: p.domain });
         if (!creds?.url || !creds?.auth_key || !creds?.rest_auth_key) throw new Error("Hostinger did not return upload credentials.");
-        const body = Buffer.from(content, "utf8");
+        const body = typeof content === "string" ? Buffer.from(content, "utf8") : content;
         const dest = `${creds.url}/${abs(rel).split("/").map(encodeURIComponent).join("/")}?override=true`;
         const h = { "X-Auth": creds.auth_key, "X-Auth-Rest": creds.rest_auth_key, "Tus-Resumable": "1.0.0" };
         const c = await fetch(dest, { method: "POST", headers: { ...h, "Upload-Length": String(body.length), "Upload-Offset": "0" } });
         if (c.status !== 201) throw new Error(`Upload could not start (HTTP ${c.status}).`);
         if (body.length) {
-          const up = await fetch(dest, { method: "PATCH", headers: { ...h, "Content-Type": "application/offset+octet-stream", "Upload-Offset": "0" }, body });
+          const up = await fetch(dest, { method: "PATCH", headers: { ...h, "Content-Type": "application/offset+octet-stream", "Upload-Offset": "0" }, body: new Uint8Array(body) });
           if (up.status !== 204) throw new Error(`Upload failed (HTTP ${up.status}).`);
         }
       },
@@ -169,7 +186,9 @@ export interface FileResult { change?: { id: number; summary?: string; status?: 
 export interface RemoteFiles {
   list(dir: string): Promise<{ name: string; path: string; type: string; bytes: number | null }[]>;
   readViaApi(rel: string, fromLine?: number, maxLines?: number): Promise<string>;
-  upload(rel: string, content: string): Promise<void>;
+  upload(rel: string, content: string | Buffer): Promise<void>;
+  /** The whole file, exact to the byte; null = the host's answer does not add up to the file's size (never edit from that). */
+  readText?(rel: string): Promise<string | null>;
   /** Exact bytes + fingerprint (Livecrafts plugin 0.7+). Without it only static files can be edited. */
   readExact?(rel: string): Promise<{ content: string; sha1: string } | null>;
   /** Write with a fingerprint check ("new" = create a new file). PHP is syntax-checked by the plugin before writing. */

@@ -187,7 +187,7 @@ export const api = {
   sites: () => request<Site[]>("GET", "/sites"),
   terms: (siteId: string) => request<{ categories: TermItem[]; tags: TermItem[] }>("GET", `/sites/${siteId}/terms`),
   media: (siteId: string, search = "") => request<MediaItem[]>("GET", `/sites/${siteId}/media${search ? `?search=${encodeURIComponent(search)}` : ""}`),
-  previewToken: (siteId: string) => request<{ token: string; param: string }>("POST", `/sites/${siteId}/preview-token`, {}),
+  previewToken: (siteId: string) => request<{ token: string; param: string; /** HTML websites: the preview's own address */ base?: string }>("POST", `/sites/${siteId}/preview-token`, {}),
   addSite: (b: { name: string; url: string; username: string; appPassword: string }) => request<Site & { plugin?: any; reconnected?: boolean; hostingNote?: string | null }>("POST", "/sites", b),
   webSites: () => request<Site[]>("GET", "/web-sites"),
   addWebSite: (b: { name: string; url: string }) => request<Site>("POST", "/web-sites", b),
@@ -205,7 +205,7 @@ export const api = {
   jobContext: (id: string) => request<import("./components/ContextMeter").ChatContext>("GET", `/jobs/${id}/context`),
   compactJob: (id: string) => request<import("./components/ContextMeter").ChatContext & { compacted: boolean; before?: number; note?: string }>("POST", `/jobs/${id}/compact`),
   setApprovalMode: (jobId: string, mode: ApprovalMode) => request<JobSummary>("PUT", `/jobs/${jobId}/approval-mode`, { mode }),
-  revertRequest: (jobId: string, requestId: number) => request<{ ok: boolean; reverted: number }>("POST", `/jobs/${jobId}/requests/${requestId}/revert`),
+  revertRequest: (jobId: string, requestId: number) => request<{ ok: boolean; reverted: number; /** the old version is a draft now */ deploy?: boolean }>("POST", `/jobs/${jobId}/requests/${requestId}/revert`),
   changeDiff: (jobId: string, changeId: string) => request<DiffData>("GET", `/jobs/${jobId}/changes/${changeId}/diff`),
   saveProvider: (id: string, b: { apiKey?: string; baseUrl?: string; testModel?: string }) => request<{ ok: boolean; models: ProviderInfo[]; test?: { ok: boolean; reply?: string; ms: number } }>("PUT", `/integrations/models/${id}`, b),
   removeProvider: (id: string) => request<{ ok: boolean; models: ProviderInfo[] }>("DELETE", `/integrations/models/${id}`),
@@ -619,7 +619,7 @@ export interface SectionUsage {
 
 export interface DeployPass { id: number; user: string; state: "active" | "ended" | "revoked" | "password_changed"; until: "today" | "week"; created: string; expires: string; uses: number; lastUse: string | null }
 export interface DeployState {
-  check: { ok: boolean; items: { object: string; changes: string[] }[]; conflicts: unknown[]; errors: unknown[]; asks_for: string };
+  check: { ok: boolean; items: { object: string; changes: string[] }[]; conflicts: unknown[]; errors: unknown[]; asks_for: string; hosting?: boolean };
   passesSupported: boolean;
   pass: DeployPass | null;
   history: DeployPass[];

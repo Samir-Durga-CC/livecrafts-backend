@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { PreviewSite } from "../workspace/guest";
 import { fileUrl } from "../api";
 import { Icon } from "../icons";
 import { AskForm, type AskQuestion } from "./AskForm";
@@ -18,17 +19,17 @@ export function doingLabel(tool: string): string {
 }
 
 const DOING: Record<string, string> = {
-  get_page_map: "Reading the page", read_target: "Checking a stored value", find_text: "Searching the database",
+  get_page_map: "Reading the page", read_target: "Checking a stored value", find_text: "Searching the text",
   set_content: "Updating content", verify_page: "Verifying the live page", upload_media_from_chat: "Uploading the image",
   undo_last_change: "Undoing the last change", list_pages: "Listing pages",
-  inspect_element: "Inspecting the element in a browser", screenshot_page: "Taking a screenshot", list_files: "Listing theme files",
-  read_file: "Reading a theme file", edit_file: "Editing the theme file", restore_file: "Restoring the file",
+  inspect_element: "Inspecting the element in a browser", screenshot_page: "Taking a screenshot", list_files: "Listing files",
+  read_file: "Reading a file", edit_file: "Editing the file", restore_file: "Restoring the file",
   hostinger_read: "Checking the hosting account", hostinger_search: "Looking up hosting actions",
   find_posts: "Looking up pages", read_post: "Reading the page content", create_page: "Creating the page", create_post: "Creating the post",
   edit_post_content: "Editing the page content", set_post_status: "Changing the page status", get_menus: "Reading the menus",
   create_menu: "Creating the menu", add_menu_item: "Adding the menu link", upload_media_from_url: "Importing the image", optimize_image: "Making the image smaller",
   clone_reference_page: "Cloning the reference page", study_reference: "Studying the reference design",
-  view_image: "Looking at the image", create_file: "Creating a theme file", load_skill: "Reading WordPress guidelines",
+  view_image: "Looking at the image", create_file: "Creating a file", load_skill: "Reading WordPress guidelines",
   list_changes: "Checking the changes", revert_change: "Reverting a change", propose_plan: "Preparing the plan",
   create_blog_post: "Creating the blog post", generate_image: "Generating the image", find_media: "Searching the Media Library", list_terms: "Reading categories and tags",
   browser_open: "Opening browser", browser_click: "Clicking in browser", browser_fill: "Typing in browser",
@@ -51,17 +52,17 @@ export function doneLabel(tool: string): string {
 }
 
 const DONE: Record<string, string> = {
-  get_page_map: "Read the page", read_target: "Checked a stored value", find_text: "Searched the database",
+  get_page_map: "Read the page", read_target: "Checked a stored value", find_text: "Searched the text",
   set_content: "Updated content", verify_page: "Verified the live page", upload_media_from_chat: "Uploaded the image",
   undo_last_change: "Undid the last change", list_pages: "Listed the pages",
-  inspect_element: "Inspected the element", screenshot_page: "Took a screenshot", list_files: "Listed theme files",
-  read_file: "Read a theme file", edit_file: "Edited the theme file", restore_file: "Restored the file",
+  inspect_element: "Inspected the element", screenshot_page: "Took a screenshot", list_files: "Listed files",
+  read_file: "Read a file", edit_file: "Edited the file", restore_file: "Restored the file",
   hostinger_read: "Checked the hosting account", hostinger_search: "Looked up hosting actions",
   find_posts: "Looked up pages", read_post: "Read the page content", create_page: "Created the page", create_post: "Created the post",
   edit_post_content: "Edited the page content", set_post_status: "Changed the page status", get_menus: "Read the menus",
   create_menu: "Created the menu", add_menu_item: "Added the menu link", upload_media_from_url: "Imported the image", optimize_image: "Made the image smaller",
   clone_reference_page: "Cloned the reference page", study_reference: "Studied the reference design",
-  view_image: "Looked at the image", create_file: "Created a theme file", load_skill: "Read WordPress guidelines",
+  view_image: "Looked at the image", create_file: "Created a file", load_skill: "Read WordPress guidelines",
   list_changes: "Checked the changes", revert_change: "Reverted a change", propose_plan: "Plan approved",
   create_blog_post: "Created the blog post", generate_image: "Generated the image", find_media: "Searched the Media Library", list_terms: "Read categories and tags",
   browser_open: "Opened browser", browser_click: "Clicked element", browser_fill: "Filled field",
@@ -193,6 +194,7 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
   const firstSeq = items[0]?.seq ?? 0, lastSeq = items[items.length - 1]?.seq ?? 0;
   const helpers = helperSteps.length ? (subagents ?? []).filter((r) => (r.startSeq ?? 0) >= firstSeq && (r.startSeq ?? 0) <= lastSeq + 500) : [];
   const running = items.find((i) => i.state === "running");
+  const web = useContext(PreviewSite)?.kind === "web";
   // Any tool that looked at the page, not just screenshot_page: whatever the assistant saw, the person sees too.
   // (Browser steps show theirs in the step list.)
   const shots = items.filter((i) => i.ui?.screenshotId && !i.ui?.browserStep);
@@ -212,9 +214,10 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
       {files.map((f) => (
         <div key={f.seq} className="file-done">
           <Icon.Code size={14} /> <code>{f.ui!.path}</code>
-          {f.tool === "edit_file" && <span className={`fd-badge ${f.ui!.verifiedLive ? "ok" : "warn"}`}>{f.ui!.verifiedLive ? "Live on the site" : "Saved, not yet visible (cache)"}</span>}
+          {f.ui!.draft && <span className="fd-badge ok">{f.tool === "create_file" ? "New draft file" : "Draft"}</span>}
+          {!f.ui!.draft && f.tool === "edit_file" && <span className={`fd-badge ${f.ui!.verifiedLive ? "ok" : "warn"}`}>{f.ui!.verifiedLive ? "Live on the site" : "Saved, not yet visible (cache)"}</span>}
           {f.tool === "restore_file" && <span className="fd-badge ok">Original restored</span>}
-          {f.tool === "create_file" && <span className="fd-badge ok">New file</span>}
+          {!f.ui!.draft && f.tool === "create_file" && <span className="fd-badge ok">New file</span>}
           {f.ui!.backupId && <span className="fd-backup" title="Ask “restore the file” to undo this edit">backup {String(f.ui!.backupId)}</span>}
         </div>
       ))}
@@ -244,14 +247,15 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
         <div key={d.seq} className="file-done msg-deploy">
           <Icon.Upload size={14} />
           {d.ui?.deployed ? <><span>Deployed - the changes are live</span><span className="fd-badge ok">Live</span></>
-            : <><span>Ready to go live. Deploying needs your password.</span>
+            : <><span>{web ? "Ready to go live. Visitors see it after you press Deploy." : "Ready to go live. Deploying needs your password."}</span>
               {onDeploy && <button type="button" className="btn sm primary" onClick={onDeploy}>Deploy…</button>}</>}
         </div>
       ))}
       {images.map((m) => (
         <div key={m.seq} className="file-done">
-          <img className="fd-thumb" src={String(m.ui!.url)} alt="" width={56} height={38} />
-          <span className="fd-badge ok">Image added to the Media Library</span>
+          {m.ui!.draft ? <><Icon.Image size={14} /> <code>{String(m.ui!.path)}</code><span className="fd-badge ok">New draft picture</span></>
+            : <><img className="fd-thumb" src={String(m.ui!.url)} alt="" width={56} height={38} />
+              <span className="fd-badge ok">Image added to the Media Library</span></>}
         </div>
       ))}
       {shots.map((s) => <Shot key={s.seq} id={String(s.ui!.screenshotId)} caption={shotCaption(s.ui!, s.tool)} />)}
@@ -275,14 +279,15 @@ function Collapsible({ code }: { code: string }) {
 export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<TimelineItem, { kind: "approval" }>; onAnswer: (approved: boolean, reason?: string) => void; busy: boolean; onBrowser?: () => void }) {
   const [note, setNote] = useState("");
   const [denying, setDenying] = useState(false);
+  const web = useContext(PreviewSite)?.kind === "web";
   const i = item.input ?? {};
   const a = item.answer;
   const TITLES: Record<string, string> = {
-    set_content: "Change content", upload_media_from_chat: "Upload image to the Media Library", undo_last_change: "Undo the last change",
-    edit_file: "Edit a theme file", restore_file: "Restore a file from its backup", create_file: "Create a new theme file",
+    set_content: "Change content", upload_media_from_chat: web ? "Add a picture to the website" : "Upload image to the Media Library", undo_last_change: "Undo the last change",
+    edit_file: "Edit a file", restore_file: "Restore a file from its backup", create_file: "Create a new file",
     create_page: "Create a new page", create_post: "Create a new blog post", edit_post_content: "Change page content",
     set_post_status: "Change page status", create_menu: "Create a navigation menu", add_menu_item: "Add a menu link",
-    upload_media_from_url: "Import an image to the Media Library", optimize_image: "Make an image smaller", revert_change: "Revert a change",
+    upload_media_from_url: web ? "Add a picture to the website" : "Import an image to the Media Library", restore_release: "Bring back the files from before a deploy", optimize_image: "Make an image smaller", revert_change: "Revert a change",
     propose_plan: "Plan for this request", create_blog_post: "Create a new blog post (draft)", generate_image: "Generate an image with AI",
     jira_create_issue: "Create a Jira ticket (as you)", jira_comment: "Comment on a Jira ticket (as you)", jira_move_issue: "Move a Jira ticket (as you)",
   };
@@ -334,7 +339,7 @@ export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<Ti
           <div className="ap-row"><span className="ap-label">File</span><code className="ap-target">{i.path}</code></div>
           <div className="ap-row before"><span className="ap-label">Before</span><Collapsible code={String(i.find ?? "")} /></div>
           <div className="ap-row after"><span className="ap-label">After</span><Collapsible code={String(i.replace ?? "")} /></div>
-          <div className="ap-row"><span className="ap-label">Safety</span><span className="ap-target">A backup is kept. If the page breaks after saving, the original file is put back automatically.</span></div>
+          <div className="ap-row"><span className="ap-label">Safety</span><span className="ap-target">{web ? "Saved as a draft. Visitors see it only after you deploy." : "A backup is kept. If the page breaks after saving, the original file is put back automatically."}</span></div>
         </div>
       )}
       {item.tool === "propose_plan" && (
@@ -399,7 +404,7 @@ export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<Ti
         <div className="ap-body">
           <div className="ap-row"><span className="ap-label">New file</span><code className="ap-target">{i.path}</code></div>
           <div className="ap-row after"><span className="ap-label">Content</span><Collapsible code={String(i.content ?? "")} /></div>
-          <div className="ap-row"><span className="ap-label">Safety</span><span className="ap-target">PHP is syntax-checked before saving. Reverting deletes the file.</span></div>
+          <div className="ap-row"><span className="ap-label">Safety</span><span className="ap-target">{web ? "Saved as a draft. Visitors see it only after you deploy." : "PHP is syntax-checked before saving. Reverting deletes the file."}</span></div>
         </div>
       )}
       {item.tool === "revert_change" && (

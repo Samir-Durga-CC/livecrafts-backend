@@ -124,6 +124,9 @@ menu opened inside a dialog lands on top of it, and its Cancel doesn't close the
   is only the scrolling area (`.app-scroll`); `.page.wide` for boards that need the full width. A page's own title
   and actions go in the top bar with `<HeaderSlot side="left|right">` (the chat puts its site switcher, title and
   actions there). Keep the address in step with `replaceUrl()`, not `history.replaceState`.
+- **HTML websites** (`Site.kind === "web"`, no WordPress) are in the chat, projects, Tasks and Support: read
+  `shell.allSites` there. `shell.sites` is WordPress only (Automation, Library, Settings' WordPress sites). For a web site
+  hide wp-admin, plugins, blog posts and passwords; their preview has its own address (`previewToken().base`).
 - **Automation runs are not chats.** A session the task board starts carries `origin` (`isRun(j)` in `types.ts` for
   Automation): it stays out of Chat history, the Chats page, the chat's background strip and the dashboard's chat
   approvals, and every link to it goes to its run page (`runHref()` in `router.ts`). `RunPage.tsx` reads like a CI run:

@@ -9,6 +9,8 @@ export interface Site {
   username: string;     // WordPress user that owns the Application Password
   appPassword: string;  // Users > Profile > Application Passwords
   createdAt: string;
+  /** "web" = an HTML website without WordPress (webSites.ts); absent = a WordPress site with the Livecrafts plugin. */
+  kind?: "web";
   /** Where the site's files live on the hosting account (found automatically when Hostinger is connected). */
   hosting?: { provider: "hostinger"; username: string; domain: string; dir: string };
   /** Build mode: the assistant may create and switch whole themes here (a site built from scratch). sandboxId = made by Livecrafts. */

@@ -41,7 +41,7 @@ export function SiteDialog({ onClose, onAdded, inline }: { inline?: boolean; onC
   return inline ? form : <DialogFrame onClose={onClose} label="Connect a WordPress site">{form}</DialogFrame>;
 }
 
-/** Add a website that is not WordPress: only its address. DORA shows its picture, uptime and speed. */
+/** Add an HTML website (no WordPress): only its address. */
 export function WebSiteDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Site) => void }) {
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
@@ -58,7 +58,7 @@ export function WebSiteDialog({ onClose, onAdded }: { onClose: () => void; onAdd
     <DialogFrame onClose={onClose} label="Add any website">
       <form className="dialog" onSubmit={submit}>
         <h2>Add any website</h2>
-        <p className="muted">For websites that are not WordPress. DORA shows a picture, whether the site is online, and its phone and desktop speed. The agent can’t edit it.</p>
+        <p className="muted">For HTML websites without WordPress. DORA shows its picture, uptime and speed, and you change its pages in the chat. To put changes live, it must be on the hosting account connected in Settings.</p>
         <label>Site address <input required data-autofocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="example.com" inputMode="url" autoCapitalize="none" spellCheck={false} /></label>
         <label>Site name <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Optional" /></label>
         {err && <div className="banner error" role="alert">{err}</div>}

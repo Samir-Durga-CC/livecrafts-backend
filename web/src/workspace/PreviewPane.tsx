@@ -94,7 +94,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
   }, [frameId, agentFrame]);
   useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.src); }, [shot]);
   const [view, setView] = useState<"draft" | "live">(() => (localStorage.getItem("lc_view") as "draft" | "live") || "draft");
-  const [token, setToken] = useState<{ value: string; param: string; at: number } | null>(null);
+  const [token, setToken] = useState<{ value: string; param: string; base?: string; at: number } | null>(null);
   const [tokenErr, setTokenErr] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const [boxW, setBoxW] = useState(600);
@@ -136,7 +136,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
     if (view !== "draft" || !siteId) return;
     if (token && Date.now() - token.at < 7 * 60_000) return;
     let off = false;
-    api.previewToken(siteId).then((t) => { if (!off) { setToken({ value: t.token, param: t.param || "lc_preview", at: Date.now() }); setTokenErr(""); } })
+    api.previewToken(siteId).then((t) => { if (!off) { setToken({ value: t.token, param: t.param || "lc_preview", base: t.base, at: Date.now() }); setTokenErr(""); } })
       .catch((e) => { if (!off) { setTokenErr(String(e.message)); setToken(null); } });
     return () => { off = true; };
   }, [view, siteId, stamp, token]);
@@ -174,7 +174,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
     onPage?.(address.href);
   }, [full, ready, resolve]); // eslint-disable-line react-hooks/exhaustive-deps
   const draftReady = ready && (resolve || view === "live" || !siteId || !!token || !!tokenErr);
-  const withToken = (u: string) => { if (view !== "draft" || !token) return u; try { const x = new URL(u); x.searchParams.set(token.param, token.value); return x.href; } catch { return u; } };
+  const withToken = (u: string) => { if (view !== "draft" || !token) return u; if (token.base) return new URL(token.base + u.slice(origin.length).replace(/^\//, ""), location.origin).href; try { const x = new URL(u); x.searchParams.set(token.param, token.value); return x.href; } catch { return u; } };
   const src = draftReady ? (resolve ? full : withToken(withBust(full, stamp))) : "about:blank";
   const loading = loadedSrc !== src;
   const offline = useOffline();
@@ -256,7 +256,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
     <>
       <MenuItem onSelect={() => { void navigator.clipboard?.writeText(full).then(() => toast("Address copied")); }}><Icon.Copy size={15} />Copy page address</MenuItem>
       <MenuItem onSelect={() => go("/")}><Icon.Home size={15} />Home page</MenuItem>
-      <MenuItem onSelect={() => { if (onOpenAdmin) onOpenAdmin(); else window.open(origin + "/wp-admin/", "_blank", "noopener"); }}><Icon.External size={15} />Open wp-admin</MenuItem>
+      {site?.kind !== "web" && <MenuItem onSelect={() => { if (onOpenAdmin) onOpenAdmin(); else window.open(origin + "/wp-admin/", "_blank", "noopener"); }}><Icon.External size={15} />Open wp-admin</MenuItem>}
     </>
   );
 
@@ -279,7 +279,7 @@ export function PreviewPane({ siteUrl, siteId, pageUrl, reloadKey, agentFrame, n
             </button>
           </Tip>
           <form className="bp-addr" onSubmit={(e) => { e.preventDefault(); if (draftPath.trim()) go(draftPath.trim()); }}>
-            {path && !shot && <><span className={cx("strip-view", view)} title={tokenErr && view === "draft" ? "Draft view needs Livecrafts 0.10+; showing live page" : view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>{view === "draft" ? "Draft" : "Live"}</span>
+            {path && !shot && <><span className={cx("strip-view", view)} title={tokenErr && view === "draft" ? site?.kind === "web" ? "The draft view is not available; showing the live page" : "Draft view needs Livecrafts 0.10+; showing live page" : view === "draft" ? "Draft view: your unpublished changes" : "Live: what visitors see"}>{view === "draft" ? "Draft" : "Live"}</span>
             <span className="pv2-host-inline mono">{host}</span></>}
             <input ref={address} className="mono" placeholder="Enter a website address" value={shot?.url ?? draftPath} onFocus={e => { if (shot) setDismissed(agentFrame?.id ?? ""); e.currentTarget.select(); }} onChange={(e) => setDraftPath(e.target.value)} spellCheck={false} aria-label="Page address" />
           </form>

@@ -57,9 +57,9 @@ export function RequestChanges({ jobId, groups, busy, onRevert, onOpen, emptyTex
             {g.changes.length > 0 && (
               <div className="rg-chips">
                 {g.changes.map((c) => (
-                  <button key={c.id} className={`dchip ${c.revertedAt ? "off" : ""}`} title={`${c.title}${c.diff ? " - click to see the changes" : ""}`}
-                    disabled={!c.diff} onClick={() => setDiff(c)}>
-                    {chipIcon(c)}<span>{chipLabel(c)}</span>{c.diff && <Icon.Code size={11} />}
+                  <button key={c.id} className={`dchip ${c.revertedAt ? "off" : ""}`} title={`${c.title}${c.pluginId ? " - click to see the changes" : ""}`}
+                    disabled={!c.pluginId} onClick={() => setDiff(c)}>
+                    {chipIcon(c)}<span>{chipLabel(c)}</span>{!!c.pluginId && <Icon.Code size={11} />}
                   </button>
                 ))}
               </div>
@@ -81,7 +81,7 @@ export function RequestChanges({ jobId, groups, busy, onRevert, onOpen, emptyTex
             )}
             {confirming === g.requestId && (
               <div className="rconfirm" role="alertdialog" aria-label="Confirm revert">
-                <span>Undo {active.length === 1 ? "this change" : `all ${active.length} changes`} on the live site?</span>
+                <span>Undo {active.length === 1 ? "this change" : `all ${active.length} changes`}? If it is live already, deploy afterwards.</span>
                 <button className="rbtn" onClick={() => setConfirming(null)}>Cancel</button>
                 <button className="rbtn danger solid" autoFocus
                   onClick={async () => { setConfirming(null); setReverting(g.requestId); try { await onRevert(g); } finally { setReverting(null); } }}>

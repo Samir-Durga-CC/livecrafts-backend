@@ -144,7 +144,7 @@ export const WORKSPACE_TEXT = `THE PERSON'S SCREEN (the Livecrafts workspace)
  * update. The assistant reads it with every request, so "fix the speed" or "what needs updating?" starts informed.
  * Plugins are asked for with a short limit: a slow WordPress.org check must not hold the request up.
  */
-export async function healthLines(siteId: string, speed: SpeedRuns | null, plugins: () => Promise<import("./bridge.js").PluginList>): Promise<string[]> {
+export async function healthLines(siteId: string, speed: SpeedRuns | null, plugins: (() => Promise<import("./bridge.js").PluginList>) | null): Promise<string[]> {
   const out: string[] = [];
   const run = speed?.history(siteId, undefined, 5).find((r) => r.status === "done");
   if (run) {
@@ -154,6 +154,7 @@ export async function healthLines(siteId: string, speed: SpeedRuns | null, plugi
       out.push(`- Speed, ${rep.device} (${run.url}, report ${run.id}, ${run.finishedAt ?? run.startedAt}): performance ${s.performance ?? "-"}, accessibility ${s.accessibility ?? "-"}, best practices ${s.bestPractices ?? "-"}, SEO ${s.seo ?? "-"}.${top ? ` Top fixes: ${top}.` : ""}`);
     }
   } else out.push("- Speed: no PageSpeed report yet (pagespeed_report runs one).");
+  if (!plugins) return out; // an HTML website has none
   const list = await Promise.race([plugins().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
   if (list) {
     const old = list.plugins.filter((p) => p.update && !p.self);

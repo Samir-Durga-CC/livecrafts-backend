@@ -76,7 +76,7 @@ export function useHealth(site: Site | undefined, autoTest: boolean) {
     if (!site) return;
     if (!quiet) setLoading(true);
     const id = site.id;
-    const [status, plugins, hist] = await Promise.allSettled([api.siteStatus(id), api.plugins(id, refresh), api.speedHistory(id)]);
+    const [status, plugins, hist] = await Promise.allSettled([api.siteStatus(id), site.kind === "web" ? null : api.plugins(id, refresh), api.speedHistory(id)]);
     const runs = hist.status === "fulfilled" ? hist.value.runs : [];
     const running = runs.find((r) => r.status === "running");
     const done = runs.find((r) => r.status === "done");
@@ -121,6 +121,7 @@ export function useHealth(site: Site | undefined, autoTest: boolean) {
 }
 
 /** What "Run full cycle" asks the assistant: the same tools this page uses, in the same order, saved to its history. */
+export const WEB_CYCLE_PROMPT = "Check this website's speed on phone and desktop with pagespeed_report, list the highest-impact issues, fix what is safe as drafts in the files, and tell me what you changed. The new score can only be measured after a deploy.";
 export const CYCLE_PROMPT = "Run the full site health cycle with health_cycle: check the site, list the highest-impact issues, fix what is safe (plugin updates one at a time with a backup; speed fixes as drafts), re-check, and show the before / after comparison in the Health tab. Do not use hosting tools for this.";
 
 /**
@@ -184,6 +185,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
     finally { setUpdating(""); }
   }
 
+  const web = site.kind === "web"; // an HTML website: speed only
   const printReport = () => {
     if (!d.run) return;
     const w = window.open("", "_blank");
@@ -201,7 +203,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
         <div className="row-gap">
           <button type="button" className="btn sm" onClick={() => void reload()} disabled={loading}><Icon.Retry size={14} />Check again</button>
           <button type="button" className="btn sm" onClick={printReport} disabled={!d.run}><Icon.Page size={14} />Report</button>
-          <button type="button" className="btn sm primary" disabled={busy} onClick={() => onAsk(CYCLE_PROMPT)}><Icon.Sparkle size={14} />Run full cycle</button>
+          <button type="button" className="btn sm primary" disabled={busy} onClick={() => onAsk(web ? WEB_CYCLE_PROMPT : CYCLE_PROMPT)}><Icon.Sparkle size={14} />Run full cycle</button>
         </div>
       </header>
 
@@ -227,14 +229,14 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
           <>
             {d.testing && !d.run ? <div className="hp-tile wide"><span className="hp-label">Speed</span><span className="hp-testing"><span className="spin" />Testing phone and desktop, about a minute</span></div>
               : <><Kpi label="Phone speed" device="mobile" history={d.history} fallback={mobile} /><Kpi label="Desktop speed" device="desktop" history={d.history} fallback={desktop} /></>}
-            <div className="hp-tile">
+            {!web && <div className="hp-tile">
               <span className="hp-label">Plugins to update</span>
               <span className="hp-value num">{d.plugins ? <>{old.length}<small> of {d.plugins.plugins.length}</small></> : "–"}</span>
               {d.plugins && (old.length ? <Badge tone="warning"><Icon.Alert size={12} />Outdated</Badge> : <Badge tone="success"><Icon.CircleCheck size={12} />Up to date</Badge>)}
-            </div>
+            </div>}
             <div className="hp-tile">
               <span className="hp-label">Built with</span>
-              <span className="hp-value small">{builderOf(d.status) || "–"}</span>
+              <span className="hp-value small">{web ? "HTML files" : builderOf(d.status) || "–"}</span>
               {d.status?.theme && <span className="hp-meta">Theme {d.status.theme}</span>}
             </div>
           </>
@@ -295,7 +297,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
         {d.testing && d.run && <p className="hp-note"><span className="spin" /> A new speed test is running.</p>}
       </section>
 
-      <section className="hp-sec" aria-labelledby="hp-plugins">
+      {!web && <section className="hp-sec" aria-labelledby="hp-plugins">
         <div className="hp-sec-head">
           <h3 id="hp-plugins">Plugins</h3>
           {d.plugins && <span className="hp-sub">WordPress {d.plugins.wp}, PHP {d.plugins.php}</span>}
@@ -324,7 +326,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
             ))}
           </div>
         ))}
-      </section>
+      </section>}
 
       {mobile && (
         <section className="hp-sec" aria-labelledby="hp-vitals">
@@ -349,7 +351,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
         </section>
       )}
 
-      <section className="hp-sec" aria-labelledby="hp-stack">
+      {!web && <section className="hp-sec" aria-labelledby="hp-stack">
         <div className="hp-sec-head"><h3 id="hp-stack">Stack</h3></div>
         {d.errors.status && <div className="banner error"><span>Could not read the site: {d.errors.status}</span></div>}
         <dl className="hp-dl">
@@ -360,7 +362,7 @@ export function HealthPane({ site, health, onAsk, busy: chatBusy, run }: {
           <div><dt>Livecrafts plugin</dt><dd className="num">{d.status?.plugin ?? "–"}</dd></div>
           <div><dt>Theme files</dt><dd>{d.status?.themeFiles ? "Editable through hosting" : "Not linked"}</dd></div>
         </dl>
-      </section>
+      </section>}
     </div>
   );
 }

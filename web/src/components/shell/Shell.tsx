@@ -273,7 +273,7 @@ function Sidebar({ route }: { route: Route }) {
  */
 function Workspace() {
   const shell = useShell();
-  const n = shell.sites.length;
+  const n = shell.allSites.length;
   return (
     <Menu>
       <MenuTrigger className="sb-ws" aria-label="Workspace and sites">
@@ -287,10 +287,10 @@ function Workspace() {
       <MenuContent side="bottom" align="start" sideOffset={6} className="sb-ws-menu">
         <MenuGroup>
           <MenuGroupLabel>Websites</MenuGroupLabel>
-          {shell.sites.slice(0, 8).map((s) => (
+          {shell.allSites.slice(0, 8).map((s) => (
             <MenuItem key={s.id} onSelect={() => shell.openChat({ siteId: s.id })}><Icon.Globe size={15} /><span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</small></span></MenuItem>
           ))}
-          {shell.sites.length > 8 && <MenuItem onSelect={() => navigate("/")}><Icon.Grid size={15} />All {shell.sites.length} websites</MenuItem>}
+          {n > 8 && <MenuItem onSelect={() => navigate("/")}><Icon.Grid size={15} />All {n} websites</MenuItem>}
         </MenuGroup>
         {!shell.client && <>
           <MenuSeparator />
@@ -380,9 +380,9 @@ function ChatTree({ route }: { route: Route }) {
   // websites in order of their latest chat; the one with work going on first
   const bySite = new Map<string, JobSummary[]>();
   for (const j of sorted) { const k = j.siteId || "_none"; bySite.set(k, [...(bySite.get(k) ?? []), j]); }
-  for (const site of shell.sites) if (!bySite.has(site.id)) bySite.set(site.id, []);
+  for (const site of shell.allSites) if (!bySite.has(site.id)) bySite.set(site.id, []);
   const sites = [...bySite.entries()].sort((a, b) => Number(b[1].some(live)) - Number(a[1].some(live)));
-  const siteName = (id: string) => id === "_none" ? "New websites" : shell.sites.find((s) => s.id === id)?.name ?? "Removed site";
+  const siteName = (id: string) => id === "_none" ? "New websites" : shell.allSites.find((s) => s.id === id)?.name ?? "Removed site";
 
   const term = search.trim().toLowerCase();
   const filtering = !!term || filter !== "all";
@@ -501,13 +501,13 @@ function ChatTree({ route }: { route: Route }) {
             }}>Collapse all projects</MenuItem>
           </MenuContent>
         </Menu>
-        {!shell.client && shell.sites.length > 0 && (
+        {!shell.client && shell.allSites.length > 0 && (
           <button className="icon-btn sb-action" type="button" aria-label="New project" title="New project" onClick={() => setCreating(true)}>
             <Lu.Plus size={17} />
           </button>
         )}
       </div>
-      {creating && <ProjectDialog sites={shell.sites} siteId={currentSite || undefined} onClose={() => setCreating(false)}
+      {creating && <ProjectDialog sites={shell.allSites} siteId={currentSite || undefined} onClose={() => setCreating(false)}
         onSaved={(project) => {
           showProjects(true); setFilter("all"); setSearch("");
           shell.setProjects((projects) => [...projects.filter((p) => p.id !== project.id), project]);

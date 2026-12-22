@@ -79,7 +79,7 @@ export function toBlocks(items: TimelineItem[]): Block[] {
 // ---------------------------------------------------------------- the "Changes" side panel: one entry per requested write
 /** Tools that change the site (drafts, except theme files) - each one needs approval. */
 export const WRITE_TOOLS = [
-  "make_change", "create_page", "create_blog_post", "generate_image", "revert_change", "place_component", "upload_media_from_chat", "optimize_image", "upload_media_from_url", "edit_file", "create_file", "restore_file",
+  "make_change", "create_page", "create_blog_post", "generate_image", "revert_change", "place_component", "upload_media_from_chat", "optimize_image", "upload_media_from_url", "edit_file", "create_file", "restore_file", "restore_release",
   "wp_admin_save",
 ];
 
@@ -102,8 +102,8 @@ function changeFor(it: Extract<TimelineItem, { kind: "approval" }>): Change {
     case "optimize_image": return { ...base, icon: "image", title: reason(`Make a smaller ${String(i.format ?? "webp").toUpperCase()} copy of an image`), target: i.mediaId ? `Media #${i.mediaId}, up to ${i.maxWidth ?? 1920} px wide` : short(i.url, 80) };
     case "upload_media_from_url": return { ...base, icon: "image", title: reason("Import an image to the Media Library"), target: short(i.url, 80) };
     case "undo_last_change": return { ...base, icon: "undo", title: "Undo the last change", target: `page #${i.postId}` };
-    case "edit_file": return { ...base, icon: "code", title: reason("Edit a theme file"), target: String(i.path ?? ""), from: short(i.find), to: short(i.replace) };
-    case "create_file": return { ...base, icon: "code", title: reason("Create a theme file"), target: String(i.path ?? "") };
+    case "edit_file": return { ...base, icon: "code", title: reason("Edit a file"), target: String(i.path ?? ""), from: short(i.find), to: short(i.replace) };
+    case "create_file": return { ...base, icon: "code", title: reason("Create a file"), target: String(i.path ?? "") };
     case "create_blog_post": return { ...base, icon: "page", title: reason(`Create the blog post “${i.title}”`), target: ["post · draft", ...(i.categories ?? [])].join(" · ") };
     case "generate_image": return { ...base, icon: "image", title: reason("Generate an image with AI"), target: short(i.alt, 80), to: short(i.prompt, 120) };
     case "create_page": case "create_post": return { ...base, icon: "page", title: reason(`Create “${i.title}”`), target: `${it.tool === "create_page" ? "page" : "post"} · ${i.status ?? "publish"}` };
@@ -199,7 +199,7 @@ export function groupRequests(items: TimelineItem[], ledger: Map<string, ChangeR
 /** Short name for a change chip: the file name, page or field it touched. */
 export function chipLabel(c: ChangeRecord): string {
   const k = c.key ?? "";
-  if (k.startsWith("file:")) return k.slice(5).split("/").pop() || k.slice(5);
+  if (k.startsWith("file:")) { const f = k.slice(5).split(":")[0]; return f.split("/").pop() || f; }
   if (c.diff?.label) return c.diff.label.length > 34 ? c.diff.label.slice(0, 33) + "…" : c.diff.label;
   return c.title.length > 34 ? c.title.slice(0, 33) + "…" : c.title;
 }

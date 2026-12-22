@@ -1,3 +1,4 @@
+import type { DraftFiles } from "./browser.js";
 import {
   interactiveClick, interactiveClickAt, interactiveClose, interactiveEval, interactiveFill, interactiveHover, interactiveOpen,
   interactivePress, interactiveScreenshot, interactiveScroll, interactiveSelect, interactiveSnapshot, interactiveTypeActive, interactiveViewport,
@@ -23,6 +24,8 @@ export interface BrowserActionContext {
   approved?: boolean;
   /** A fresh view-only token for draft pages (navigate). */
   previewToken?: () => Promise<string | undefined>;
+  /** An HTML website's drafts, for the draft view (webBridge.ts). */
+  draftFiles?: DraftFiles;
   /** For logs and messages: the tool or route that asked. */
   tool?: string;
 }
@@ -45,7 +48,7 @@ export async function runBrowserAction(ctx: BrowserActionContext, action: Browse
       // A draft view needs a fresh token; wp-admin and other origins take none.
       let preview: string | undefined;
       if (args.view !== "live" && !/\/wp-admin|\/wp-login\.php/i.test(url) && ctx.previewToken) preview = await ctx.previewToken().catch(() => undefined);
-      return interactiveOpen(k, url, siteUrl, (args.device ?? "desktop") as Device, { preview });
+      return interactiveOpen(k, url, siteUrl, (args.device ?? "desktop") as Device, { preview, files: args.view === "live" ? undefined : ctx.draftFiles });
     }
     case "hover": return interactiveHover(k, String(args.selector ?? ""));
     case "scroll": return interactiveScroll(k, { selector: args.selector, to: args.to, y: args.y, deltaY: args.deltaY });

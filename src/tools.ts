@@ -131,6 +131,8 @@ export interface ToolExtras {
   ref?: () => string;
   /** A fresh view-only token so the live browser can show drafts without a login (agent.ts supplies it). */
   previewToken?: () => Promise<string | undefined>;
+  /** An HTML website's drafts for the browser (webBridge.ts). */
+  draftFiles?: import("./browser.js").DraftFiles;
   skills?: Skills | null;
   /** House styles and AI settings (study_reference / save_house_style); null = no reference tools (tests). */
   houseStyles?: HouseStyles | null;
@@ -695,7 +697,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         const name = (title || alt).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "ai-image";
         const saved = files.save(img.buf, name + ".png", img.mime);
         const up = await bridge.uploadMedia(img.buf, name + ".png", img.mime, title ?? alt, alt);
-        return { ok: true, ...up, fileId: saved.id, model: img.model, imageForModel: saved.id, imageCaption: "The generated image (now in the Media Library)" };
+        return { ok: true, ...up, fileId: saved.id, model: img.model, imageForModel: saved.id, imageCaption: "path" in up ? "The generated image (saved as a draft file)" : "The generated image (now in the Media Library)" };
       }),
     }),
     find_media: tool({
@@ -741,7 +743,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
         const ext = img.mime.includes("jpeg") ? ".jpg" : ".png";
         const saved = files.save(img.buf, name + ext, img.mime);
         const up = await bridge.uploadMedia(img.buf, name + ext, img.mime, title ?? alt, alt);
-        return { ok: true, ...up, fileId: saved.id, model: img.model, note: img.text, imageForModel: saved.id, imageCaption: "The edited image (now in the Media Library). Look at it before telling the person it is right." };
+        return { ok: true, ...up, fileId: saved.id, model: img.model, note: img.text, imageForModel: saved.id, imageCaption: ("path" in up ? "The edited image (saved as a draft file)." : "The edited image (now in the Media Library).") + " Look at it before telling the person it is right." };
       }),
     }),
     upload_media_from_chat: tool({
@@ -1314,7 +1316,7 @@ export function makeTools(bridge: Bridge, files: FileStore, extras: ToolExtras =
   const browserActor: PolicyActor = { kind: extras.actorKind ?? "agent", role: extras.role };
   const act = (tool: string, action: BrowserAction, args: Record<string, any>) => runBrowserAction({
     actor: browserActor, site: { url: extras.siteUrl || bridge.homeUrl }, sessionKey: browserKey, approved: true, tool,
-    previewToken: extras.previewToken,
+    previewToken: extras.previewToken, draftFiles: extras.draftFiles,
   }, action, args);
   const universalTools = fullAccess ? {
     wp_option_get: tool({
@@ -1773,10 +1775,10 @@ export const BROWSER_INPUT_TOOLS: readonly string[] = Object.entries(BROWSER_TOO
 export { HEALTHY_SCORE };
 
 export const APPROVAL_REQUIRED = [
-  "make_change", "clone_reference_page", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "save_house_style", ...BUILD_TOOLS, "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
+  "make_change", "clone_reference_page", "create_page", "create_blog_post", "generate_image", "edit_image", "create_mockup", "set_post_terms", "revert_change", "place_component", "upload_media_from_chat", "upload_screenshot", "upload_media_from_url", "optimize_image", "deploy_site", "restore_release", "save_house_style", ...BUILD_TOOLS, "edit_file", "create_file", "restore_file", "install_plugin", "activate_plugin", "deactivate_plugin", "update_plugin", "update_plugins", "rollback_plugin", "run_ability", "wp_option_set", "wp_rest_write", "wp_cli", ...BROWSER_INPUT_TOOLS, "hostinger_execute", "run_command",
 ] as const;
 
 /** Tools that change the site (they create history entries). */
-export const WRITE_TOOLS = new Set<string>(["make_change", "clone_reference_page", "create_page", "create_blog_post", "add_menu_item", "create_menu", "revert_change", "place_component", "edit_file", "create_file", "restore_file"]);
+export const WRITE_TOOLS = new Set<string>(["make_change", "clone_reference_page", "create_page", "create_blog_post", "add_menu_item", "create_menu", "revert_change", "place_component", "edit_file", "create_file", "restore_file", "restore_release"]);
 
 export type PostTypeName = PostType;
