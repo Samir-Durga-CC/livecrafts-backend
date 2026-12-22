@@ -477,3 +477,8 @@ body { font-family: var(--sans); }
 
 /* A time ("09:00 AM" and its clock) must fit the narrow column beside the schedule. */
 .input.mono[type="time"] { padding: 0 8px; font-family: var(--sans); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* LastPass adds an empty element after a box. As a flex or grid item it would get a gap and push the box out of line. */
+:is(.field, .st-panel .sc-form label, .dialog label):has(> [data-lastpass-icon-root]) { gap: 0; align-content: start; }
+.field:has(> [data-lastpass-icon-root]) > * + :not([data-lastpass-icon-root]),
+:is(.st-panel .sc-form label, .dialog label):has(> [data-lastpass-icon-root]) > :is(input, select, textarea) { margin-top: 6px; }
