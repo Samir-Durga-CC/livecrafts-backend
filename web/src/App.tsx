@@ -808,7 +808,7 @@ export default function App({ route }: { route: Route }) {
           </main>
         ) : view === "settings" ? (
           <main className="ws-settings thin-scroll">
-            <SettingsView key={settingsAt} initial={settingsAt} sites={shell.sites} me={me} model={pick} onModel={choose} fallbackModel={project?.model ?? health?.model}
+            <SettingsView key={settingsAt} initial={settingsAt} sites={shell.sites} allSites={shell.allSites} me={me} model={pick} onModel={choose} fallbackModel={project?.model ?? health?.model}
               approval={mode} onApproval={(m) => void changeMode(m)} layout={layout} onLayout={setLayout} onClose={() => setView("work")}
               onAddSite={() => setDialog("site")} onManageSites={() => setDialog("sites")} onInstructions={() => setDialog("instructions")} onPassword={() => setDialog("password")}
               onToken={() => setDialog("token")} onJira={() => setDialog("jira")} onSignOut={() => void signOut()} onSites={refreshSites}

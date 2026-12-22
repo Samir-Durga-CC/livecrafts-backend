@@ -76,6 +76,7 @@ is handled in `theme.css`; don't add motion outside it. One ambient animation pe
 | Status or tag | `Badge` (`default` `outline` `info` `warning` `success` `danger` `dark`) |
 | Buttons | `.btn` (outline) + `primary` (gradient) / `dark` (strong secondary) / `ghost` / `danger` / `danger-solid` / `accent` (widget); `.sm`; icon-only buttons need `aria-label` |
 | Fields | `.field` > `.field-label` + `.input` / `.textarea` / `.select-native` + `.field-hint` |
+| A connected service in Settings (state, saved key, actions) | `ServiceCard` + `SecretField` in `components/HostingSettings.tsx`. A key box is `autoComplete="new-password"` with `data-lpignore`, or a password manager fills it and the sign-in is saved as the key |
 | One of 2-6 options | `Segmented` |
 | On/off setting | `Switch`, inside a `<label>` (`.switch-row` for a described one) |
 | Independent yes/no | `Checkbox` - never a native checkbox |

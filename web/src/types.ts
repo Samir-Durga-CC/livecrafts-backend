@@ -199,6 +199,8 @@ export interface SteelHealth {
   source: "env" | "saved" | "none";
   activeSessions: number;
   error?: string;
+  /** What is saved for it (the key itself is never sent). */
+  options?: { useProxy: boolean; solveCaptcha: boolean; hasApiKey: boolean };
 }
 
 export interface TerminalEntry {

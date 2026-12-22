@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, setToken, getToken } from "../api";
 import { Icon } from "../icons";
-import type { HostingerHealth, ImageSettings, McpPreset, McpServerConfig, Site, SteelHealth, VoiceSettings } from "../types";
+import type { ImageSettings, McpPreset, McpServerConfig, Site, VoiceSettings } from "../types";
 import { ConnectionsSection } from "./Connections";
+import { BrowserHostingSection } from "./HostingSettings";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { DialogFrame, confirmAction } from "./ui";
 
@@ -354,54 +355,54 @@ export function VoiceSection() {
     <form className="sc-form" onSubmit={save}>
       <div className="int-head">
         <span className="int-logo"><Icon.Mic size={18} /></span>
-        <div className="grow"><h2>Voice, Whisper STT &amp; Realtime Audio</h2><p className="muted small">Supports OpenAI Whisper/TTS, Groq Whisper (`whisper-large-v3-turbo`), and WebRTC Realtime Voice.</p></div>
-        <span className={`int-state ${status.stt ? "ok" : "off"}`}>{status.stt ? `STT ready (${status.provider})` : "Needs OpenAI or Groq key"}</span>
+        <div className="grow"><h2>Voice</h2><p className="muted small">Talk to the assistant and hear it answer. Works with OpenAI, Groq Whisper or your browser’s own voice.</p></div>
+        <span className={`int-state ${status.stt ? "ok" : "off"}`}>{status.stt ? `Ready (${({ openai: "OpenAI", groq: "Groq" } as Record<string, string>)[status.provider ?? ""] ?? status.provider})` : "Needs OpenAI or Groq key"}</span>
       </div>
 
       <div className="mcp-row">
-        <label>Speech-to-Text (STT) Provider
+        <label>Speech to text
           <select value={f.sttProvider ?? "auto"} onChange={(e) => setF({ ...f, sttProvider: e.target.value as any })}>
-            <option value="auto">Auto (OpenAI → Groq Whisper)</option>
-            <option value="openai">OpenAI (gpt-4o-transcribe)</option>
-            <option value="groq">Groq Whisper (whisper-large-v3-turbo)</option>
-            <option value="browser">Browser Web Speech</option>
+            <option value="auto">Automatic</option>
+            <option value="openai">OpenAI</option>
+            <option value="groq">Groq Whisper</option>
+            <option value="browser">This browser</option>
           </select>
         </label>
-        <label>STT Model override <input value={f.sttModel ?? ""} onChange={(e) => setF({ ...f, sttModel: e.target.value })} placeholder="gpt-4o-transcribe / whisper-large-v3-turbo" /></label>
-        <label>Language hint (ISO) <input value={f.sttLanguage ?? ""} onChange={(e) => setF({ ...f, sttLanguage: e.target.value })} placeholder="auto / en / hi" /></label>
+        <label>Speech model <input autoComplete="off" data-lpignore="true" value={f.sttModel ?? ""} onChange={(e) => setF({ ...f, sttModel: e.target.value })} placeholder="Automatic" /></label>
+        <label>Language <input autoComplete="off" data-lpignore="true" value={f.sttLanguage ?? ""} onChange={(e) => setF({ ...f, sttLanguage: e.target.value })} placeholder="Automatic, or en, hi…" /></label>
       </div>
 
       <div className="mcp-row">
-        <label>Text-to-Speech (TTS) Provider
+        <label>Spoken answers
           <select value={f.ttsProvider ?? "auto"} onChange={(e) => setF({ ...f, ttsProvider: e.target.value as any })}>
-            <option value="auto">Auto (OpenAI TTS)</option>
-            <option value="openai">OpenAI TTS</option>
-            <option value="browser">Browser SpeechSynthesis</option>
+            <option value="auto">Automatic</option>
+            <option value="openai">OpenAI</option>
+            <option value="browser">This browser</option>
           </select>
         </label>
-        <label>TTS Voice
+        <label>Voice
           <select value={f.ttsVoice ?? "onyx"} onChange={(e) => setF({ ...f, ttsVoice: e.target.value })}>
             {["onyx", "ash", "echo", "fable", "sage", "alloy", "coral", "nova", "shimmer", "ballad", "verse"].map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
         </label>
-        <label>Speech Speed ({f.ttsSpeed ?? 1.15}x)
+        <label>Speaking speed ({f.ttsSpeed ?? 1.15}x)
           <input type="range" min="0.7" max="1.6" step="0.05" value={f.ttsSpeed ?? 1.15} onChange={(e) => setF({ ...f, ttsSpeed: Number(e.target.value) })} />
         </label>
       </div>
 
       <div className="mcp-row">
-        <label>Realtime Voice Model <input value={f.realtimeModel ?? ""} onChange={(e) => setF({ ...f, realtimeModel: e.target.value })} placeholder="gpt-realtime-2.1" /></label>
-        <label>Realtime Voice <input value={f.realtimeVoice ?? ""} onChange={(e) => setF({ ...f, realtimeVoice: e.target.value })} placeholder="marin" /></label>
-        <label>Turn Detection (VAD)
+        <label>Live talk model <input autoComplete="off" data-lpignore="true" value={f.realtimeModel ?? ""} onChange={(e) => setF({ ...f, realtimeModel: e.target.value })} placeholder="gpt-realtime-2.1" /></label>
+        <label>Live talk voice <input autoComplete="off" data-lpignore="true" value={f.realtimeVoice ?? ""} onChange={(e) => setF({ ...f, realtimeVoice: e.target.value })} placeholder="marin" /></label>
+        <label>When you stop talking
           <select value={f.vadMode ?? "semantic"} onChange={(e) => setF({ ...f, vadMode: e.target.value as any })}>
-            <option value="semantic">Semantic VAD (smart sentence end)</option>
-            <option value="server">Server VAD (silence timing)</option>
+            <option value="semantic">After a full sentence</option>
+            <option value="server">After a short silence</option>
           </select>
         </label>
       </div>
 
       <div className="dialog-actions left">
-        <button className="btn primary sm" disabled={busy}>{busy ? "Saving…" : "Save Voice Settings"}</button>
+        <button className="btn primary sm" disabled={busy}>{busy ? "Saving…" : "Save voice settings"}</button>
       </div>
       {note && <div className="banner ok">{note}</div>}
       {err && <div className="banner error">{err}</div>}
@@ -456,13 +457,13 @@ export function DesignSection() {
       <form className="sc-form" onSubmit={saveImg}>
         <div className="int-head">
           <span className="int-logo"><Icon.Image size={18} /></span>
-          <div className="grow"><h2>Image Generation &amp; Editing</h2><p className="muted small">OpenAI (`gpt-image-2`), Google Gemini (`gemini-2.5-flash-image` for edits &amp; generation), and Chromium Studio Mockups.</p></div>
+          <div className="grow"><h2>Images</h2><p className="muted small">Creates and edits pictures with OpenAI or Google Gemini. Without a key it makes mockups only.</p></div>
           <span className={`int-state ${avail.openai || avail.gemini ? "ok" : "off"}`}>{avail.gemini && avail.openai ? "OpenAI + Gemini" : avail.gemini ? "Gemini active" : avail.openai ? "OpenAI active" : "Mockups only"}</span>
         </div>
         <div className="mcp-row">
           <label>Provider
             <select value={img.provider ?? "auto"} onChange={(e) => setImg({ ...img, provider: e.target.value as any })}>
-              <option value="auto">Auto (OpenAI → Gemini fallback)</option>
+              <option value="auto">Automatic</option>
               <option value="openai">OpenAI Images</option>
               <option value="gemini">Google Gemini Image</option>
             </select>
@@ -474,9 +475,9 @@ export function DesignSection() {
               <option value="high">High</option>
             </select>
           </label>
-          <label>Gemini Model override <input value={img.geminiModel ?? ""} onChange={(e) => setImg({ ...img, geminiModel: e.target.value })} placeholder="gemini-2.5-flash-image" /></label>
+          <label>Gemini model <input value={img.geminiModel ?? ""} onChange={(e) => setImg({ ...img, geminiModel: e.target.value })} placeholder="gemini-2.5-flash-image" /></label>
         </div>
-        <div className="dialog-actions left"><button className="btn primary sm" disabled={busy === "img"}>{busy === "img" ? "Saving…" : "Save Image Settings"}</button></div>
+        <div className="dialog-actions left"><button className="btn primary sm" disabled={busy === "img"}>{busy === "img" ? "Saving…" : "Save image settings"}</button></div>
       </form>
 
       <div className="divider" />
@@ -484,206 +485,30 @@ export function DesignSection() {
       <form className="sc-form" onSubmit={saveFigma}>
         <div className="int-head">
           <span className="int-logo"><Icon.Layout size={18} /></span>
-          <div className="grow"><h2>Figma Design Reader (Free Key + Trial Quota)</h2><p className="muted small">Reads Figma frames, colors, fonts &amp; renders PNGs with response caching for Starter/Free keys.</p></div>
+          <div className="grow"><h2>Figma</h2><p className="muted small">Reads frames, colours and fonts from your Figma designs. A free Figma plan is enough.</p></div>
           <span className={`int-state ${figmaSource !== "none" ? "ok" : "off"}`}>{figmaSource === "env" ? "Backend .env key" : figmaSource === "saved" ? "Token saved" : "No token"}</span>
         </div>
         <div className="mcp-row">
           {figmaSource !== "env" && (
-            <label>Figma Personal Access Token
-              <input type="password" value={figmaToken} onChange={(e) => setFigmaToken(e.target.value)} placeholder={figmaSource === "saved" ? "Saved — paste to replace" : "figd_..."} autoComplete="off" />
+            <label>Access token
+              <input type="password" value={figmaToken} onChange={(e) => setFigmaToken(e.target.value)} placeholder={figmaSource === "saved" ? "Saved — paste to replace" : "figd_..."} autoComplete="new-password" data-lpignore="true" data-1p-ignore="" />
             </label>
           )}
-          <label>Free trial reads (when sharing backend .env key, 0 = unlimited)
+          <label>Free trial reads (0 = no limit)
             <input type="number" min={0} max={1000} value={trialLimit} onChange={(e) => setTrialLimit(Number(e.target.value))} />
           </label>
-          <label>Response cache TTL (minutes)
+          <label>Keep answers for (minutes)
             <input type="number" min={1} max={1440} value={cacheTtl} onChange={(e) => setCacheTtl(Number(e.target.value))} />
           </label>
         </div>
         <div className="dialog-actions left">
-          <button className="btn primary sm" disabled={busy === "fig"}>{busy === "fig" ? "Saving…" : "Save Figma Settings"}</button>
+          <button className="btn primary sm" disabled={busy === "fig"}>{busy === "fig" ? "Saving…" : "Save Figma settings"}</button>
           {figmaSource === "saved" && <button type="button" className="btn ghost danger sm" disabled={!!busy} onClick={() => void api.removeFigmaToken().then((r) => setFigmaSource(r.keySource))}>Remove token</button>}
         </div>
       </form>
       {note && <div className="banner ok">{note}</div>}
       {err && <div className="banner error">{err}</div>}
     </div>
-  );
-}
-
-/** What Save & test / Ping says: connected, the browser started (or why not), or what is wrong. */
-function steelNote(h: SteelHealth): string {
-  if (!h.connected) return `Not connected${h.error ? `: ${h.error}` : "."}`;
-  if (h.browser === true) return "Connected. The browser is ready: the assistant opens it in the Browser tab when it needs wp-admin.";
-  if (h.browser === false) return `Connected, but no browser started${h.browserError ? `: ${h.browserError}` : "."}`;
-  return "Connected.";
-}
-
-/* ------------------------------------------------------------------ Browser & Hosting Tab */
-export function BrowserHostingSection({ sites, onSites }: { sites: Site[]; onSites: () => void }) {
-  const [steel, setSteel] = useState<SteelHealth | null>(null);
-  const [steelUrl, setSteelUrl] = useState("");
-  const [steelKey, setSteelKey] = useState("");
-  const [useProxy, setUseProxy] = useState(false);
-  const [solveCaptcha, setSolveCaptcha] = useState(false);
-  const [busy, setBusy] = useState("");
-  const [note, setNote] = useState("");
-  const [err, setErr] = useState("");
-
-  useEffect(() => {
-    api.integrations().then((r) => {
-      if (r.steel) {
-        setSteel(r.steel);
-        if (r.steel.apiUrl) setSteelUrl(r.steel.apiUrl);
-      }
-    }).catch(() => {});
-  }, []);
-
-  async function saveSteel(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy("steel"); setErr(""); setNote("");
-    try {
-      const r = await api.saveSteelSettings({ apiUrl: steelUrl, ...(steelKey.trim() ? { apiKey: steelKey.trim() } : {}), useProxy, solveCaptcha });
-      setSteel(r.steel); setSteelKey("");
-      setNote(steelNote(r.steel));
-    } catch (x) { setErr((x as Error).message); }
-    finally { setBusy(""); }
-  }
-
-  return (
-    <div style={{ display: "grid", gap: 18 }}>
-      <form className="sc-form" onSubmit={saveSteel}>
-        <div className="int-head">
-          <span className="int-logo"><Icon.Globe size={18} /></span>
-          <div className="grow">
-            <h2>Steel Browser Fleet (`steel-dev/steel-browser`)</h2>
-            <p className="muted small">Run `docker compose up -d steel-browser` for isolated Chrome containers per concurrent job + embeddable Live View iframe. Leave blank to use local Playwright screencast.</p>
-          </div>
-          <span className={`int-state ${steel?.connected ? "ok" : steel?.configured ? "bad" : "off"}`}>
-            {steel?.connected ? `Connected (${steel.activeSessions} active)` : steel?.configured ? "Offline" : "Local Playwright"}
-          </span>
-        </div>
-        <div className="mcp-row">
-          <label>Steel API URL <input value={steelUrl} onChange={(e) => setSteelUrl(e.target.value)} placeholder="http://127.0.0.1:3000" /></label>
-          <label>Steel API Key (optional for self-hosted) <input type="password" value={steelKey} onChange={(e) => setSteelKey(e.target.value)} placeholder="leave empty if local Docker" /></label>
-        </div>
-        <div className="mcp-row" style={{ gridTemplateColumns: "auto auto 1fr" }}>
-          <label className="ad-check"><input type="checkbox" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} /> Enable Steel Proxy</label>
-          <label className="ad-check"><input type="checkbox" checked={solveCaptcha} onChange={(e) => setSolveCaptcha(e.target.checked)} /> Auto CAPTCHA solver</label>
-        </div>
-        <div className="dialog-actions left">
-          <button className="btn primary sm" disabled={busy === "steel"}>{busy === "steel" ? "Connecting…" : "Save & test Steel"}</button>
-          <button type="button" className="btn sm" disabled={!!busy} onClick={() => { setBusy("ping"); setNote(""); void api.testSteel().then((h) => { setSteel(h); setNote(steelNote(h)); }).catch((x) => setErr((x as Error).message)).finally(() => setBusy("")); }}>{busy === "ping" ? "Checking…" : "Ping Steel"}</button>
-        </div>
-      </form>
-      {note && <div className="banner ok">{note}</div>}
-      {err && <div className="banner error">{err}</div>}
-
-      <div className="divider" />
-      <HostingerSection sites={sites} onSites={onSites} />
-      <div className="divider" />
-      <PagespeedSection />
-    </div>
-  );
-}
-
-export function PagespeedSection() {
-  const [source, setSource] = useState<"env" | "saved" | "none" | null>(null);
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const [note, setNote] = useState("");
-  useEffect(() => { api.integrations().then((r) => setSource(r.pagespeed?.keySource ?? "none")).catch((e) => setErr(e.message)); }, []);
-  async function run(fn: () => Promise<{ pagespeed: { keySource: "env" | "saved" | "none" } }>, done: string) {
-    setBusy(true); setErr(""); setNote("");
-    try { const r = await fn(); setSource(r.pagespeed.keySource); setKey(""); setNote(done); }
-    catch (e) { setErr((e as Error).message); }
-    finally { setBusy(false); }
-  }
-  return (
-    <>
-      <div className="int-head">
-        <span className="int-logo"><Icon.Gauge size={18} /></span>
-        <div className="grow"><h2>Google PageSpeed</h2><p className="muted small">Speed reports in chat &amp; before/after audits. Localhost sites run with local Chrome automatically.</p></div>
-        <span className={`int-state ${source === "env" || source === "saved" ? "ok" : "off"}`}>{source === null ? <span className="spin" /> : source === "none" ? "No key" : "Key set"}</span>
-      </div>
-      {source !== "env" && (
-        <form className="int-form" onSubmit={(e) => { e.preventDefault(); if (key.trim()) void run(() => api.savePagespeedKey(key.trim()), "Saved."); }}>
-          <label>{source === "saved" ? "Replace API key" : "API key"}
-            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="AIza…" autoComplete="off" />
-          </label>
-          <div className="dialog-actions left">
-            <button className="btn primary sm" disabled={busy || !key.trim()}>{busy ? "Saving…" : "Save key"}</button>
-            {source === "saved" && <button type="button" className="btn ghost danger sm" disabled={busy} onClick={() => void run(() => api.removePagespeedKey(), "Key removed.")}>Remove</button>}
-          </div>
-        </form>
-      )}
-      {err && <div className="banner error">{err}</div>}
-      {note && <div className="banner ok">{note}</div>}
-    </>
-  );
-}
-
-export function HostingerSection({ sites, onSites }: { sites: Site[]; onSites: () => void }) {
-  const [h, setH] = useState<HostingerHealth | null>(null);
-  const [token, setTokenInput] = useState("");
-  const [busy, setBusy] = useState<"" | "load" | "save" | "test" | "remove" | string>("load");
-  const [err, setErr] = useState("");
-  const [note, setNote] = useState("");
-
-  useEffect(() => { api.integrations().then((r) => setH(r.hostinger)).catch((e) => setErr(e.message)).finally(() => setBusy("")); }, []);
-
-  async function run(kind: string, fn: () => Promise<HostingerHealth | void>) {
-    setBusy(kind); setErr(""); setNote("");
-    try { const r = await fn(); if (r) setH(r); onSites(); }
-    catch (e) { setErr((e as Error).message); if (kind === "save") api.integrations().then((r) => setH(r.hostinger)).catch(() => {}); }
-    finally { setBusy(""); }
-  }
-  async function link(s: Site) {
-    setBusy("link:" + s.id); setErr(""); setNote("");
-    try { const r = await api.linkHosting(s.id); onSites(); setNote(`${s.name} linked to ${r.hosting?.domain ?? "hosting"}.`); }
-    catch (e) { setErr((e as Error).message); }
-    finally { setBusy(""); }
-  }
-
-  const state = !h ? "load" : h.connected ? "ok" : h.configured ? "bad" : "off";
-  const STATE = { load: "Checking…", ok: "Connected", bad: "Connection problem", off: "Not connected" } as const;
-
-  return (
-    <>
-      <div className="int-head">
-        <span className="int-logo"><Icon.Plug size={18} /></span>
-        <div className="grow"><h2>Hostinger</h2><p className="muted small">Reads hosting account &amp; links sites for theme/plugin file editing.</p></div>
-        <span className={`int-state ${state}`}>{state === "load" && <span className="spin" />}{STATE[state]}</span>
-      </div>
-
-      {h?.tokenSource !== "env" && (
-        <form className="int-form" onSubmit={(e) => { e.preventDefault(); if (token.trim()) void run("save", async () => { const r = await api.saveHostinger(token.trim()); setTokenInput(""); setNote("Connected."); return r; }); }}>
-          <label>{h?.configured ? "Replace API token" : "API token"}
-            <input type="password" value={token} onChange={(e) => setTokenInput(e.target.value)} placeholder="Paste your Hostinger API token" autoComplete="off" />
-          </label>
-          <div className="dialog-actions left">
-            <button className="btn primary sm" disabled={!token.trim() || !!busy}>{busy === "save" ? "Connecting…" : "Save & test"}</button>
-            {h?.configured && <button type="button" className="btn sm" disabled={!!busy} onClick={() => void run("test", api.testHostinger)}>{busy === "test" ? "Testing…" : "Test"}</button>}
-            {h?.tokenSource === "saved" && <button type="button" className="btn ghost danger sm" disabled={!!busy} onClick={async () => { if (await confirmAction({ title: "Remove the Hostinger token?", description: "It is deleted from the backend. Editing theme files (CSS / JS) stops until you add a token again.", confirmLabel: "Remove token", destructive: true })) void run("remove", api.removeHostinger); }}>Remove</button>}
-          </div>
-        </form>
-      )}
-      {sites.length > 0 && (
-        <div className="int-sites">
-          {sites.map((s) => (
-            <div key={s.id} className="int-site">
-              <Icon.Globe size={15} />
-              <div className="grow"><b>{s.name}</b><small>{s.hosting ? `${s.hosting.domain}/public_html` : "Not linked"}</small></div>
-              {s.hosting ? <span className="int-state ok sm">Linked</span>
-                : <button className="btn sm" disabled={!h?.connected || !!busy} onClick={() => void link(s)}>Link</button>}
-            </div>
-          ))}
-        </div>
-      )}
-      {note && <div className="banner ok">{note}</div>}
-      {err && <div className="banner error">{err}</div>}
-    </>
   );
 }
 

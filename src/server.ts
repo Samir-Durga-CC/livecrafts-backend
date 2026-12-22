@@ -63,7 +63,7 @@ import { BrowserPolicyError, type BrowserAction } from "./browserPolicy.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createLivecraftsMcpServer } from "./mcpServer.js";
 import { MCP_PRESETS, testMcpServer } from "./mcpClients.js";
-import { steelConfig, steelHealth } from "./steel.js";
+import { steelConfig, steelHealth, steelOptions } from "./steel.js";
 import { latestPluginRelease, latestPluginZip } from "./sandbox.js";
 import { browserError, browserState, checkBrowser, markBrowser, scrub, wpAdmin, type WpMessage } from "./wpadmin.js";
 import { snapshotPage } from "./browser.js";
@@ -948,7 +948,7 @@ window.addEventListener('message',function(e){
             trialLimit: figma.trialLimit ?? Number(process.env.LC_FIGMA_TRIAL_LIMIT ?? 10),
             cacheTtlMinutes: figma.cacheTtlMinutes ?? 15,
           },
-          steel: await steelHealth(),
+          steel: { ...(await steelHealth()), options: steelOptions() },
         });
       }
       if (route === "PUT /integrations/default-model") {
@@ -1055,7 +1055,7 @@ window.addEventListener('message',function(e){
         const steel = await steelHealth();
         // New settings: look for a browser again now, and say whether one starts.
         const browser = steel.connected ? await checkBrowser() : browserState();
-        return send(res, 200, { ok: true, steel: { ...steel, browser, browserError: browserError() || undefined }, config: { ...steelConfig(), apiKey: undefined } });
+        return send(res, 200, { ok: true, steel: { ...steel, options: steelOptions(), browser, browserError: browserError() || undefined }, config: { ...steelConfig(), apiKey: undefined } });
       }
       if (route === "PUT /integrations/shell-sandbox") {
         // Railway sandboxes for OpenCode chats (src/opencode/sandboxHost.ts). The token is never sent back.
@@ -1083,7 +1083,7 @@ window.addEventListener('message',function(e){
       if (route === "POST /integrations/steel/test") {
         const steel = await steelHealth();
         const browser = steel.connected ? await checkBrowser() : browserState();
-        return send(res, 200, { ...steel, browser, browserError: browserError() || undefined });
+        return send(res, 200, { ...steel, options: steelOptions(), browser, browserError: browserError() || undefined });
       }
       if (route === "GET /integrations/full-access") {
         const effFull = secrets.fullAccess();

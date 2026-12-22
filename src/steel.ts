@@ -82,6 +82,12 @@ export function steelConfig() {
   };
 }
 
+/** What Settings shows as saved. The key itself is never sent. */
+export function steelOptions() {
+  const { useProxy, solveCaptcha, hasApiKey } = steelConfig();
+  return { useProxy, solveCaptcha, hasApiKey };
+}
+
 function headers(apiKey: string): Record<string, string> {
   const h: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) h["Steel-Api-Key"] = apiKey;

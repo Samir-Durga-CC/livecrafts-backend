@@ -54,7 +54,7 @@ export function DeployDialog({ web, siteId, siteName, onClose, onDeployed }: { /
       <form className="dialog deploy-dialog" onSubmit={deploy}>
         <h2>Deploy to {siteName}</h2>
         <p className="muted small">Visitors see your draft changes after you deploy. {web ? "The old files are kept: undo a change in Review changes, or ask the assistant to take back a whole deploy." : "Every deploy can be rolled back from the release history."}</p>
-        {noHosting && <div className="banner error" role="alert">DORA cannot put files on this website yet: it is not on the hosting account connected in Settings › Browser, hosting, speed. Your drafts are kept.</div>}
+        {noHosting && <div className="banner error" role="alert">DORA cannot put files on this website yet: connect the Hostinger account it is on in Settings › Browser, hosting, speed. Your drafts are kept.</div>}
 
         {!st && !loadErr && <p className="muted small" role="status">Checking the drafts…</p>}
         {loadErr && <div className="banner error" role="alert">{loadErr}</div>}

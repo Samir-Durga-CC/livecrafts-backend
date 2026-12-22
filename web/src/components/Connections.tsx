@@ -255,7 +255,7 @@ export function ConnectionsSection() {
                       )}
                       {p.keySource !== "env" && (
                         <label>API key {p.id === "custom" && <small className="muted">(usually none for a local server)</small>}
-                          <input type="password" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+                          <input type="password" data-lpignore="true" data-1p-ignore="" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
                             placeholder={p.ready ? "leave empty to keep the current key" : "paste the key"} autoComplete="off" />
                         </label>
                       )}

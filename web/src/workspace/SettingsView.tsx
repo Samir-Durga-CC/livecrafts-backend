@@ -9,7 +9,8 @@ import { Segmented, Switch, Tip, confirmAction, toast, useMediaQuery, useTheme, 
 import { api, type PluginRelease } from "../api";
 import { ConnectionsSection } from "../components/Connections";
 import { BoxMcpCard, SkillsSection } from "../components/SkillsSection";
-import { BrowserHostingSection, DesignSection, FullAccessBanner, McpSection, VoiceSection } from "../components/Dialogs";
+import { BrowserHostingSection } from "../components/HostingSettings";
+import { DesignSection, FullAccessBanner, McpSection, VoiceSection } from "../components/Dialogs";
 import { ModelPicker } from "../components/ModelPicker";
 import type { AccountInfo, ApprovalMode, Site } from "../types";
 import { APPROVALS } from "./ApprovalMenu";
@@ -38,9 +39,9 @@ const SECTIONS: { id: SettingsSection; label: string; icon: (p: { size?: number 
  * at a site), the assistant (model, approvals, full access, instructions), every integration, the sites, the account,
  * and a way to every other screen of the app.
  */
-export function SettingsView({ initial = "general", sites, me, model, onModel, fallbackModel, approval, onApproval, layout, onLayout, onClose,
+export function SettingsView({ initial = "general", sites, allSites, me, model, onModel, fallbackModel, approval, onApproval, layout, onLayout, onClose,
   onAddSite, onManageSites, onInstructions, onPassword, onToken, onJira, onSignOut, onSites, onHealthChanged }: {
-  initial?: SettingsSection; sites: Site[]; me: { root: boolean; account: AccountInfo | null } | null;
+  initial?: SettingsSection; sites: Site[]; /** WordPress and HTML websites. */ allSites: Site[]; me: { root: boolean; account: AccountInfo | null } | null;
   model: string; onModel: (id: string) => void; fallbackModel?: string;
   approval: ApprovalMode; onApproval: (m: ApprovalMode) => void;
   layout: Layout; onLayout: (l: Layout) => void; onClose: () => void;
@@ -197,7 +198,7 @@ export function SettingsView({ initial = "general", sites, me, model, onModel, f
         <TabsPanel value="skills" className="st-panel"><SkillsSection canEdit={!client} /></TabsPanel>
         <TabsPanel value="voice" className="st-panel"><VoiceSection /></TabsPanel>
         <TabsPanel value="design" className="st-panel"><DesignSection /></TabsPanel>
-        <TabsPanel value="browser" className="st-panel"><BrowserHostingSection sites={sites} onSites={onSites} /></TabsPanel>
+        <TabsPanel value="browser" className="st-panel"><BrowserHostingSection sites={allSites} onSites={onSites} /></TabsPanel>
 
         <TabsPanel value="account" className="st-panel">
           <Section title="You">

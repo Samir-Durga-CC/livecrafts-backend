@@ -394,3 +394,86 @@ body { font-family: var(--sans); }
 [data-theme="dark"] .signin .signin-brand .dora-word > span { color: #8fa2ff; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .signin .signin-brand .dora-word > span { color: #8fa2ff; } }
 .brand { display: inline-flex; align-items: center; gap: 8px; }
+
+/* ---------------------------------------------------------------- settings: one card per connected service */
+.svc { gap: 16px; padding: 20px; }
+.svc-head { display: flex; align-items: flex-start; gap: 14px; }
+.svc-icon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: var(--primary-soft); color: var(--primary); }
+.svc-head h3 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.35; color: var(--fg); }
+.svc-head p { margin: 2px 0 0; font-size: 13px; line-height: 1.45; color: var(--fg-3); }
+.svc-head [role="status"] { flex: none; }
+.svc-saved { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r-md); background: var(--inset); }
+.svc-saved > svg { flex: none; color: var(--fg-3); }
+.svc-saved b { display: block; font-size: 13.5px; font-weight: 500; color: var(--fg); }
+.svc-saved small { display: block; margin-top: 1px; font-size: 12.5px; color: var(--fg-3); }
+.svc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.svc-line { display: flex; gap: 8px; }
+.svc-line .btn { flex: none; min-height: 34px; }
+.svc-line .input { flex: 1; }
+.svc-facts { margin: -6px 0 0; padding-left: 2px; font-size: 12.5px; color: var(--fg-3); overflow-wrap: anywhere; }
+.svc-form { display: flex; flex-direction: column; gap: 14px; }
+.svc-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 14px; }
+.svc label.st-row { cursor: pointer; }
+.svc label.st-row > .grow { min-width: 0; }
+.svc .field-hint a { color: var(--primary); text-underline-offset: 2px; }
+.svc-block { padding-top: 14px; border-top: 1px solid var(--line); }
+.svc-block-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.svc-block-head h4 { margin: 0; font-size: 13.5px; font-weight: 500; color: var(--fg); }
+.svc-block-head span { font-size: 12.5px; color: var(--fg-3); }
+.svc .st-sites li > .grow { min-width: 0; }
+.svc .st-sites :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-more { margin-top: 6px; }
+@media (max-width: 640px) {
+  .svc { padding: 16px; }
+  .svc-head { flex-wrap: wrap; }
+  .svc-head > .grow { flex-basis: calc(100% - 54px); }
+  .svc-head [role="status"] { margin-left: 54px; }
+  .svc-pair { grid-template-columns: minmax(0, 1fr); }
+  .svc-saved { flex-wrap: wrap; }
+  .svc-saved > .grow { flex-basis: calc(100% - 27px); }
+  .svc-line { flex-wrap: wrap; }
+  .svc-line .input { flex-basis: 100%; }
+  .svc .st-row { flex-wrap: nowrap; }
+}
+
+/* ---------------------------------------------------------------- settings: the older forms (Voice, Images, Figma, MCP, AI) */
+.st-panel > .sc-form, .st-panel > div > .sc-form { gap: 16px; padding: 20px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.st-panel > div > .divider { display: none; }
+.st-panel .int-head { gap: 14px; }
+.st-panel .int-head .int-logo { background: var(--primary-soft); color: var(--primary); }
+.st-panel .int-head h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.35; }
+.st-panel .int-head p { margin: 2px 0 0; font-size: 13px; line-height: 1.45; color: var(--fg-3); }
+.st-panel .int-state { flex: none; border-radius: 8px; padding: 3px 9px; font-size: 12px; font-weight: 500; }
+.st-panel .mcp-row { gap: 14px; }
+.st-panel .sc-form label:not(.ad-check) { display: grid; align-content: space-between; gap: 6px; min-width: 0; font-size: 12.5px; font-weight: 550; color: var(--fg-2); }
+.st-panel :is(.sc-form, .int-facts, .chip-add) :is(input:where(:not([type="range"], [type="checkbox"], [type="radio"])), select, textarea) {
+  width: 100%; min-width: 0; min-height: 36px; padding: 0 11px; border: 0; border-radius: 12px; outline: 0;
+  background: var(--surface); box-shadow: var(--ring-hair); color: var(--fg); font: 400 13.5px/1.4 var(--sans);
+}
+.st-panel .chip-add input { width: auto; min-height: 30px; }
+.st-panel .sc-form textarea:not([type]) { min-height: 64px; padding: 9px 11px; font-family: var(--mono); font-size: 12.5px; }
+.st-panel .sc-form select:not([type]) { text-overflow: ellipsis; }
+.st-panel .conn-card { background: var(--surface); }
+.st-panel .conn-card > .prov-models { padding: 0 14px 14px 32px; }
+.st-panel :is(.sc-form, .int-facts, .chip-add) :is(input, select, textarea)::placeholder { color: var(--fg-4); }
+.st-panel :is(.sc-form, .int-facts, .chip-add) :is(input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea):focus { box-shadow: 0 0 0 1px var(--primary), 0 0 0 4px var(--primary-soft); }
+.st-panel .sc-form input[type="range"] { width: 100%; height: 36px; margin: 0; accent-color: var(--primary); }
+.st-panel .int-facts { border-radius: var(--r-lg); background: var(--surface); }
+.st-panel .int-facts > div { padding: 12px 18px; align-items: center; }
+@media (max-width: 640px) {
+  .st-panel > .sc-form, .st-panel > div > .sc-form { padding: 16px; }
+  .st-panel .int-head { flex-wrap: wrap; }
+  .st-panel .int-head > .grow { flex-basis: calc(100% - 54px); }
+  .st-panel .int-head > :is(.int-state, .btn) { margin-left: 54px; }
+  .st-panel .int-facts > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+
+/* A box inside a form's label always looks like one, even when nobody styled it. :where() has no weight, so every
+   other rule still wins. */
+:where(form label, .dialog label, .field) > :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), select, textarea) {
+  width: 100%; min-width: 0; min-height: 36px; padding: 7px 11px; border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--surface); color: var(--fg); font: 400 13.5px/1.4 var(--sans);
+}
+
+/* A time ("09:00 AM" and its clock) must fit the narrow column beside the schedule. */
+.input.mono[type="time"] { padding: 0 8px; font-family: var(--sans); font-size: 13px; font-variant-numeric: tabular-nums; }
