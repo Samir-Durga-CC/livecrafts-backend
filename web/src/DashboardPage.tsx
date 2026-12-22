@@ -9,7 +9,7 @@ import { doingLabel } from "./components/Messages";
 import { useShell } from "./components/shell/ShellContext";
 import { elapsed, useTick } from "./components/TaskCard";
 import { AppShell } from "./components/shell/AppShell";
-import { EmptyState, PageHeader, Segmented, Skeleton, StatTile, Tip, cx, toast } from "./components/ui";
+import { EmptyState, PageHeader, Segmented, Skeleton, StatTile, Tip, confirmAction, cx, toast } from "./components/ui";
 import { useTween } from "./components/ui/hooks";
 import { navigate } from "./router";
 import { isRun, type JobSummary, type Site } from "./types";
@@ -41,7 +41,8 @@ const VIEW_KEY = "lc_dash_view";
 
 export default function DashboardPage() {
   const shell = useShell();
-  const { sites, jobs, autopilot, loaded, client } = shell;
+  const { jobs, autopilot, loaded, client } = shell;
+  const sites = useMemo(() => [...shell.sites, ...shell.webSites], [shell.sites, shell.webSites]);
   const live = useChecks(sites);
   const [filter, setFilter] = useState<Filter>("all");
   const [attOpen, setAttOpen] = useState(false);
@@ -75,7 +76,7 @@ export default function DashboardPage() {
     for (const j of jobs) if ((j.status === "failed" || j.status === "interrupted") && !isRun(j) && Date.now() - Date.parse(j.updatedAt) < DAY)
       out.push({ key: `fail-${j.id}`, tone: "danger", kind: "failed", title: shell.titleOf(j), detail: j.error ? humanizeError(j.error).title : "The run stopped before it finished.", site: siteName(j.siteId) || "New website", action: "Open", go: () => navigate(chatUrl(j)),
         alt: { label: "Retry", go: () => { api.resume(j.id).then(() => { toast.success("Running again"); shell.refreshJobs(); }).catch((e) => toast.error((e as Error).message)); } } });
-    for (const s of sites) { const c = live.get(s.id); if (c && (c.error || c.status?.ok === false)) out.push({ key: `down-${s.id}`, tone: "danger", kind: "offline", title: `DORA cannot reach ${s.name}`, detail: "Check that the site is up and the Livecrafts plugin is active.", site: host(s.url), action: "Check connection", go: () => shell.openDialog("sites"), alt: { label: "Visit site", go: () => window.open(s.url, "_blank", "noopener") } }); }
+    for (const s of sites) { const c = live.get(s.id); if (c && (c.error || c.status?.ok === false)) out.push({ key: `down-${s.id}`, tone: "danger", kind: "offline", title: `DORA cannot reach ${s.name}`, detail: s.kind === "web" ? c.status?.error ?? "Check that the site is up." : "Check that the site is up and the Livecrafts plugin is active.", site: host(s.url), action: s.kind === "web" ? "Check again" : "Check connection", go: () => s.kind === "web" ? live.recheckOne(s.id) : shell.openDialog("sites"), alt: { label: "Visit site", go: () => window.open(s.url, "_blank", "noopener") } }); }
     return out;
   }, [jobs, autopilot, sites, live]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -116,7 +117,7 @@ export default function DashboardPage() {
   const sitesTouched = new Set(jobs.filter((j) => (j.changes ?? []).some((c) => Date.parse(c.at) > since)).map((j) => j.siteId).filter(Boolean)).size;
 
   const summary = !loaded ? "Loading your websites…"
-    : !sites.length ? (client ? "No website is shared with you yet." : "Connect a WordPress site, or have the agent build a new one.")
+    : !sites.length ? (client ? "No website is shared with you yet." : "Connect a WordPress site, add any other website, or have the agent build a new one.")
     : [`${sites.length} website${sites.length === 1 ? "" : "s"}`,
       workingNow.length ? `the agent is working in ${workingNow.length} chat${workingNow.length === 1 ? "" : "s"}` : "the agent is idle",
       needs.length ? `${needs.length} thing${needs.length === 1 ? "" : "s"} need${needs.length === 1 ? "s" : ""} you` : "nothing needs you"].join(" · ");
@@ -126,10 +127,12 @@ export default function DashboardPage() {
       <MenuTrigger className="btn primary"><Lu.Plus size={15} />Add a website<Icon.ChevronDown size={14} /></MenuTrigger>
       <MenuContent side="bottom" align="end" sideOffset={6} className="add-site-menu">
         <MenuItem onSelect={() => shell.openDialog("site")}><Lu.WordPress size={16} /><span className="grow"><b>Connect a WordPress site</b><small>It already exists; install the plugin and sign in</small></span></MenuItem>
+        <MenuItem onSelect={() => shell.openDialog("website")}><Lu.Globe size={16} /><span className="grow"><b>Add any website</b><small>Not WordPress; see its uptime and speed</small></span></MenuItem>
         <MenuItem onSelect={() => shell.openChat({})}><Lu.Sparkles size={16} /><span className="grow"><b>Build a new site</b><small>Describe it, or paste a site you like</small></span></MenuItem>
       </MenuContent>
     </Menu>
   );
+  const testSpeed = (s: Site) => { api.startSpeed(s.id, s.url, "both").then(() => { toast("Testing speed", { description: "This takes about a minute." }); live.recheckOne(s.id); }).catch((e) => toast.error((e as Error).message)); };
   const refreshThumb = (id: string) => { void siteThumbUrl(id, true).then(() => setThumbV((v) => ({ ...v, [id]: (v[id] ?? 0) + 1 }))); };
 
   if(inspected) return <AppShell active="dashboard"><SiteReport key={reportId} site={inspected} jobs={bySite.get(reportId)??[]} check={live.get(reportId)} refresh={live.recheck} back={()=>inspect("")} traffic={traffic[reportId]??[]} update={rows=>setTraffic(prev=>({...prev,[reportId]:rows}))}/></AppShell>;
@@ -190,6 +193,7 @@ export default function DashboardPage() {
             description={client ? "Your team gives you access to a site; it shows here once they do." : "Connect a WordPress site you already have, or describe a new one and the agent builds it."}
             action={!client && <div className="dash-empty-acts">
               <button type="button" className="btn" onClick={() => shell.openDialog("site")}><Lu.WordPress size={15} />Connect a WordPress site</button>
+              <button type="button" className="btn" onClick={() => shell.openDialog("website")}><Lu.Globe size={15} />Add any website</button>
               <button type="button" className="btn primary" onClick={() => shell.openChat({})}><Lu.Sparkles size={15} />Build a new site</button>
             </div>} />
         ) : (
@@ -213,7 +217,7 @@ export default function DashboardPage() {
               </div>
               {view !== "list" ? (
                 <div className={cx("site-cards", view === "rows" && "rows")}>
-                  {shown.map((s) => <SiteCard {...reportProps(s.id)} key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
+                  {shown.map((s) => <SiteCard testSpeed={() => testSpeed(s)} {...reportProps(s.id)} key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
                 </div>
               ) : (
                 <table className="sites-table">
@@ -221,7 +225,7 @@ export default function DashboardPage() {
                     <tr><th scope="col">Website</th><th scope="col">Connection</th><th scope="col">Speed</th><th scope="col">Daily visits</th><th scope="col">Agent</th><th scope="col">Last activity</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
                   </thead>
                   <tbody>
-                    {shown.map((s) => <SiteRow {...reportProps(s.id)} key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
+                    {shown.map((s) => <SiteRow testSpeed={() => testSpeed(s)} {...reportProps(s.id)} key={s.id} site={s} check={live.get(s.id)} v={thumbV[s.id] ?? 0} onRefreshThumb={() => refreshThumb(s.id)} {...stateOf(s)} />)}
                   </tbody>
                 </table>
               )}
@@ -286,8 +290,25 @@ function sessionHref(j: JobSummary, open: string) {
   return j.origin?.kind === "automation" ? runHref(j.origin.taskId, j.siteId) : `${open}&job=${encodeURIComponent(j.id)}`;
 }
 
-function SiteMenu({ site, open, onRefreshThumb }: { site: Site; open: string; onRefreshThumb: () => void }) {
+function SiteMenu({ site, open, onRefreshThumb, testSpeed }: { site: Site; open: string; onRefreshThumb: () => void; testSpeed: () => void }) {
   const shell = useShell();
+  async function remove() {
+    if (!(await confirmAction({ title: `Remove ${site.name}?`, description: <>DORA stops checking <b>{host(site.url)}</b>. Nothing on the website itself changes, and you can add it again any time.</>, confirmLabel: "Remove", destructive: true }))) return;
+    try { await api.deleteWebSite(site.id); toast.success(`${site.name} removed`); shell.refreshSites(); }
+    catch (e) { toast.error((e as Error).message); }
+  }
+  if (site.kind === "web") return (
+    <Menu>
+      <MenuTrigger className="icon-btn" aria-label={`More for ${site.name}`}><Icon.More size={16} /></MenuTrigger>
+      <MenuContent side="bottom" align="end" sideOffset={6}>
+        <MenuItem onSelect={() => window.open(site.url, "_blank", "noopener")}><Lu.ExternalLink size={15} />Open the site</MenuItem>
+        <MenuItem onSelect={testSpeed}><Lu.Gauge size={15} />Test speed</MenuItem>
+        <MenuItem onSelect={onRefreshThumb}><Lu.Image size={15} />Refresh the picture</MenuItem>
+        <MenuSeparator />
+        <MenuItem onSelect={() => void remove()}><Icon.Trash size={15} />Remove from DORA</MenuItem>
+      </MenuContent>
+    </Menu>
+  );
   return (
     <Menu>
       <MenuTrigger className="icon-btn" aria-label={`More for ${site.name}`}><Icon.More size={16} /></MenuTrigger>
@@ -306,10 +327,10 @@ function SiteMenu({ site, open, onRefreshThumb }: { site: Site; open: string; on
   );
 }
 
-type SiteState = { inspect:()=>void; visits?:number; site: Site; check?: Check; list: JobSummary[]; asking?: JobSummary; working: JobSummary[]; paused?: JobSummary; down: boolean; flagged: boolean; v: number; onRefreshThumb: () => void };
+type SiteState = { testSpeed: () => void; inspect:()=>void; visits?:number; site: Site; check?: Check; list: JobSummary[]; asking?: JobSummary; working: JobSummary[]; paused?: JobSummary; down: boolean; flagged: boolean; v: number; onRefreshThumb: () => void };
 
 /** One website as a card: its picture, whether it answers, how fast it is on a phone, and what the agent is doing. */
-function SiteCard({ inspect, site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
+function SiteCard({ testSpeed, inspect, site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
   const shell = useShell();
   const open = `/?site=${encodeURIComponent(site.id)}`;
   const last = list[0];
@@ -323,14 +344,14 @@ function SiteCard({ inspect, site, check, list, asking, working, paused, down, v
           {!check ? <><span className="spin" aria-hidden="true" />Checking</> : down ? <><span className="net-dot" aria-hidden="true" />Can’t reach</> : <><span className="net-dot" aria-hidden="true" />Online{st?.ms ? <span className="num"> · {st.ms} ms</span> : null}</>}
         </span>
       </button>
-      <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm site-card-open", asking && "primary")}>{asking ? "Review" : "Open site"}</a>
+      {site.kind === "web" ? <a href={site.url} target="_blank" rel="noreferrer" className="btn sm site-card-open">Visit site</a> : <a href={asking ? sessionHref(asking, open) : open} className={cx("btn sm site-card-open", asking && "primary")}>{asking ? "Review" : "Open site"}</a>}
       <div className="site-card-body">
         <div className="site-card-head">
           <button onClick={inspect} className="site-card-name">
             <b>{site.name}</b>
-            <small>{host(site.url)}<span aria-hidden="true"> · </span>{last ? <span className="num" title={shell.titleOf(last)}>{ago(last.updatedAt)} ago</span> : "No chats yet"}</small>
+            <small>{host(site.url)}<span aria-hidden="true"> · </span>{last ? <span className="num" title={shell.titleOf(last)}>{ago(last.updatedAt)} ago</span> : site.kind === "web" ? "Not WordPress" : "No chats yet"}</small>
           </button>
-          <SiteMenu site={site} open={open} onRefreshThumb={onRefreshThumb} />
+          <SiteMenu site={site} open={open} onRefreshThumb={onRefreshThumb} testSpeed={testSpeed} />
         </div>
         <SpeedPair check={check} />
         {(asking || working.length > 0 || paused) && <div className="site-card-agent"><AgentCell asking={asking} working={working} paused={paused} /></div>}
@@ -339,7 +360,7 @@ function SiteCard({ inspect, site, check, list, asking, working, paused, down, v
   );
 }
 
-function SiteRow({ inspect, visits, site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
+function SiteRow({ testSpeed, inspect, visits, site, check, list, asking, working, paused, down, v, onRefreshThumb }: SiteState) {
   const shell = useShell();
   const open = `/?site=${encodeURIComponent(site.id)}`;
   const last = list[0];
@@ -362,14 +383,14 @@ function SiteRow({ inspect, visits, site, check, list, asking, working, paused, 
       </td>
       <td data-label="Speed"><Speed check={check} /></td>
       <td data-label="Daily visits"><button className="link" onClick={inspect}>{visits?.toLocaleString()??"View report"}</button></td>
-      <td data-label="Agent"><AgentCell asking={asking} working={working} paused={paused} /></td>
+      <td data-label="Agent">{site.kind === "web" ? <span className="cell-muted">Not WordPress</span> : <AgentCell asking={asking} working={working} paused={paused} />}</td>
       <td data-label="Last activity">
         {last ? <a href={sessionHref(last, open)} className="cell-link" title={shell.titleOf(last)}><span className="num">{ago(last.updatedAt)}</span><small className="cell-sub">{shell.titleOf(last)}</small></a>
-          : <span className="cell-muted">No chats yet</span>}
+          : <span className="cell-muted">{site.kind === "web" ? "–" : "No chats yet"}</span>}
       </td>
       <td className="site-acts">
-        <a href={open} className="btn sm">Open</a>
-        <SiteMenu site={site} open={open} onRefreshThumb={onRefreshThumb} />
+        {site.kind === "web" ? <a href={site.url} target="_blank" rel="noreferrer" className="btn sm">Visit</a> : <a href={open} className="btn sm">Open</a>}
+        <SiteMenu site={site} open={open} onRefreshThumb={onRefreshThumb} testSpeed={testSpeed} />
       </td>
     </tr>
   );
@@ -415,7 +436,7 @@ function SpeedPair({ check }: { check?: Check }) {
             <SpeedRing check={check} device={d} compact />
             <span className="site-speed-text">
               <small>{d === "phone" ? <Lu.Smartphone size={12} /> : <Lu.Monitor size={12} />}{d === "phone" ? "Phone" : "Desktop"}</small>
-              {check ? <b className={cx("speed-tone", speedTone(n))}>{speedWord(n)}</b> : <Skeleton className="cell-skel" />}
+              {check ? <b className={cx("speed-tone", speedTone(n))} title={n == null ? check.speedError : undefined}>{check.testing ? "Testing…" : n == null && check.speedError ? "Test failed" : speedWord(n)}</b> : <Skeleton className="cell-skel" />}
             </span>
           </div>
         );
@@ -426,7 +447,7 @@ function SpeedPair({ check }: { check?: Check }) {
 
 function Speed({ check }: { check?: Check }) {
   if (!check) return <Skeleton className="cell-skel" />;
-  if (check.phone == null && check.desktop == null) return <span className="cell-muted">Not tested</span>;
+  if (check.phone == null && check.desktop == null) return <span className="cell-muted" title={check.speedError}>{check.testing ? "Testing…" : check.speedError ? "Test failed" : "Not tested"}</span>;
   const one = (n: number | null | undefined, d: "Phone" | "Desktop") => (
     <span className={cx("speed", speedTone(n))} title={`${d}: ${speedWord(n)}`}>
       {d === "Phone" ? <Lu.Smartphone size={13} /> : <Lu.Monitor size={13} />}<span className="sr-only">{d}</span>

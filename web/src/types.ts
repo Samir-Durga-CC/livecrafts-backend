@@ -1,5 +1,6 @@
 export interface Hosting { provider: "hostinger"; username: string; domain: string; dir: string }
-export interface Site { sandbox?: boolean; id: string; name: string; url: string; username: string; createdAt: string; hosting?: Hosting | null }
+/** kind "web": a website that is not WordPress (picture, uptime and speed only; the agent cannot edit it). */
+export interface Site { kind?: "web"; sandbox?: boolean; id: string; name: string; url: string; username: string; createdAt: string; hosting?: Hosting | null }
 
 export interface HostingerHealth {
   configured: boolean; connected: boolean; tokenSource: "env" | "saved" | "none";

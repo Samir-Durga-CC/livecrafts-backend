@@ -75,7 +75,9 @@ export function SiteReport({site,jobs,check,back,traffic,update,refresh}:ChartPr
   const [plugins,setPlugins]=useState<PluginHistoryEntry[]>([]);
   const [updates,setUpdates]=useState("Checking…");
   const [note,setNote]=useState("");
+  const web=site.kind==="web"; // not WordPress: no plugins, no workspace
   useEffect(()=>{
+    if(web)return;
     let live=true;
     api.pluginHistory(site.id).then(r=>{if(live)setPlugins(r.history)},()=>{if(live)setNote("Plugin activity unavailable.")});
     api.plugins(site.id).then(r=>{if(live)setUpdates(String(r.plugins.filter(p=>p.update&&!p.self).length))},()=>{if(live)setUpdates("Unavailable")});
@@ -85,11 +87,11 @@ export function SiteReport({site,jobs,check,back,traffic,update,refresh}:ChartPr
   const st=check?.status;
   return <div className="page site-report">
     <button className="link" style={{alignSelf:"start"}} onClick={back}>← All websites</button>
-    <div className="report-heading"><h1 className="page-title">{site.name}</h1><a className="btn primary" href={url}>Open workspace</a></div>
+    <div className="report-heading"><h1 className="page-title">{site.name}</h1>{web?<a className="btn primary" href={site.url} target="_blank" rel="noreferrer">Visit site</a>:<a className="btn primary" href={url}>Open workspace</a>}</div>
     <div className="report-grid"><section><div className="report-heading"><h2>Current health</h2><button className="btn sm" onClick={()=>{refresh();setNote("");setUpdates("Checking…");reload(n=>n+1)}}>Refresh</button></div>
-      {Object.entries({"Connection":!check?"Checking…":st?.ok?"Connected":"Unreachable","Response time":st?.ms?st.ms+" ms":"—","Phone speed":check?.phone!=null?check.phone+"/100":"Not tested","Last speed test":check?.speedAt?ago(check.speedAt):"—","Plugin updates":updates,"WordPress":st?.wp??"—","Last checked":check?ago(new Date(check.at).toISOString()):"—"}).map(([k,v])=><div className="report-fact" key={k}>{k}<b>{v}</b></div>)}
-      <a className="link" href={url+"&tab=health&layout=split"}>Full health report →</a></section>
+      {Object.entries({"Connection":!check?"Checking…":st?.ok?(web?"Online":"Connected"):"Unreachable","Response time":st?.ms?st.ms+" ms":"—","Phone speed":check?.phone!=null?check.phone+"/100":"Not tested",...(web?{"Desktop speed":check?.desktop!=null?check.desktop+"/100":"Not tested"}:{}),"Last speed test":check?.speedAt?ago(check.speedAt):"—",...(web?{}:{"Plugin updates":updates,"WordPress":st?.wp??"—"}),"Last checked":check?ago(new Date(check.at).toISOString()):"—"}).map(([k,v])=><div className="report-fact" key={k}>{k}<b>{v}</b></div>)}
+      {!web&&<a className="link" href={url+"&tab=health&layout=split"}>Full health report →</a>}</section>
       <TrafficChart traffic={traffic} update={update}/></div>
-    {note&&<p>{note}</p>}<Activity full jobs={jobs} plugins={plugins}/>
+    {web&&check?.speedError&&<p role="status">The last speed test failed: {check.speedError}</p>}{note&&<p>{note}</p>}{!web&&<Activity full jobs={jobs} plugins={plugins}/>}
   </div>;
 }

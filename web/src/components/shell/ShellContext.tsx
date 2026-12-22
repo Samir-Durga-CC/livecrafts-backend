@@ -9,7 +9,7 @@ import { isSiteMuted, notify } from "../../notify";
 import { confirmAction, toast } from "../ui";
 
 export type Me = { root: boolean; account: AccountInfo | null } | null;
-export type ShellDialog = "" | "site" | "sites" | "token" | "instructions" | "password" | "jira";
+export type ShellDialog = "" | "site" | "website" | "sites" | "token" | "instructions" | "password" | "jira";
 type Health = { model: string; authRequired: boolean } | null;
 
 /**
@@ -20,6 +20,8 @@ export interface ShellData {
   me: Me;
   health: Health;
   sites: Site[];
+  /** Websites that are not WordPress. Only the Websites page shows them: nothing else can work on them. */
+  webSites: Site[];
   jobs: JobSummary[];
   projects: Project[];
   background: { jobs: JobSummary[]; speedRuns: SpeedRunSummary[] };
@@ -74,6 +76,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me>(null);
   const [health, setHealth] = useState<Health>(null);
   const [sites, setSites] = useState<Site[]>([]);
+  const [webSites, setWebSites] = useState<Site[]>([]);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [background, setBackground] = useState<ShellData["background"]>({ jobs: [], speedRuns: [] });
@@ -102,6 +105,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   }, [on401]);
   const refreshSites = useCallback(() => {
     api.sites().then(setSites).catch(on401);
+    api.webSites().then(setWebSites).catch(() => {}); // not open to client accounts
     api.projects().then(setProjects).catch(() => {});
   }, [on401]);
   const refreshAutopilot = useCallback(() => { api.autopilot().then(setAutopilot).catch(() => setAutopilot(null)); }, []);
@@ -266,13 +270,13 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   }, [jobs]);
 
   const value = useMemo<ShellApi>(() => ({
-    me, health, sites, jobs, projects, background, autopilot, titles, pinned, online, loaded, client,
+    me, health, sites, webSites, jobs, projects, background, autopilot, titles, pinned, online, loaded, client,
     refresh, refreshJobs, refreshSites, setProjects, openDialog: setDialog, dialog,
     openBackground: () => setBackgroundOpen(true), backgroundOpen, closeBackground: () => setBackgroundOpen(false),
     requireSignIn: (reason?: string) => { setToken(""); setSignIn(reason ?? ""); }, signIn,
     togglePin, deleteChat, openChat, slots, setLeftSlot, setRightSlot, focus, setFocus,
     titleOf: (j: JobSummary) => titleOf(j, titles),
-  }), [me, health, sites, jobs, projects, background, autopilot, titles, pinned, online, loaded, client, refresh, refreshJobs, refreshSites, dialog, backgroundOpen, signIn, togglePin, deleteChat, openChat, slots, focus]);
+  }), [me, health, sites, webSites, jobs, projects, background, autopilot, titles, pinned, online, loaded, client, refresh, refreshJobs, refreshSites, dialog, backgroundOpen, signIn, togglePin, deleteChat, openChat, slots, focus]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

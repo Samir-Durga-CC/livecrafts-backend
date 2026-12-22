@@ -84,14 +84,19 @@ import { relayCdp, signInManagedWordPress, requestSandboxSignIn, SANDBOX_PANE_TY
 import { connectSandboxCdp } from "./steel.js";
 import { shellSandboxProvider } from "./shellSandbox/index.js";
 import { createSession as createRealtimeSession, realtimeAvailable, realtimeModel, realtimeVoice } from "./realtime.js";
+import { checkWebSite, webAddress, webSiteStore, type WebCheckDeps, type WebSite } from "./webSites.js";
+import { assertPublic as assertPublicHost } from "./net.js";
 import { defaultSpeedRuns, needsLocalRun, runSummary, runView, sameHost, type SpeedDevice, type SpeedRuns } from "./pagespeed.js";
 
-export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: FileStore, opts: { speed?: SpeedRuns } = {}) {
+export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: FileStore, opts: { speed?: SpeedRuns; web?: WebCheckDeps } = {}) {
   const internalMcpToken = nodeCrypto.randomBytes(24).toString("hex");
   runner.internalMcpToken = internalMcpToken;
   /** What the Section Gallery measured on each site (content box, theme container class, brand). */
   const sectionLayouts = new JsonStore<{ id: string; layout: SiteLayout; at: string }>(path.join(config.dataDir, "section-layouts"));
   const speed = opts.speed ?? defaultSpeedRuns();
+  /** Websites that are not WordPress (webSites.ts): picture, uptime and speed only. */
+  const webSites = webSiteStore();
+  const publicWebSite = (s: WebSite) => ({ kind: "web" as const, id: s.id, name: s.name, url: s.url, username: "", createdAt: s.createdAt, hosting: null });
   const publicSite = (s: Site) => ({ sandbox: !!s.build?.sandboxId?.startsWith("wprw:"), id: s.id, name: s.name, url: s.url, username: s.username, createdAt: s.createdAt, hosting: s.hosting ?? null }); // never expose the password
   let lastHealth: HostingerHealth | null = null;
   const checkHostinger = async () => (lastHealth = await hostinger.health());
@@ -286,7 +291,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       if (url.pathname === "/integrations/hostinger/package") return await receiveMigration(req,res);
       if (url.pathname.startsWith(SITE_ROUTER_PREFIX)) { await handleSiteRouterLookup(req, res, url, sites); return; }
       const wantsHtml = req.method === "GET" && String(req.headers.accept ?? "").includes("text/html");
-      const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design|wpbox|skills)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
+      const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design|wpbox|skills|web-sites)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
       // Who is calling: the chat in the WordPress widget (signed per-person token, only its own site) or the app / admin.
       let caller: Caller = { via: "admin" };
@@ -431,8 +436,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // ---- the Websites dashboard's picture of a site's home page (the live site, as a visitor sees it; one a day)
       const tn = url.pathname.match(/^\/sites\/([\w-]+)\/thumbnail$/);
       if (tn && req.method === "GET") {
-        const ss = sites.get(tn[1]);
+        const web = webSites.get(tn[1]);
+        const ss = sites.get(tn[1]) ?? web;
         if (!ss || !canUseSite(caller, ss.id)) return send(res, 404, { error: "Unknown site" });
+        if (web && !opts.web?.skipHostCheck) {
+          try { await assertPublicHost(new URL(web.url)); } catch (e) { return send(res, 404, { error: (e as Error).message }); }
+        }
         const f = await siteThumbnail(ss.id, ss.url, url.searchParams.get("fresh") === "1");
         if (!f) return send(res, 404, { error: "No picture of this site yet: the server's browser could not open it." });
         res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=3600" });
@@ -639,7 +648,7 @@ window.addEventListener('message',function(e){
       // ---- PageSpeed reports (Google PageSpeed Insights, or Lighthouse on this machine for a local site)
       const ps = url.pathname.match(/^\/sites\/([\w-]+)\/pagespeed(?:\/(speed_[a-f0-9]+)(\/fix)?)?$/);
       if (ps) {
-        const ss = sites.get(ps[1]);
+        const ss = sites.get(ps[1]) ?? webSites.get(ps[1]);
         if (!ss || !canUseSite(caller, ss.id)) return send(res, 404, { error: "Unknown site" });
         if (ps[3]) {
           if (req.method !== "PUT") return send(res, 405, { error: "Use PUT" });
@@ -671,6 +680,26 @@ window.addEventListener('message',function(e){
           if (busy?.status === "running") return send(res, 409, { error: "A report for this page is already running.", run: runSummary(busy) });
           return send(res, 202, runSummary(speed.start(ss.id, page, devices)));
         }
+      }
+      // ---- websites that are not WordPress (staff only: neither route is open to the widget or client accounts)
+      if (route === "GET /web-sites") return send(res, 200, webSites.list().map(publicWebSite));
+      if (route === "POST /web-sites") {
+        const b = await readJson(req);
+        let address: string;
+        try { address = webAddress(String(b.url ?? "")); } catch (e) { return send(res, 400, { error: (e as Error).message }); }
+        if ([...sites.list(), ...webSites.list()].some((x) => sameSite(x.url, address))) return send(res, 409, { error: "This website is already in DORA." });
+        const up = await checkWebSite(address, opts.web);
+        if (!up.ok) return send(res, 400, { error: up.error });
+        const web: WebSite = { id: newId("web"), name: String(b.name ?? "").trim().slice(0, 80) || new URL(address).hostname.replace(/^www\./, ""), url: address, createdAt: new Date().toISOString() };
+        webSites.put(web);
+        speed.start(web.id, web.url, ["mobile", "desktop"]); // the first scores, so the tile is not empty
+        return send(res, 201, publicWebSite(web));
+      }
+      const wb = url.pathname.match(/^\/web-sites\/([\w-]+)$/);
+      if (wb && req.method === "DELETE") {
+        if (!webSites.get(wb[1])) return send(res, 404, { error: "Unknown website" });
+        webSites.delete(wb[1]);
+        return send(res, 200, { ok: true });
       }
       if (route === "GET /sites") return send(res, 200, sites.list().filter((x) => canUseSite(caller, x.id)).map(publicSite));
       if (route === "POST /sites") {
@@ -829,6 +858,8 @@ window.addEventListener('message',function(e){
       }
       m = url.pathname.match(/^\/sites\/([\w-]+)\/status$/);
       if (m && req.method === "GET") { // connection check for the Sites screen
+        const web = webSites.get(m[1]);
+        if (web) return send(res, 200, await checkWebSite(web.url, opts.web));
         const s = sites.get(m[1]);
         if (!s) return send(res, 404, { error: "Unknown site" });
         const t = Date.now();

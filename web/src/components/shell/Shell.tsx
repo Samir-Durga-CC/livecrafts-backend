@@ -10,7 +10,7 @@ import { isRun, type JobSummary } from "../../types";
 import { BackgroundPanel } from "../BackgroundPanel";
 import { InstructionsDialog, PasswordDialog } from "../AccountDialogs";
 import { JiraDialog } from "../JiraDialog";
-import { SiteDialog, TokenDialog } from "../Dialogs";
+import { SiteDialog, WebSiteDialog, TokenDialog } from "../Dialogs";
 import { NotificationBell } from "../NotificationBell";
 import { SignIn } from "../SignIn";
 import { SitesDialog } from "../SitesDialog";
@@ -167,6 +167,11 @@ function ShellDialogs() {
       shell.refreshSites();
       toast.success((s as { reconnected?: boolean }).reconnected ? "Site reconnected" : "Site connected");
       navigate(`/?site=${encodeURIComponent(s.id)}`);
+    }} />;
+    case "website": return <WebSiteDialog onClose={close} onAdded={(s) => {
+      shell.refreshSites();
+      toast.success(`${s.name} added`);
+      navigate("/");
     }} />;
     case "sites": return <SitesDialog sites={shell.sites} currentId="" onClose={close} onChanged={shell.refreshSites}
       onSelect={(id) => { close(); shell.openChat({ siteId: id }); }} onAdd={() => shell.openDialog("site")} />;

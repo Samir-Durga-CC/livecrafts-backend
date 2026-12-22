@@ -629,3 +629,12 @@ when no Chrome/Edge is installed — say so if that happens.
 - Websites: compact tiles (four across, picture + name + "address · last activity"), phone and desktop speed as animated gauges with a word (desktop read from the same speed run, `Check.desktop`), "Open site" on hover (always on touch), agent line only when busy; attention panel shows 3 with "Show more"; list view Speed column shows both. `useTween` clamps progress (first frame went negative).
 - Product name in the web app is now DORA: mark redrawn as SVG from the DORA site's CSS logo (`Mark`, `Wordmark` in `components/shell/Shell.tsx`), title, manifest, favicon `public/icons/dora.svg`, and app copy. "Livecrafts" stays where it names the WordPress plugin, wp-admin settings, headers and the widget. PNG app icons still show the old mark.
 - Web typecheck and build passed; checked against a local stand-in API at 1568 and 375. Not seen: the sign-in page (the stand-in signs in automatically), signed-in staging.
+
+## 2026-12-22 - Add any website (branch `feat/add-any-website` from `staging` 62dab72)
+- Websites › Add a website › "Add any website": a site that is not WordPress (first one: vuzone.ai, static HTML) by address only.
+  Picture, uptime, phone and desktop speed (first test starts by itself), short report, "Test speed" and "Remove from DORA".
+- `src/webSites.ts` + `GET/POST /web-sites`, `DELETE /web-sites/:id` (staff only). Kept in `data/web-sites`, NOT in `sites`: the agent,
+  Automation and site pickers never see them. `/sites/:id/{status,thumbnail,pagespeed}` answer for both. Private addresses refused.
+- Web: `shell.webSites`, `Site.kind === "web"`; `siteChecks.ts` now follows a running speed test and says when one failed.
+- Verified: `test/web-sites.ts` (7, in `npm test`), typechecks, build, local preview with the real vuzone.ai at 1366 and 375.
+  Not seen: real speed scores (the preview has no PageSpeed key), signed-in staging.
