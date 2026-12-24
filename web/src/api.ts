@@ -42,7 +42,7 @@ export interface BrowserTicket { ticket: string; expiresIn: number; control: boo
 
 export interface TermItem { id: number; name: string; count: number }
 export interface MediaItem { id: number; url: string; full: string; alt: string; title: string }
-export interface SendArgs { prompt: string; fileIds: string[]; /** The project a new session starts in. */ projectId?: string; pageUrl?: string; selectedTarget?: string; approvalMode?: ApprovalMode; model?: string; extraContext?: string; kind?: "new" | "note" | "edit"; /** The person spoke this request: the backend runs it as a voice job. */ voice?: boolean; /** false = the assistant is not offered the layout picker in this conversation. */ layoutPicker?: boolean }
+export interface SendArgs { prompt: string; fileIds: string[]; /** The project a new session starts in. */ projectId?: string; pageUrl?: string; selectedTarget?: string; approvalMode?: ApprovalMode; model?: string; extraContext?: string; kind?: "new" | "note" | "edit"; /** The person spoke this request: the backend runs it as a voice job. */ voice?: boolean; /** false = the assistant is not offered the layout picker in this conversation. */ layoutPicker?: boolean; /** "workspace" = start a central agent conversation (no siteId). */ scope?: "workspace" }
 
 export interface PluginRelease { ok: boolean; version: string; channel: string; lastUpdated: string; requires: string; requiresPhp: string; fileName: string }
 

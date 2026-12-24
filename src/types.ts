@@ -101,6 +101,15 @@ export interface Job {
    * person typing: the app shows it on the run's page instead of in Chat history.
    */
   origin?: JobOrigin;
+  /**
+   * "workspace" = the central agent (src/centralAgent.ts): one conversation over every website, no siteId. It never edits a
+   * site; it reads (websites, sessions, Automation, tickets) and hands work to site sessions it starts (`parentJobId` on them).
+   */
+  scope?: "workspace";
+  /** The central agent session that started this site session for the person. */
+  parentJobId?: string;
+  /** Queued behind another session busy on the same site; starts when that one settles (one writer per site). */
+  waitingFor?: string;
   /** The Livecrafts account that sent the latest request (its usage, limits and instructions apply). */
   accountId?: string;
   accountName?: string;

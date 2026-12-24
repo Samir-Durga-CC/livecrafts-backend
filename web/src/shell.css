@@ -243,7 +243,6 @@
 }
 @container (max-width: 640px) {
   .dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .site-cards { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* needs your attention: the one loud thing on the page, and only when there is something */
@@ -270,12 +269,12 @@
 .att-more:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 /* a site as a card: its picture, then the facts */
-.site-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+
 .site-card { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
 .site-card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / .06)); }
 .site-card.ask { border-color: var(--warning-line); }
 .site-card.down { border-color: var(--danger-line); }
-.site-card-pic { position: relative; display: block; border-bottom: 1px solid var(--line); }
+
 .site-thumb { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; background: var(--inset); }
 .site-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
 .site-thumb.down img { filter: grayscale(1); opacity: .55; }
@@ -286,38 +285,8 @@
 .site-thumb-ph small { font-size: 11.5px; color: var(--fg-4); }
 .site-thumb.small { flex: none; width: 56px; height: 36px; aspect-ratio: auto; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .site-thumb.small .site-thumb-ph { gap: 0; }
-.site-chip {
-  position: absolute; left: 10px; top: 10px; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: 0 0 0 1px var(--line); font-size: 11.5px; font-weight: 500; color: var(--fg);
-  backdrop-filter: blur(6px);
-}
-.site-chip .num { color: var(--fg-3); font-weight: 400; }
-.site-chip.bad { color: var(--danger); }
-.site-chip.bad .net-dot { background: var(--danger); }
-.site-chip.wait { color: var(--fg-3); }
-.site-chip .spin { width: 10px; height: 10px; border-width: 1.5px; }
-.site-card-body { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 12px; }
-.site-card-head { display: flex; align-items: flex-start; gap: 8px; }
-.site-card-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; color: var(--fg); text-decoration: none; }
-.site-card-name b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.site-card-name small { font-size: 11.5px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.site-card-name:hover b { text-decoration: underline; text-underline-offset: 2px; }
-.site-card-name:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--r-xs); }
-.site-card-head .icon-btn { margin: -4px -6px 0 0; }
-.site-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; }
-.site-facts > div { min-width: 0; }
-.site-facts dt { font-size: 11.5px; color: var(--fg-4); }
-.site-facts dd { margin: 2px 0 0; min-height: 22px; display: flex; align-items: center; font-size: 13px; color: var(--fg-2); }
-.site-card-agent { min-height: 20px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; }
-.site-card-agent .agent-bar { width: 100%; }
+
 .agent-idle > svg { color: var(--fg-4); }
-.site-card-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; }
-.site-card-foot .cell-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-3); }
-.site-card-foot .cell-link > svg { flex: none; color: var(--fg-4); }
-.site-card-last { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.site-card-last::before { content: "· "; }
-.site-card-foot .cell-muted { flex: 1; font-size: 12px; }
-.site-card-foot .btn { flex: none; text-decoration: none; }
 
 /* the sites */
 .sites { display: flex; flex-direction: column; gap: 10px; }

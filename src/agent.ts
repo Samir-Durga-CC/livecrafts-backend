@@ -76,11 +76,34 @@ export interface JobContext {
   wpAdmin?: boolean;
   /** Who asked, for the site's audit log of the browser's sign-in. */
   actorName?: string;
+  /**
+   * A central agent session (src/centralAgent.ts): these tools and instructions replace the site's. It reads and
+   * delegates only; starting or messaging a site session asks first unless the approval mode is Auto-approve.
+   */
+  central?: { tools: Record<string, any>; instructions: string };
 }
 export type AgentFactory = (site: Site, job?: JobContext) => AgentBundle;
 
 export function resolveModel(id: string): LanguageModel {
   return resolveSpec(id);
+}
+
+/** The central agent's tools that hand work to a site session: they ask the person first unless the mode is Auto-approve. */
+export const CENTRAL_DELEGATE_TOOLS = ["start_site_threads", "message_thread"] as const;
+
+/**
+ * The model the central agent runs on. It calls its own tools in this process, so an engine model (OpenCode, Claude
+ * Code in a website's sandbox) becomes the plain model it names; the site sessions it starts keep the person's choice.
+ */
+export function centralModelFor(spec: string, fallback: string): string {
+  const s = spec.trim();
+  if (s.startsWith("opencode:")) {
+    const rest = s.slice("opencode:".length);
+    const i = rest.indexOf("/");
+    return i > 0 ? `${rest.slice(0, i)}:${rest.slice(i + 1)}` : fallback;
+  }
+  if (s.startsWith("claudecode:")) return fallback && !/^(opencode|claudecode):/.test(fallback) ? fallback : `claudecli:${s.slice("claudecode:".length) || "sonnet"}`;
+  return s || fallback;
 }
 
 export interface Capabilities { files: boolean; themeWrites: boolean; fullAccess?: boolean; allowCli?: boolean; browser: boolean; hostinger: boolean; skills: string; mode?: ApprovalMode; wpAdmin?: boolean; persona?: Persona | null; account?: JobContext["account"]; project?: JobContext["project"]; jira?: { projectKey: string; site: string }; siteContext?: string; pageUrl?: string; houseStyle?: string; build?: string }
@@ -350,6 +373,7 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
   const skills = opts.skills !== undefined ? opts.skills : new Skills();
   const styles = opts.houseStyles !== undefined ? opts.houseStyles : defaultHouseStyles;
   return (site: Site, job?: JobContext): AgentBundle => {
+    if (job?.central) return centralAgent(site, job, opts);
     const hasSite = !!(site.id && site.url);
     const bridge = bridgeFor(site, job?.actorToken);
     const web = bridge instanceof WebBridge ? bridge : null; // an HTML website: its files as drafts, no WordPress
@@ -463,4 +487,23 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
 
     return { agent: agent as unknown as AgentLike, bridge, siteFiles, model: opts.model ? "test-model" : modelId };
   };
+}
+
+/** The central agent (src/centralAgent.ts): one conversation over every website, its own tools only, no site tools. */
+function centralAgent(site: Site, job: JobContext, opts: BuildOptions): AgentBundle {
+  const mode: ApprovalMode = job.approval?.mode ?? "auto";
+  const delegate = mode === "auto" ? "approved" : "user-approval";
+  const approval: Record<string, any> = {};
+  for (const name of CENTRAL_DELEGATE_TOOLS) approval[name] = delegate;
+  const modelId = job.model || secrets.defaultModel();
+  const agent = new ToolLoopAgent({
+    model: opts.model ?? resolveModel(modelId),
+    instructions: job.central!.instructions,
+    tools: job.central!.tools,
+    toolApproval: approval,
+    providerOptions: { openai: { store: false, promptCacheKey: "lc-central" } },
+    stopWhen: [({ steps }: { steps: unknown[] }) => steps.length >= config.maxSteps, () => !!job.shouldStop?.()],
+    maxRetries: 2,
+  } as any);
+  return { agent: agent as unknown as AgentLike, bridge: bridgeFor(site, job.actorToken), model: opts.model ? "test-model" : modelId };
 }

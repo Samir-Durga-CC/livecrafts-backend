@@ -44,6 +44,37 @@ const model = mockModel(async ({ prompt }: any) => {
   const out = lastTool?.output?.value ?? lastTool?.output;
   const wanted = user.match(/\bto\s+["“]?(.+?)["”]?\s*$/i)?.[1];
 
+  // DORA, the central agent (one conversation over every website): answers from its read tools, hands work out with
+  // start_site_threads. Say "what needs me", "automation", "tickets", or an instruction like "update the footer to 2027 on every site".
+  if (prompt.some((m: any) => m.role === "system" && String(m.content).includes("DORA's central agent"))) {
+    await sleep(600);
+    const res = (name: string) => { const t = prompt.slice(after).filter((m: any) => m.role === "tool").flatMap((m: any) => m.content).find((c: any) => c.toolName === name); return t?.output?.value ?? t?.output; };
+    if (/footer|banner|every site|all sites|update|change|add /i.test(user) && !/\?\s*$/.test(user.trim())) {
+      const r = res("start_site_threads");
+      if (!r) return call("start_site_threads", { reason: "Your request, on each website", threads: ["Aero (preview)", "Northwind (preview)", "Old shop (offline preview)"]
+        .filter((w) => !new RegExp(`except\\s+${w.split(" ")[0]}`, "i").test(user)).map((website) => ({ website, instruction: user.replace(/\s*(on|to|for)\s+(every|all)\s+(site|website)s?.*$/i, "").trim() })) });
+      if (r.ok === false) return say(`Nothing started: ${r.error}`);
+      const by = (st: string) => (r.threads ?? []).filter((t: any) => t.state === st).map((t: any) => t.website);
+      return say([by("started").length ? `Started on ${by("started").join(" and ")}.` : "", by("queued").length ? `${by("queued").join(", ")} is queued behind a session already working there.` : "",
+        by("skipped").length ? `Skipped ${by("skipped").join(", ")}: it does not answer.` : "", "Review each website's changes in its own thread."].filter(Boolean).join(" "));
+    }
+    if (/automation|routine/i.test(user)) { const r = res("automation_status"); return r ? say(r.count ? r.routines.map((x: any) => `- **${x.routine}**: ${x.schedule}, next ${x.next_run}`).join("\n") : "No Automation routine is set up yet. Add one on the Automation page.") : call("automation_status", {}); }
+    if (/ticket|support|jira/i.test(user)) { const r = res("tickets"); return r ? say(r.total ? r.tickets.map((t: any) => `- **${t.key}** ${t.title} (${t.status})`).join("\n") : "No open tickets: Support, escalations and Jira are clear.") : call("tickets", {}); }
+    const r = res("list_websites");
+    if (!r) return call("list_websites", { include_connection: true });
+    const down = r.websites.filter((w: any) => /does not answer/.test(w.connection));
+    const busy = r.websites.filter((w: any) => w.sessions.working);
+    return say(`You have **${r.count} websites**.${down.length ? ` **${down.map((w: any) => w.name).join(", ")}** does not answer right now.` : " All of them answer."}${busy.length ? ` Work is running on ${busy.map((w: any) => w.name).join(", ")}.` : " Nothing is running."}\n\nTell me what to change and on which websites, and I start a thread on each.`);
+  }
+  // A thread the central agent handed out: a few steps a couple of seconds apart (to watch the card), then one change.
+  if (/Handed to you by DORA's central agent/.test(user)) {
+    const HS = ["Find the part to change", "Make the change as a draft", "Check the page"];
+    const hstep = (k: number) => call("update_plan", { intro: "Your request on this website", items: HS.map((content, i) => ({ content, status: i < k ? "completed" : i === k ? "in_progress" : "pending" })) });
+    if (plans < 2) { await sleep(2500); return hstep(plans); }
+    if (!ran.includes("make_change")) return call("make_change", { kind: "acf.field", target: "field_hero_title", value: "Welcome · 2027", reason: "The change DORA handed over (preview)" });
+    if (plans === 2) { await sleep(1500); return hstep(2); }
+    return say("Done: the change is a **draft** on this website. Press **Deploy** when you are happy with it.");
+  }
   // An Automation routine run (its prompt carries the routine checklist): three steps a few seconds apart, a read,
   // one change that waits for approval (routines on "ask"), then a report - enough to see the run page live.
   if (/AMC ROUTINE CHECKLIST/.test(user)) {

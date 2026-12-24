@@ -403,7 +403,9 @@ export class Board {
           approvalMode: t.approvalMode, model: t.model, layoutPicker: false,
           account: acc ? { id: acc.id, name: acc.name } : undefined,
           origin: originOf(t),
-          ...(t.pipeline ? { pipeline: t.pipeline } : {}),
+          // the busy-site rule: an AI-session run waits its turn behind a chat busy on the site; a fixed-step routine
+          // (pipeline) checks for itself and skips the site instead
+          ...(t.pipeline ? { pipeline: t.pipeline } : { waitIfBusy: true }),
         });
         r.jobId = job.id;
       }

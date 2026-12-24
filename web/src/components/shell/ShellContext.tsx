@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, api, getToken, setToken } from "../../api";
-import type { AccountInfo, AutopilotState, JobSummary, Project, Site } from "../../types";
+import { isCentral, type AccountInfo, type AutopilotState, type JobSummary, type Project, type Site } from "../../types";
 import type { SpeedRunSummary } from "../../speed";
 import { prefs, titleOf } from "../../util";
 import { navigate, runHref } from "../../router";
@@ -62,7 +62,25 @@ export interface ShellApi extends ShellData {
   focus: boolean;
   setFocus: (on: boolean) => void;
   titleOf: (j: JobSummary) => string;
+  /**
+   * The central agent's drawer (DORA over every website, components/CentralAgent.tsx). `prompt` is sent as soon as it
+   * opens (the Websites agent bar); `jobId` opens that conversation; `fresh` starts a new one.
+   */
+  central: CentralRequest | null;
+  openCentral: (to?: { prompt?: string; jobId?: string; fresh?: boolean }) => void;
+  closeCentral: () => void;
+  /**
+   * One website's chats in a panel beside the page (components/SitePanel.tsx): the chat that needs the person, else
+   * the running one, else today's latest, else a new one. `prompt` is sent there. Only one side panel is open at a
+   * time: opening this closes DORA's drawer and the other way round.
+   */
+  sitePanel: SitePanelRequest | null;
+  openSitePanel: (to: { siteId: string; prompt?: string; jobId?: string; fresh?: boolean }) => void;
+  closeSitePanel: () => void;
 }
+export interface CentralRequest { prompt?: string; jobId?: string; fresh?: boolean; n: number }
+/** One website's side panel (components/SitePanel.tsx): its chats without leaving the page. */
+export interface SitePanelRequest { siteId: string; prompt?: string; jobId?: string; fresh?: boolean; n: number }
 
 const Ctx = createContext<ShellApi | null>(null);
 
@@ -90,6 +108,13 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [dialog, setDialog] = useState<ShellDialog>("");
   const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const [central, setCentral] = useState<CentralRequest | null>(null);
+  const [sitePanel, setSitePanel] = useState<SitePanelRequest | null>(null);
+  const panelN = useRef(0);
+  const openCentral = useCallback((to: { prompt?: string; jobId?: string; fresh?: boolean } = {}) => { setSitePanel(null); setCentral(() => ({ ...to, n: ++panelN.current })); }, []);
+  const closeCentral = useCallback(() => setCentral(null), []);
+  const openSitePanel = useCallback((to: { siteId: string; prompt?: string; jobId?: string; fresh?: boolean }) => { setCentral(null); setSitePanel(() => ({ ...to, n: ++panelN.current })); }, []);
+  const closeSitePanel = useCallback(() => setSitePanel(null), []);
   const [signIn, setSignIn] = useState<string | null>(null);
   const [leftSlot, setLeftSlot] = useState<HTMLElement | null>(null);
   const [rightSlot, setRightSlot] = useState<HTMLElement | null>(null);
@@ -161,6 +186,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       if (!was && j.status !== "completed" && j.status !== "failed" && j.status !== "waiting_approval") continue;
       const looking = j.id === openJobId && !document.hidden && document.hasFocus();
       if (looking) continue;
+      // DORA's own conversation lives in its drawer; the threads it starts notify for themselves.
+      if (isCentral(j)) continue;
       const name = titleOf(j, titles);
       const url = j.siteId ? `/?site=${encodeURIComponent(j.siteId)}&job=${encodeURIComponent(j.id)}` : `/?job=${encodeURIComponent(j.id)}`;
       // an Automation run says which website and which routine, and opens its run page
@@ -279,7 +306,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
     requireSignIn: (reason?: string) => { setToken(""); setSignIn(reason ?? ""); }, signIn,
     togglePin, deleteChat, openChat, slots, setLeftSlot, setRightSlot, focus, setFocus,
     titleOf: (j: JobSummary) => titleOf(j, titles),
-  }), [me, health, sites, webSites, jobs, projects, background, autopilot, titles, pinned, online, loaded, client, refresh, refreshJobs, refreshSites, dialog, backgroundOpen, signIn, togglePin, deleteChat, openChat, slots, focus]);
+    central, openCentral, closeCentral, sitePanel, openSitePanel, closeSitePanel,
+  }), [me, health, sites, webSites, jobs, projects, background, autopilot, titles, pinned, online, loaded, client, refresh, refreshJobs, refreshSites, dialog, backgroundOpen, signIn, togglePin, deleteChat, openChat, slots, focus, central, openCentral, closeCentral, sitePanel, openSitePanel, closeSitePanel]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

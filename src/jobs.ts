@@ -5,7 +5,7 @@ import type { ModelMessage } from "ai";
 import { config } from "./config.js";
 import { JsonStore, newId } from "./store.js";
 import { files } from "./files.js";
-import type { AgentFactory, JobContext } from "./agent.js";
+import { centralModelFor, type AgentFactory, type JobContext } from "./agent.js";
 import { systemPrompt } from "./agent.js";
 import { claudeCliStatus, runClaudeNativeMcp } from "./claudeCli.js";
 import { connector } from "./connector.js";
@@ -64,6 +64,14 @@ export interface RequestOptions {
   wpAdmin?: boolean;
   /** Run fixed steps in code instead of the AI (an Automation routine, src/pipeline.ts). */
   pipeline?: Job["pipeline"];
+  /** "workspace" = a central agent session (no website; see Job.scope). */
+  scope?: Job["scope"];
+  /** The central agent session that starts this one (see Job.parentJobId). */
+  parentJobId?: string;
+  /** Start only once this session (busy on the same site) settles: one writer per site. */
+  after?: string;
+  /** Wait behind the session busy on the site, if any (the busy-site rule, see busyOn). */
+  waitIfBusy?: boolean;
 }
 const cleanMode = (m: unknown): ApprovalMode | undefined => (APPROVAL_MODES.includes(m as ApprovalMode) ? (m as ApprovalMode) : undefined);
 
@@ -92,6 +100,11 @@ export class JobRunner {
   /** Set by server.ts once listening so Claude CLI can attach directly via StreamableHTTP MCP. */
   public localServerUrl = "";
   public internalMcpToken = "";
+  /**
+   * The central agent's tools and its picture of the workspace (src/centralAgent.ts), set by server.ts. Kept out of
+   * this file so the runner does not depend on the board and Automation (they depend on it). Unset = no central agent.
+   */
+  public central?: (job: Job, signal: AbortSignal) => Promise<{ tools: Record<string, any>; brief: string }>;
   /** How an OpenCode server is started for an "opencode:" chat (default: the `opencode` binary; tests pass a fake). */
   public openCodeHost?: StartOpenCodeHost;
   private queuedPrompts = new Map<string, Array<{ id: string; prompt: string; context?: string; fileIds: string[]; opts: RequestOptions }>>();
@@ -187,13 +200,53 @@ export class JobRunner {
       layoutPicker: opts.layoutPicker === false ? false : undefined,
       actorToken: opts.actor?.token, actor: opts.actor ? { name: opts.actor.name, login: opts.actor.login } : undefined,
       accountId: opts.account?.id, accountName: opts.account?.name, projectId: opts.projectId || undefined, wpAdmin: opts.wpAdmin || undefined,
-      origin: opts.origin, title: opts.origin?.title, ...(opts.pipeline ? { pipeline: opts.pipeline } : {}) };
+      origin: opts.origin, title: opts.origin?.title, ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
+      ...(opts.scope === "workspace" && !siteId ? { scope: "workspace" as const } : {}), ...(opts.parentJobId ? { parentJobId: opts.parentJobId } : {}) };
     job.title = this.deriveTitle(job);
+    const blocker = opts.after ? this.jobs.get(opts.after) : opts.waitIfBusy && siteId ? this.busyOn(siteId) : undefined;
+    const waits = !!blocker && blocker.siteId === siteId && (blocker.status === "running" || blocker.status === "queued");
+    if (waits) job.waitingFor = blocker!.id;
     this.jobs.put(job);
     this.emit(job, "user", { text: prompt, fileIds, requestId: 1, approvalMode: job.approvalMode });
-    this.emit(job, "status", { status: "queued" });
-    this.kick(job.id);
+    this.emit(job, "status", { status: "queued", ...(waits ? { waitingFor: blocker!.id, note: `Waiting for "${blocker!.title ?? "another session"}" to finish on this website.` } : {}) });
+    if (waits) this.startWhenSettled(job.id, blocker!.id); else this.kick(job.id);
     return job;
+  }
+
+  /**
+   * The busy-site rule ("people first"): a person's own chat starts at once; work that waits its turn (DORA's
+   * hand-overs, "Ask" routines: `waitIfBusy` / `after`) queues behind the newest session that is running or queued
+   * on the site, so several waiting sessions form a line. A session only waiting for an approval blocks nothing.
+   * Fixed-step routines skip a busy site instead (pipeline.ts).
+   */
+  busyOn(siteId: string, except?: string): Job | undefined {
+    return this.list().find((j) => j.siteId === siteId && j.id !== except && (j.status === "running" || j.status === "queued"));
+  }
+
+  /**
+   * A session queued behind another starts when that one settles (finished, failed, paused, or waiting for an
+   * approval). If someone started other work on the site meanwhile (a person's chat), it waits for that too; sessions
+   * that are themselves waiting never block it, so a line cannot lock up. Stopped or deleted meanwhile = it never
+   * starts. After a restart recover() marks it interrupted like any other queued session (Resume starts it).
+   */
+  private startWhenSettled(jobId: string, blockerId: string) {
+    const go = () => {
+      const cur = this.jobs.get(jobId);
+      if (!cur || cur.status !== "queued" || cur.waitingFor !== blockerId) return;
+      const next = this.list().find((j) => j.siteId === cur.siteId && j.id !== cur.id && !j.waitingFor && (j.status === "running" || j.status === "queued"));
+      if (next) {
+        cur.waitingFor = next.id;
+        this.jobs.put(cur);
+        this.emit(cur, "status", { status: "queued", waitingFor: next.id, note: `Waiting for "${next.title ?? "another session"}" to finish on this website.` });
+        this.startWhenSettled(cur.id, next.id);
+        return;
+      }
+      cur.waitingFor = undefined;
+      this.jobs.put(cur);
+      this.emit(cur, "bg_log", { level: "info", message: "The other session on this website settled: starting now." });
+      this.kick(jobId);
+    };
+    try { void this.waitUntilSettled(blockerId).then(go, go); } catch { go(); }
   }
 
   /** Follow-up message in the same conversation (the model keeps the earlier context). Only when the job is idle. */
@@ -575,7 +628,9 @@ export class JobRunner {
     if (job.status === "waiting_approval" && !job.pending.some((p) => p.live)) { this.setStatus(job, "paused", { note: "Stopped while waiting for approval." }); return job; }
     const c = this.control.get(jobId);
     if (!c) {
-      if (job.status === "queued") { this.stopRequested.add(jobId); this.again.delete(jobId); if (!this.active.has(jobId)) this.setStatus(job, "paused"); return job; }
+      // Not picked up yet (or waiting behind another session on the site): pause it now. Only a run that is about to
+      // start is told to stop as it starts - a flag left behind would pause the next run the person asks for.
+      if (job.status === "queued") { this.again.delete(jobId); if (this.active.has(jobId)) this.stopRequested.add(jobId); else { job.waitingFor = undefined; this.setStatus(job, "paused"); } return job; }
       if (job.status === "running") { this.setStatus(job, "paused", { note: "Stopped." }); return job; }
       throw new Error(`Job is ${job.status}; there is nothing to stop.`);
     }
@@ -981,11 +1036,19 @@ export class JobRunner {
     });
   }
 
+  /** The central agent's tools, instructions and the model it runs on (see `central`). */
+  private async centralKit(job: Job, signal: AbortSignal) {
+    if (!this.central) throw new Error("The central agent is not set up on this server.");
+    const kit = await this.central(job, signal);
+    return { tools: kit.tools, instructions: kit.brief, model: centralModelFor(job.model || secrets.defaultModel(), secrets.defaultModel()) };
+  }
+
   private async run(jobId: string) {
     const job = this.mustGet(jobId);
     this.live.set(jobId, job);
     // A "New website" chat gets a WordPress of its own in the sandbox, when sandboxes are set up here (src/wpbox/).
-    if (!job.siteId && !this.openCodeHost && newWebsiteInSandbox(job.model || secrets.defaultModel())) {
+    const central = job.scope === "workspace";
+    if (!job.siteId && !central && !this.openCodeHost && newWebsiteInSandbox(job.model || secrets.defaultModel())) {
       // Start with a placeholder until the agent names the site. With Claude Code the agent makes it itself (create_website) when the request
       // needs one: the site is only reserved here, and its box comes up without WordPress.
       const agentMakesIt = !!claudeCodeModelFor(job.model || secrets.defaultModel());
@@ -995,7 +1058,7 @@ export class JobRunner {
     }
     const storedSite = job.siteId ? findSite(this.sites, job.siteId) : undefined;
     if (job.siteId && !storedSite) { job.error = "Site was deleted."; this.setStatus(job, "failed", { error: job.error }); return; }
-    const site: Site = storedSite ?? { id: "", name: "New website", url: "", username: "", appPassword: "", createdAt: job.createdAt };
+    const site: Site = storedSite ?? { id: "", name: central ? "All websites" : "New website", url: "", username: "", appPassword: "", createdAt: job.createdAt };
 
     const ctl = { abort: new AbortController(), stop: this.stopRequested.delete(jobId), toolsRunning: 0 };
     this.control.set(jobId, ctl);
@@ -1008,13 +1071,13 @@ export class JobRunner {
     let mcpBundle: McpToolBundle | null = null;
     job.runStartedAt = new Date().toISOString();
     this.setStatus(job, "running");
-    this.emit(job, "bg_log", { level: "info", message: storedSite ? `Session started on ${site.name}` : "Session started (new website / no site)" });
+    this.emit(job, "bg_log", { level: "info", message: storedSite ? `Session started on ${site.name}` : central ? "Central agent started (all websites)" : "Session started (new website / no site)" });
     try {
       const mode = job.approvalMode ?? (secrets.fullAccess() ? "auto" : "every");
       // Register WordPress before constructing the bridge, tools and site context.
       const project = job.siteId ? projects.get(job.projectId ?? defaultProjectId(job.siteId)) : undefined;
       const selected = job.model || project?.model || (job.voice && config.voiceModel) || secrets.defaultModel();
-      if (selected.startsWith("codexcli:")) {
+      if (selected.startsWith("codexcli:") && !central) {
         const onLog = (level: "info" | "warn" | "error", message: string) => this.emit(job, "bg_log", { level, message });
         const wordpress = sandboxWordPressFor(site, this.sites, onLog,
           (url) => this.emit(job, "site_ready", { siteId: site.id, url }));
@@ -1034,7 +1097,9 @@ export class JobRunner {
       const jiraWho = job.accountId ?? (job.actor ? "" : "_root");
       const jiraConn = project?.jira?.projectKey && jiraWho ? secrets.jira(jiraWho) : null;
       const abortSignal = AbortSignal.any([AbortSignal.timeout(config.jobTimeoutMs), ctl.abort.signal]);
-      mcpBundle = await connectEnabledMcpTools({ ...(storedSite ? { site } : {}), abortSignal }).catch(() => null);
+      // The central agent only reads and delegates: its own tools, never the person's extra MCP servers.
+      const centralKit = central ? await this.centralKit(job, abortSignal) : undefined;
+      mcpBundle = central ? null : await connectEnabledMcpTools({ ...(storedSite ? { site } : {}), abortSignal }).catch(() => null);
       if (mcpBundle?.connected.length) {
         this.emit(job, "bg_log", {
           level: "info",
@@ -1053,11 +1118,12 @@ export class JobRunner {
         account: acc ? { name: acc.name, role: acc.role, instructions: acc.instructions } : undefined,
         project: project ? { id: project.id, name: project.name, instructions: project.instructions } : undefined,
         approval: { mode, planApproved: mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1) },
-        model: job.model || project?.model,
+        model: centralKit ? centralKit.model : job.model || project?.model,
+        central: centralKit ? { tools: centralKit.tools, instructions: centralKit.instructions } : undefined,
         actorToken: job.actorToken,
         pageUrl: job.pageUrl,
         ref: `${job.id}#${job.requestSeq ?? 1}`,
-        siteContext: (site.build?.pending ? "" : await siteContext(bridgeFor(site, job.actorToken), job.pageUrl, cache, site.id)) + this.othersNote(job),
+        siteContext: central || site.build?.pending ? "" : await siteContext(bridgeFor(site, job.actorToken), job.pageUrl, cache, site.id) + this.othersNote(job),
         voice: job.voice,
         cache,
         shouldStop: () => ctl.stop,
@@ -1073,6 +1139,7 @@ export class JobRunner {
       // A site whose WordPress lives in the sandbox always runs as the sandbox coding agent (wpbox/sandboxSite.ts).
       const requestedModel = chatModelFor(site, ctx.model || persona?.model || (job.voice && config.voiceModel) || secrets.defaultModel());
       const canNativeMcp =
+        !central &&
         requestedModel.startsWith("claudecli:") &&
         !!this.localServerUrl &&
         !connector.connected() &&
@@ -1137,7 +1204,7 @@ export class JobRunner {
       // Claude Code in the site's sandbox ("claudecode:<model>", src/claudecode/) takes the same road: same prompt, same
       // tools through our MCP endpoint, same browser - only the agent differs.
       const claudeCode = requestedModel.startsWith("claudecode:");
-      if (requestedModel.startsWith("opencode:") || claudeCode) {
+      if (!central && (requestedModel.startsWith("opencode:") || claudeCode)) {
         const isOwner = !acc?.role || acc.role === "owner";
         const effFull = config.fullAccess || secrets.fullAccess();
         const sys = systemPrompt(site, {
@@ -1433,6 +1500,9 @@ function failReason(v: any): string {
 
 function uiSummary(tool: string | undefined, v: any): Record<string, unknown> | undefined {
   if (!v || typeof v !== "object" || v.ok === false) return undefined;
+  // The central agent's hand-overs: the chat's live card of threads reads these.
+  if (tool === "start_site_threads") return { threads: v.threads, approvalMode: v.approval_mode };
+  if (tool === "message_thread") return { threadId: v.thread_id, website: v.website, title: v.title, state: v.state };
   if (tool === "show_in_workspace") return { view: v.view, layout: v.layout, url: v.url, device: v.device, compare: v.compare, reload: v.reload };
   if (tool === "screenshot_page" && v.screenshotId) return { screenshotId: v.screenshotId, device: v.device, target: v.target };
   if (tool === "create_blog_post") {

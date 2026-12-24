@@ -75,6 +75,8 @@ export interface DiffData { label: string; language: string; before: string; aft
 export interface JobOrigin { kind: "automation" | "board"; taskId: string; taskKey: string; routineId?: string; title: string }
 /** An Automation run session: it lives on its run's page, not in Chat history. */
 export const isRun = (j: { origin?: JobOrigin | null }) => j.origin?.kind === "automation";
+/** A central agent conversation (one over every website, no siteId): it lives in the DORA drawer, not in Chat history. */
+export const isCentral = (j: { scope?: string | null }) => j.scope === "workspace";
 
 export interface JobSummary {
   /** Set when the task board started it (see JobOrigin). */
@@ -91,6 +93,12 @@ export interface JobSummary {
   /** What a busy session is doing this moment, and on what (a plugin, a page…). */
   activity?: { tool: string; detail?: string; since: string } | null;
   usage?: { input: number; output: number; calls: number } | null;
+  /** "workspace" = the central agent (see isCentral). */
+  scope?: "workspace" | null;
+  /** The central agent conversation that handed this session its work. */
+  parentJobId?: string | null;
+  /** Queued behind another session busy on the same website. */
+  waitingFor?: string | null;
 }
 
 export interface JobEvent { seq: number; ts: string; type: string; data: Record<string, any> }

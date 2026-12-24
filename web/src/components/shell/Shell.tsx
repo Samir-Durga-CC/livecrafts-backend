@@ -6,7 +6,9 @@ import { api, setToken } from "../../api";
 import { Icon, Lu } from "../../icons";
 import { markRead, registerServiceWorker } from "../../notify";
 import { navigate, catchLinks, runHref, type Route, type RouteKey } from "../../router";
-import { isRun, type JobSummary } from "../../types";
+import { isCentral, isRun, type JobSummary } from "../../types";
+import { CentralDrawer } from "../CentralAgent";
+import { SitePanel } from "../SitePanel";
 import { BackgroundPanel } from "../BackgroundPanel";
 import { InstructionsDialog, PasswordDialog } from "../AccountDialogs";
 import { JiraDialog } from "../JiraDialog";
@@ -17,21 +19,8 @@ import { SitesDialog } from "../SitesDialog";
 import { Sheet, Tip, UiRoot, cx, toast, useMediaQuery, useTheme, type ThemePref } from "../ui";
 import { useShell } from "./ShellContext";
 
-/** The DORA mark: a tilted gradient squircle with a white inset (from the DORA site's logo). */
-export function Mark({ size = 16 }: { size?: number }) {
-  const id = "dora-g";
-  return (
-    <svg viewBox="-3 -3 37 37" width={size} height={size} aria-hidden="true">
-      <defs><linearGradient id={id} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#216cff" /><stop offset=".55" stopColor="#6747ff" /><stop offset="1" stopColor="#b34cff" /></linearGradient></defs>
-      <g transform="rotate(-8 15.5 15.5)"><path d="M10 0H13A18 18 0 0 1 31 18V21A10 10 0 0 1 21 31H18A18 18 0 0 1 0 13V10A10 10 0 0 1 10 0Z" fill={`url(#${id})`} /><path d="M13 9H14A8 8 0 0 1 22 17V18A4 4 0 0 1 18 22H17A8 8 0 0 1 9 14V13A4 4 0 0 1 13 9Z" fill="#fff" /></g>
-    </svg>
-  );
-}
-
-/** The DORA wordmark: the last letter in DORA blue. */
-export function Wordmark() {
-  return <span className="dora-word">DOR<span>A</span></span>;
-}
+export { Mark, Wordmark } from "./DoraMark";
+import { Mark, Wordmark } from "./DoraMark";
 
 const LABEL: Record<RouteKey, string> = {
   dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", run: "Automation run", support: "Support", tasks: "Tasks",
@@ -113,7 +102,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
   const openNote = (url?: string, section?: Parameters<typeof markRead>[0]) => { if (section) markRead(section); if (url) navigate(url); };
 
   return (
-    <div className={cx("lc-app", `route-${route.key}`, sideShown && "with-side")} style={{ "--sidebar-width": sidebar.width + "px" } as CSSProperties}>
+    <div className={cx("lc-app", `route-${route.key}`, sideShown && "with-side", (shell.central || shell.sitePanel) && "central-open")} style={{ "--sidebar-width": sidebar.width + "px" } as CSSProperties}>
       {sideShown && <div className="app-side"><Sidebar route={route} />{sidebar.divider}</div>}
       <div className="app-col">
         <header className="app-top">
@@ -149,9 +138,12 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
             // an Automation run opens on its run page, a chat as a chat
             const j = [...shell.background.jobs, ...shell.jobs].find((x) => x.id === id);
             if (j?.origin?.kind === "automation") navigate(runHref(j.origin.taskId, j.siteId));
+            else if (j && isCentral(j)) shell.openCentral({ jobId: id });
             else shell.openChat({ jobId: id });
           }} onClose={shell.closeBackground} />
       )}
+      {shell.central && <CentralDrawer />}
+      {shell.sitePanel && <SitePanel />}
       <ShellDialogs />
       <UiRoot />
     </div>
@@ -369,7 +361,7 @@ function ChatTree({ route }: { route: Route }) {
   if (!shell.loaded) return <div className="sb-group" aria-hidden="true"><div className="sb-label">Chat history</div>{[0, 1, 2].map((i) => <div key={i} className="sb-chat-skel skeleton" />)}</div>;
 
   // Automation runs live on their run page (Automation › run), not here
-  const sorted = shell.jobs.filter((j) => !isRun(j)).sort((a, b) => {
+  const sorted = shell.jobs.filter((j) => !isRun(j) && !isCentral(j)).sort((a, b) => {
     if (order === "title") return shell.titleOf(a).localeCompare(shell.titleOf(b));
     if (order === "oldest") return a.updatedAt.localeCompare(b.updatedAt);
     return b.updatedAt.localeCompare(a.updatedAt);

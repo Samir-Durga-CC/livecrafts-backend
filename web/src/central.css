@@ -1,0 +1,178 @@
+/* DORA, the central agent (components/CentralAgent.tsx, components/ThreadsCard.tsx): the drawer beside the page, the
+   docked agent bar on Websites, and the card of threads it hands out. Colour only for state; the gradient only on the mark. */
+
+/* ---------------------------------------------------------------- the chat column: attached to the page, at the same level, as a
+   split view (Samir: "both at same level, chat and side attached"). It fills the sheet's right side, full height, and the
+   page narrows beside it; the line between them is the resize handle (components/ChatResize.tsx, width = --chat-w). */
+:root { --chat-w: 440px; }
+.central-panel.side-panel[data-slot="dialog-content"] {
+  inset: 64px 8px 8px auto; width: var(--chat-w); height: auto; max-height: none;
+  border: 0; border-left: 1px solid var(--line); border-radius: 0 24px 24px 0; box-shadow: none; overflow: hidden;
+}
+.lc-app.central-open .app-scroll { margin-right: var(--chat-w); transition: margin-right var(--dur) var(--ease-out); }
+:root[data-chat-resizing] { cursor: col-resize; user-select: none; }
+:root[data-chat-resizing] .lc-app.central-open .app-scroll { transition: none; }
+.chat-resize { position: absolute; z-index: 3; top: 0; bottom: 0; left: -1px; display: grid; place-items: center; width: 12px; cursor: col-resize; touch-action: none; outline: none; }
+.chat-resize::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--primary); opacity: 0; transition: opacity var(--dur-fast); }
+.chat-resize:hover::before, .chat-resize:focus-visible::before, :root[data-chat-resizing] .chat-resize::before { opacity: 1; }
+.chat-resize > span { width: 4px; height: 44px; border-radius: 99px; background: var(--line-strong); opacity: 0; transition: opacity var(--dur-fast), background var(--dur-fast); }
+.central-panel:hover .chat-resize > span { opacity: 1; }
+.chat-resize:hover > span, .chat-resize:focus-visible > span, :root[data-chat-resizing] .chat-resize > span { opacity: 1; background: var(--primary); }
+.chat-resize:focus-visible > span { box-shadow: 0 0 0 3px var(--ring); }
+.central-panel .side-head { align-items: center; padding: 14px 12px 12px 18px; }
+.central-panel .side-title { display: block; }
+.central-panel .side-desc { margin-top: 2px; }
+.central-panel .side-body { padding: 0; gap: 0; overflow: hidden; }
+.central-panel .side-body > .transcript { padding: 18px 18px 12px; }
+.central-panel .side-body > .transcript .transcript-inner { max-width: none; }
+.central-panel .side-foot { display: block; padding: 10px 12px 12px; background: var(--surface); }
+
+.cd-title { display: inline-flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 500; }
+.cd-mark { flex: none; width: 30px; height: 30px; }
+.cd-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: var(--fg-3); }
+.cd-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.cd-live.working { color: var(--info); } .cd-live.working .cd-dot { background: var(--info); animation: pulse 1.4s ease-in-out infinite; }
+.cd-live.waiting { color: var(--warning); } .cd-live.waiting .cd-dot { background: var(--warning); }
+.cd-convs { gap: 6px; }
+.cd-conv-menu { min-width: 300px; max-width: 360px; }
+.cd-conv-menu [data-slot="menu-item"] { gap: 10px; }
+.cd-conv-menu .grow { display: flex; flex-direction: column; min-width: 0; }
+.cd-conv-menu .grow b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-conv-menu .grow small { color: var(--fg-3); }
+
+.cd-welcome { display: flex; flex-direction: column; gap: 12px; padding: 6px 2px; max-width: 420px; }
+.cd-hello { margin: 0; color: var(--fg); font-size: 14px; line-height: 1.55; }
+.cd-now { margin: 0; color: var(--fg-3); font-size: 13px; }
+.cd-suggest { display: flex; flex-wrap: wrap; gap: 8px; }
+.cd-chip { font-weight: 500; border-radius: 999px; }
+.central-panel .transcript.empty { display: flex; align-items: flex-start; padding: 22px 18px; }
+
+.cd-composer { display: flex; flex-direction: column; gap: 8px; }
+/* keep "+ · approval · model · mic · send" on one line, as in the workspace, while the column is at least ~380px wide */
+@container compose (min-width: 330px) {
+  .central-panel .composer.cc .c-bar .c-foot { order: 0; flex: 1 1 0; padding-top: 0; border-top: 0; }
+  .central-panel .composer.cc .c-bar:has(.c-foot) > .c-ico:first-child { margin-inline-end: 0; }
+}
+.cd-problem { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--danger-bg); color: var(--danger); font-size: 13px; }
+
+/* ---------------------------------------------------------------- the docked agent bar (Websites) */
+.dora-bar {
+  position: sticky; bottom: 16px; z-index: 5; align-self: center; width: min(820px, 100%); flex: none; min-height: 56px;
+  display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 7px 7px 7px 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); box-shadow: var(--shadow-pop);
+}
+.dora-bar:focus-within { border-color: var(--accent-line); box-shadow: var(--shadow-pop), 0 0 0 3px var(--ring); }
+.ab-mark { flex: none; width: 30px; height: 30px; }
+.ab-input { flex: 1; min-width: 0; height: 36px; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 14px; text-overflow: ellipsis; }
+.ab-input::placeholder { color: var(--fg-3); }
+.ab-scope {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 220px; height: 30px; padding: 0 8px 0 10px; border: 0;
+  border-radius: 999px; background: var(--inset); color: var(--fg-2); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+  transition: background var(--dur-fast);
+}
+.ab-scope:hover, .ab-scope[data-open] { background: var(--hover); color: var(--fg); }
+.ab-scope:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ab-scope-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ab-scope-menu { min-width: 280px; max-width: 340px; max-height: min(420px, 60vh); overflow: auto; }
+.ab-scope-menu [data-slot="menu-radio-item"], .ab-scope-menu [role="menuitemradio"] { gap: 10px; }
+.ab-scope-menu .grow { display: flex; flex-direction: column; min-width: 0; }
+.ab-scope-menu .grow b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ab-scope-menu .grow small { color: var(--fg-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ab-mic {
+  flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent;
+  color: var(--fg-2); cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast);
+}
+.ab-mic:hover { background: var(--hover); color: var(--fg); }
+.ab-mic.on { background: var(--primary-soft); color: var(--primary); }
+.ab-mic:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ab-send { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--primary); color: var(--primary-ink, #fff); cursor: pointer; transition: background var(--dur-fast); }
+.ab-send:hover { background: var(--primary-hover); }
+.ab-send:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- the threads handed out (in the transcript) */
+.threads-card { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.tc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.tc-open {
+  width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto 16px; align-items: center; gap: 10px;
+  padding: 8px 10px; border: 0; border-radius: 12px; background: var(--inset); color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: background var(--dur-fast);
+}
+.tc-open.static { cursor: default; grid-template-columns: 34px minmax(0, 1fr) auto; }
+button.tc-open:hover { background: var(--hover); }
+button.tc-open:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.tc-glyph { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); color: var(--fg-2); font-weight: 600; font-size: 13px; }
+.tc-text { display: flex; flex-direction: column; min-width: 0; }
+.tc-site { font-weight: 500; font-size: 13.5px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-title { color: var(--fg-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; white-space: nowrap; max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
+.tc-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.tc-state.info { color: var(--info); } .tc-state.warning { color: var(--warning); } .tc-state.success { color: var(--success); }
+.tc-state.danger { color: var(--danger); } .tc-state.muted { color: var(--fg-3); }
+.tc-state.info .tc-dot { animation: pulse 1.4s ease-in-out infinite; }
+.tc-go { color: var(--fg-4); }
+.tc-row.skipped .tc-site, .tc-row.skipped .tc-title { text-decoration: line-through; color: var(--fg-4); }
+.tc-foot { margin: 2px 4px 2px; color: var(--fg-3); font-size: 12px; }
+
+/* ---------------------------------------------------------------- one website's side panel (SitePanel.tsx) */
+.sp-title { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-size: 16px; font-weight: 500; }
+.sp-pic { flex: none; width: 34px; height: 34px; border-radius: 10px; object-fit: cover; object-position: top; border: 1px solid var(--line); background: var(--inset); }
+.sp-pic.site-glyph { display: grid; place-items: center; font-size: 14px; }
+.sp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-desc { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--fg-3); }
+.sp-desc .mono { font-size: 12px; }
+.sp-down { display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; color: var(--danger); font-weight: 500; }
+.sp-down .net-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.site-panel .side-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 8px; row-gap: 10px; }
+/* row 1: the website, Open full workspace, close · row 2: its chats, Changes, + New thread */
+.site-panel .side-titles { grid-column: 1 / 3; grid-row: 1; }
+.site-panel .sp-open { grid-column: 3; grid-row: 1; }
+.site-panel .side-head > button:last-child { grid-column: 4; grid-row: 1; }
+.site-panel .sp-chats { grid-column: 1; grid-row: 2; justify-self: start; max-width: 100%; }
+.site-panel .sp-changes { grid-column: 2; grid-row: 2; }
+.site-panel .sp-new { grid-column: 3 / 5; grid-row: 2; justify-self: end; gap: 4px; white-space: nowrap; }
+.sp-chats { gap: 6px; min-width: 0; }
+.sp-chats-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sp-chats-n { color: var(--fg-3); font-weight: 500; white-space: nowrap; }
+/* the column is resizable: as it narrows, drop the chat count, then the "New thread" words (the + stays, with its name) */
+.site-panel.side-panel[data-slot="dialog-content"] { container: sitepanel / inline-size; }
+@container sitepanel (max-width: 540px) { .sp-chats-n { display: none; } .site-panel .sp-chats-title { min-width: 72px; } }
+@container sitepanel (max-width: 420px) { .sp-new-label { display: none; } }
+.sp-open { gap: 6px; white-space: nowrap; }
+.sp-warn { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--warning-bg); color: var(--warning); font-size: 13px; }
+.sp-changes { gap: 6px; white-space: nowrap; }
+.sp-changes .count { padding: 0 6px; border-radius: 6px; background: var(--warning-bg); color: var(--warning); font-size: 11.5px; }
+.sp-recent ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.sp-recent-row {
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 12px; background: var(--inset);
+  color: var(--fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: background var(--dur-fast);
+}
+.sp-recent-row:hover { background: var(--hover); }
+.sp-recent-row:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.sp-recent-row .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-recent-row small { color: var(--fg-3); white-space: nowrap; }
+
+/* the approval card for a hand-over: one line per website */
+.ap-threads { list-style: decimal; }
+.ap-threads li { display: flex; flex-direction: column; gap: 1px; }
+.ap-threads li b { font-weight: 600; }
+.ap-threads li span { color: var(--fg-2); }
+
+@media (max-width: 899px) {
+  .lc-app.central-open .app-scroll { margin-right: 0; }
+  .chat-resize { display: none; }
+  .central-panel.side-panel[data-slot="dialog-content"] { inset: 0; width: 100vw; border-radius: 0; border: 0; }
+  .ab-scope { max-width: 112px; }
+  .sp-open span { display: none; }
+  .sp-chats-n { display: none; }
+}
+/* phones: room for the words (a smaller mark, a narrower picker, tighter gaps) */
+@media (max-width: 520px) {
+  .dora-bar { gap: 6px; padding: 6px 6px 6px 8px; bottom: 10px; }
+  .ab-mark { width: 22px; height: 22px; }
+  .ab-scope { max-width: 112px; padding: 0 6px 0 8px; }
+  .ab-mic { width: 34px; height: 34px; }
+  .ab-send { width: 36px; height: 36px; }
+  /* "Needs your attention" keeps one line; "Hand these to DORA" goes under it */
+  .next-steps .att-title { flex-wrap: wrap; row-gap: 8px; }
+  .next-steps .att-agent { flex-basis: 100%; justify-content: center; margin-left: 0; }
+}

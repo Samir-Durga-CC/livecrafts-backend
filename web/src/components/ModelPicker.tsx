@@ -17,6 +17,16 @@ export function shortLabel(id: string, fallback = "model"): string {
   return provider === "claudecli" ? `Claude CLI · ${model}` : model;
 }
 
+/** The person's model choice, shared with the workspace (localStorage "lc_model"; "" = the backend's default). */
+export function useModelChoice(): [string | null, (id: string) => void] {
+  const [selection, setSelection] = useState<string | null>(() => localStorage.getItem("lc_model"));
+  const choose = (id: string) => {
+    setSelection(id);
+    try { if (id) localStorage.setItem("lc_model", id); else localStorage.removeItem("lc_model"); } catch { /* private mode */ }
+  };
+  return [selection, choose];
+}
+
 let cache: ModelsReport | null = null;
 
 export function ModelPicker({ value, onChange, fallback }: {

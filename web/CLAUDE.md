@@ -19,7 +19,8 @@ the window is navy (`--navy`) with a 64px top bar; the sidebar (`--side`, grey) 
 sheet inset 8px from the edges with 24px outer corners. The active nav item is a white pill with a violet icon.
 Headings are regular/medium weight, never bold. Buttons 32px, radius 12, bold; cards radius 24 with a hairline and no
 shadow; one feature card per page may be radius 32 with `--shadow-soft` (the Websites "Next steps"). Segmented =
-grey track with a white pill. The overrides live in `src/look.css`, loaded last; polish.css uses
+grey track with a white pill. The overrides live in `src/look.css`, loaded after the older sheets (then only
+`websites.css`, the Websites site cards, and `central.css`, DORA's drawer, bar and a site's side panel); polish.css uses
 `.lc-app:not(.route-chat…)` selectors, so rules that must beat it repeat that selector.
 
 **Palette** - graphite neutrals with one brand hue: **DORA violet** (`--primary`, `#5b3ff5` light, `#9b8aff` dark),
@@ -134,6 +135,19 @@ menu opened inside a dialog lands on top of it, and its Cancel doesn't close the
   websites on the left, then for one site its review panel (the chat's own approval card), steps with times, each
   step's log, the report. "Open as chat" is the only way into the session. Health follows a run on its site (a bar,
   the plugin it is updating, a reload when it finishes).
+- **DORA's own conversations are not chats either.** The central agent (`scope: "workspace"`, `isCentral(j)`) lives
+  in its drawer (`components/CentralAgent.tsx`, opened with `shell.openCentral()`); it stays out of Chat history, the
+  Chats page, background work, dashboard lists and notifications. The threads it starts are normal chats with
+  `parentJobId` and show everywhere.
+- **Websites (`/`) has two tabs**: Overview (Today's brief, figures, Insights, Running now; real data only) and Websites
+  (the cards and the DORA bar). DORA's drawer and a site's panel open only on the Websites tab, as a column attached to
+  the page (split view, one line between them) whose width the person drags (`components/ChatResize.tsx`, `--chat-w`).
+- **A site's side panel is that site's chats, not a second kind of chat** (`components/SitePanel.tsx`,
+  `shell.openSitePanel()`): a site card, a "Review", a thread row on DORA's card, or the DORA bar with one website
+  picked opens it beside Websites. It opens the chat waiting for an OK, else the running one, else today's latest,
+  else a new one (`chatToOpen`); new chats go to the site's default project, as in the workspace. One panel at a time
+  (DORA's drawer or a site's). Every chat composer has the mic (`dictate`), the model picker (`useModelChoice`, the
+  workspace's `lc_model`), approval mode and context meter. DORA's mark is `Mark` from `components/shell/DoraMark.tsx`.
 - **A report bar ends a page that sums something up** (`components/ReportBar.tsx`: Websites, Library tabs, Settings'
   WordPress sites, Automation): one sentence of real figures from the page's own data and at most two actions. No
   data, no bar.

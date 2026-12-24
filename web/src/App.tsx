@@ -30,7 +30,7 @@ import { replaceUrl, type Route } from "./router";
 import { markRead, notify } from "./notify";
 import { installApp, isInstalled, toggleFullscreen, useCanInstall } from "./install";
 import type { ApprovalMode, BackgroundLogEntry, ChangeRecord, JobEvent, JobSummary, SubagentRun, TerminalEntry, UploadedFile } from "./types";
-import { isRun } from "./types";
+import { isCentral, isRun } from "./types";
 import { WRITE_TOOLS, groupRequests, prefs, titleOf, type RequestGroup } from "./util";
 import { BrowserPane } from "./workspace/BrowserPane";
 import { PreviewPane } from "./workspace/PreviewPane";
@@ -84,7 +84,7 @@ export default function App({ route }: { route: Route }) {
   const [agentFrame, setAgentFrame] = useState<AgentFrame>();
   const [navigate, setNavigate] = useState<{ url: string; n: number } | undefined>();
   // Automation runs report on their run page; the chat's strip is for this person's own other chats
-  const backgroundJobs = shell.background.jobs.filter((j) => !isRun(j));
+  const backgroundJobs = shell.background.jobs.filter((j) => !isRun(j) && !isCentral(j));
   // an Automation run busy on this site (or waiting for a review): the Health tab follows it
   const siteRun = siteId ? shell.jobs.find((j) => isRun(j) && j.siteId === siteId && (j.status === "running" || j.status === "queued" || j.status === "waiting_approval")) : undefined;
   const speedRuns: SpeedRunSummary[] = shell.background.speedRuns;

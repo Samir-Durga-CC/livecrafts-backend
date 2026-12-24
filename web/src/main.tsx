@@ -30,6 +30,8 @@ import "./workspace/browser-panel.css";
 import "./automation.css";
 import "./polish.css";
 import "./look.css";
+import "./websites.css";
+import "./central.css";
 
 // The saved light/dark choice, before the first paint.
 applyTheme();

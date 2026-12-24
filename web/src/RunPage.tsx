@@ -3,6 +3,7 @@ import { formatRunLog, openLogChat } from "./runLogs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { AppShell } from "./components/shell/AppShell";
+import { Mark } from "./components/shell/DoraMark";
 import { useShell } from "./components/shell/ShellContext";
 import { Approval, doingLabel, doneLabel } from "./components/Messages";
 import { Markdown } from "./components/Markdown";
@@ -396,7 +397,7 @@ function LogLine({ l }: { l: RunLogLine }) {
       {l.ms != null && <span className="run-log-ms num">{span(l.ms) || "<1s"}</span>}
     </div>
   );
-  if (l.kind === "text") return <div className="run-log-line is-say">{t}<span className="run-log-mark" aria-hidden="true"><Lu.Bot size={13} /></span><span className="run-log-what">{(l.text ?? "").replace(/\*\*|__|`/g, "")}</span></div>;
+  if (l.kind === "text") return <div className="run-log-line is-say">{t}<span className="run-log-mark" aria-hidden="true"><Mark size={13} mono /></span><span className="run-log-what">{(l.text ?? "").replace(/\*\*|__|`/g, "")}</span></div>;
   if (l.kind === "approval") return <div className="run-log-line is-ask">{t}<span className="run-log-mark" aria-hidden="true"><Lu.TriangleAlert size={13} /></span><span className="run-log-what">Asked for approval: {doingLabel(l.tool ?? "")}{l.detail && <span className="mono run-log-detail"> {l.detail}</span>}</span></div>;
   if (l.kind === "answer") return <div className={cx("run-log-line", l.ok ? "is-ok" : "is-bad")}>{t}<span className="run-log-mark" aria-hidden="true">{l.ok ? <Lu.CircleCheck size={13} /> : <Lu.CircleAlert size={13} />}</span><span className="run-log-what">{l.ok ? "Approved" : "Rejected"}{l.text ? ` · ${l.text}` : ""}</span></div>;
   if (l.kind === "error") return <div className="run-log-line is-bad">{t}<span className="run-log-mark" aria-hidden="true"><Lu.CircleAlert size={13} /></span><span className="run-log-what">{l.text}</span></div>;

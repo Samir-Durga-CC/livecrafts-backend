@@ -61,16 +61,8 @@
 .dash .dash-grid {grid-template-columns:minmax(0,1fr);gap:24px}
 .dash .attention {position:static;order:0}
 .dash .attention.calm {display:none}
-.dash .site-cards {grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));gap:18px}
-.dash .site-card {padding:9px;border-radius:14px;box-shadow:0 2px 5px #18212f05}
-.dash .site-card:hover {box-shadow:0 5px 18px #1b433215;border-color:var(--line-strong)}
-.dash button:is(.site-name,.site-card-name,.site-card-pic){padding:0;background:none;border:0;text-align:left;color:var(--fg)}
-.dash .site-card-pic {width:100%;overflow:hidden;border-radius:8px}
-.dash .site-card-body {padding:8px 4px 2px;gap:12px}
-.dash .site-card-name b {font-size:17px}
-.dash .site-facts {grid-template-columns:repeat(3,1fr);border-block:1px solid var(--line);padding:12px 0}
-.dash .site-facts dt,.dash .site-card-name small {color:var(--fg-3);font-size:13px}
-.report-link {width:100%;color:var(--primary);border-color:var(--primary)}
+.dash button.site-name{padding:0;background:none;border:0;text-align:left;color:var(--fg)}
+
 .dash .sites-bar {display:flex;flex-wrap:wrap;gap:10px}
 .dash .sites-search {order:-1;max-width:100%;min-width:0;flex:1 1 200px}
 .business-log h2,.report-grid h2,.inbox h2,.most-used h2,.ad-panel .us-block h2 {font-size:21px;letter-spacing:-.025em;line-height:1.25;margin:0 0 12px}
@@ -140,7 +132,6 @@
  .start-page .composer-model{max-width:40%}
 }
 
-
 :is(.connect-form,.issue-search,.ticket-form,.lib-page .tb-bar,.traffic-box) :is(input:not([type=file]),select,textarea) {
   min-width:0;max-width:100%;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--fg);
   font:inherit;font-size:14px;line-height:1.4;padding:9px 12px;box-shadow:0 1px 2px #15243405;
@@ -167,7 +158,6 @@
 .inbox .issue-search input {flex:1 1 135px}
 .dash .dash-stats .stat-tile {padding:12px}
 @media(max-width:640px){.template-thumb{float:none;margin-bottom:6px}.connect-form input,.connect-form label{width:100%}.inbox .issue-search select{flex:1}.site-report .report-heading h1{overflow-wrap:anywhere}}
-
 
 .start-page .composer.cc .c-bar button[aria-label=Add] {display:inline-flex;align-items:center;justify-content:center;border-radius:8px}
 .examples span {position:relative;isolation:isolate;overflow:hidden}

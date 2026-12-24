@@ -59,13 +59,20 @@ export { DialogTitle, DialogDescription, DialogClose };
  * A detail panel that slides in from the right (a ui-sdk Dialog placed at the edge): for a row's details without
  * leaving the list. Full screen on phones.
  */
-export function SidePanel({ open = true, onClose, title, description, actions, children, footer, className }: {
+export function SidePanel({ open = true, onClose, title, description, actions, children, footer, className, modal = true, initialFocus, edge }: {
   open?: boolean; onClose: () => void; title: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; footer?: ReactNode; className?: string;
+  /** false: the panel sits beside the page, which stays usable (no backdrop; outside clicks do not close it). */
+  modal?: boolean;
+  /** Drawn first inside the panel, e.g. a resize handle on its edge. */
+  edge?: ReactNode;
+  /** A CSS selector for what gets focus when it opens (default: the first control). */
+  initialFocus?: string;
 }) {
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogBackdrop className="side-backdrop" />
-      <DialogContent className={cx("side-panel", className)}>
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }} modal={modal} closeOnOutsidePress={modal}>
+      {modal && <DialogBackdrop className="side-backdrop" />}
+      <DialogContent className={cx("side-panel", className)} {...(initialFocus ? { initialFocus } : {})}>
+        {edge}
         <header className="side-head">
           <div className="side-titles">
             <DialogTitle className="side-title">{title}</DialogTitle>

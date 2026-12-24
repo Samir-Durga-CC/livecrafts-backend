@@ -3,7 +3,7 @@ import { Icon } from "./icons";
 import { useShell } from "./components/shell/ShellContext";
 import { AppShell } from "./components/shell/AppShell";
 import { Badge, EmptyState, PageHeader, Segmented, Skeleton, Tip, cx } from "./components/ui";
-import { isRun, type JobSummary } from "./types";
+import { isCentral, isRun, type JobSummary } from "./types";
 import { ago, groupJobs } from "./util";
 
 type Show = "all" | "active" | "attention";
@@ -19,7 +19,7 @@ export default function ChatsPage() {
   const [site, setSite] = useState("");
   const [show, setShow] = useState<Show>("all");
   const name = (id: string) => shell.allSites.find((s) => s.id === id)?.name ?? (id ? "Removed site" : "New website");
-  const chats = useMemo(() => shell.jobs.filter((j) => !isRun(j)), [shell.jobs]); // runs are on Automation
+  const chats = useMemo(() => shell.jobs.filter((j) => !isRun(j) && !isCentral(j)), [shell.jobs]); // runs are on Automation
   const list = useMemo(() => chats.filter((j) => {
     if (site && (site === "_none" ? j.siteId : j.siteId !== site)) return false;
     if (show === "active" && !(j.status === "running" || j.status === "queued" || j.status === "waiting_approval")) return false;

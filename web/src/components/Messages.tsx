@@ -11,6 +11,7 @@ import { TaskCard, type PlanHalt } from "./TaskCard";
 import { ErrorNote } from "./ErrorNote";
 import { StepTrail, setStepWords } from "./StepTrail";
 import { CloneCard } from "./CloneCard";
+import { ThreadsCard, type HandedThread } from "./ThreadsCard";
 
 /** What a running tool is doing, in words ("Taking a screenshot"), for the task list's footer. */
 export function doingLabel(tool: string): string {
@@ -44,6 +45,9 @@ const DOING: Record<string, string> = {
   show_in_workspace: "Changing your screen",
   install_plugin: "Installing plugin", activate_plugin: "Activating plugin", deactivate_plugin: "Deactivating plugin", update_plugin: "Updating plugin", rollback_plugin: "Rolling back plugin",
   wp_admin_open: "Opening wp-admin", wp_admin_act: "Working in wp-admin", wp_admin_save: "Saving in wp-admin", section_markup: "Preparing a section",
+  // the central agent (DORA over every website)
+  list_websites: "Looking at your websites", website_status: "Checking the website", list_threads: "Looking at the threads", thread_status: "Checking the thread",
+  automation_status: "Checking Automation", tickets: "Reading the tickets", start_site_threads: "Handing the work to the websites", message_thread: "Sending to the thread",
 };
 /** What a finished tool call did, in words ("Updated plugin"). */
 export function doneLabel(tool: string): string {
@@ -77,6 +81,8 @@ const DONE: Record<string, string> = {
   show_in_workspace: "Changed your screen",
   install_plugin: "Installed plugin", activate_plugin: "Activated plugin", deactivate_plugin: "Deactivated plugin", update_plugin: "Updated plugin", rollback_plugin: "Rolled back plugin",
   wp_admin_open: "Opened wp-admin", wp_admin_act: "Worked in wp-admin", wp_admin_save: "Saved in wp-admin", section_markup: "Prepared a section",
+  list_websites: "Looked at your websites", website_status: "Checked the website", list_threads: "Looked at the threads", thread_status: "Checked the thread",
+  automation_status: "Checked Automation", tickets: "Read the tickets", start_site_threads: "Handed the work to the websites", message_thread: "Sent to the thread",
 };
 
 /** What a save in the assistant's browser did, by the kind it was approved as. */
@@ -206,11 +212,13 @@ function Activity({ items, onOpen, onDeploy, onBrowser, subagents }: { items: To
   const saves = items.filter((i) => i.tool === "wp_admin_save" && i.state === "ok");
   const inBrowser = items.some((i) => i.tool.startsWith("wp_admin_") && i.state === "running");
   const clones = items.filter((i) => /clone_reference_page$/.test(i.tool) && (i.progress || i.state === "running"));
+  const handed = items.filter((i) => i.tool === "start_site_threads" && i.state === "ok" && Array.isArray(i.ui?.threads));
   return (
     <>{helpers.length > 0 && <HelpersCard runs={helpers} />}
     <div className={`activity ${running ? "live" : ""}`}>
       <StepTrail items={items} onBrowser={onBrowser} />
       {clones.map((c) => <CloneCard key={c.seq} item={c} />)}
+      {handed.map((h) => <ThreadsCard key={h.seq} threads={h.ui!.threads as HandedThread[]} approvalMode={h.ui!.approvalMode as string | undefined} />)}
       {files.map((f) => (
         <div key={f.seq} className="file-done">
           <Icon.Code size={14} /> <code>{f.ui!.path}</code>
@@ -290,6 +298,7 @@ export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<Ti
     upload_media_from_url: web ? "Add a picture to the website" : "Import an image to the Media Library", restore_release: "Bring back the files from before a deploy", optimize_image: "Make an image smaller", revert_change: "Revert a change",
     propose_plan: "Plan for this request", create_blog_post: "Create a new blog post (draft)", generate_image: "Generate an image with AI",
     jira_create_issue: "Create a Jira ticket (as you)", jira_comment: "Comment on a Jira ticket (as you)", jira_move_issue: "Move a Jira ticket (as you)",
+    start_site_threads: "Start threads on these websites", message_thread: "Send this to a thread",
   };
   const title = item.tool === "wp_admin_save" ? SAVE_KIND[String(i.kind)]?.ask ?? "Save in wp-admin" : TITLES[item.tool] ?? item.tool;
   const shot = item.tool === "wp_admin_save" ? (item.current as { screenshotId?: string } | null | undefined)?.screenshotId : undefined;
@@ -342,6 +351,14 @@ export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<Ti
           <div className="ap-row"><span className="ap-label">Safety</span><span className="ap-target">{web ? "Saved as a draft. Visitors see it only after you deploy." : "A backup is kept. If the page breaks after saving, the original file is put back automatically."}</span></div>
         </div>
       )}
+      {item.tool === "start_site_threads" && (
+        <div className="ap-body ap-plan">
+          {i.reason && <div className="ap-plan-sum">{i.reason}</div>}
+          <ol className="ap-threads">{(i.threads ?? []).map((t: { website: string; instruction: string }, n: number) => <li key={n}><b>{t.website}</b><span>{t.instruction}</span></li>)}</ol>
+          <div className="ap-plan-note">Each website gets a thread of its own and asks for its own changes there. Websites that do not answer are skipped.</div>
+        </div>
+      )}
+      {item.tool === "message_thread" && <div className="ap-body"><div className="ap-val">{i.message}</div></div>}
       {item.tool === "propose_plan" && (
         <div className="ap-body ap-plan">
           <div className="ap-plan-sum">{i.summary}</div>

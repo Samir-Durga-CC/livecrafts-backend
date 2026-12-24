@@ -123,6 +123,7 @@ export const Lu = {
   PanelRight: (p: P) => lu(<><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m14 9 3 3-3 3" /></>, p),
   Clipboard: (p: P) => lu(<><rect width="8" height="4" x="8" y="2" rx="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01" /></>, p),
   ArrowRight: (p: P) => lu(<path d="M5 12h14m-7-7 7 7-7 7" />, p),
+  ArrowUpRight: (p: P) => lu(<path d="M7 7h10v10M7 17 17 7" />, p),
   CircleCheck: (p: P) => lu(<><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>, p),
   TriangleAlert: (p: P) => lu(<><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></>, p),
   CircleAlert: (p: P) => lu(<><circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" /></>, p),
