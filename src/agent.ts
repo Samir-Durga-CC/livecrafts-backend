@@ -152,6 +152,7 @@ export const MODE_TEXT: Record<ApprovalMode, string> = {
   auto: "APPROVAL: auto mode - changes run without asking. Be extra careful: inspect first, keep changes minimal, and report exactly what changed (every change is a draft and can be reverted).",
   report: "APPROVAL: report only (a background routine, nobody is watching). Every change is refused at once: do not try changes; look, measure and list what you would fix. Never wait for a person.",
   safe: "APPROVAL: auto-safe (a background routine, nobody is watching). Safe changes run at once: plugin updates (with automatic rollback), image optimisation, draft changes, reverts. Any other change is refused at once: do not retry it, list it under 'Needs approval' in your summary and carry on. Never wait for a person.",
+  drafts: "APPROVAL: drafts only (a custom routine, nobody is watching). You may make drafts: create_blog_post, create_page, make_change, set_post_terms, revert_change, and AI images with generate_image. Anything else is refused at once: do not retry it. Nothing goes live: the person reviews and publishes. Never wait for a person.",
 };
 
 /**

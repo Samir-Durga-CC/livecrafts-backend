@@ -177,7 +177,7 @@ export function centralKit(deps: CentralDeps) {
       does: routineKindsOf(r).join(", "),
       websites: r.siteIds.map(siteName),
       schedule: scheduleText(r),
-      autonomy: r.autonomy === "standard" ? "checks with no AI and prepares updates; the person deploys" : r.autonomy === "auto-safe" ? "fixes safe things by itself" : r.autonomy === "ask" ? "asks before changes" : "reports only",
+      autonomy: r.autonomy === "standard" ? "checks with no AI and prepares updates; the person deploys" : r.autonomy === "drafts" ? `custom: follows its instructions and makes drafts only; the person publishes${r.instructions ? `. Instructions: ${clip(r.instructions, 300)}` : ""}` : r.autonomy === "auto-safe" ? "fixes safe things by itself" : r.autonomy === "ask" ? "asks before changes" : "reports only",
       next_run: r.active ? ago(r.nextRunAt, now()) : "paused",
       last_run: r.lastRunAt ? {
         when: ago(r.lastRunAt, now()),
@@ -478,7 +478,7 @@ const MODE_WORDS: Record<string, string> = {
 
 const KIND_WORDS: Record<RoutineKind, string> = {
   "health-fix": "health fixes", "plugin-updates": "plugin updates", speed: "speed fixes", "vuln-scan": "security scan",
-  "broken-links": "broken links", "blog-draft": "blog post drafts",
+  "broken-links": "broken links", "blog-draft": "blog post drafts", custom: "custom work",
 };
 const KIND_TEXT: [RoutineKind, RegExp][] = [
   ["blog-draft", /\b(blog|article)s?\b|\bposts?\b/i],

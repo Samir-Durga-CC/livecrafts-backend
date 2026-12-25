@@ -10,6 +10,8 @@
  *   ask        prepare fixes as drafts; a person approves before anything goes live (the default)
  *   auto-safe  safe fixes go live by themselves after checks pass (image optimisation, cache, minor plugin updates);
  *              everything else still asks. Content, layout and settings are never "safe".
+ *   drafts     custom routines: the owner's instructions, written once (e.g. "a post on the newest AI trend"); the AI
+ *              makes drafts only and the person publishes them from the run's review page
  * A run that fails is a failure record (what, where, what was tried) shown on Automation, where the person chooses
  * Ask DORA or Re-run. Nothing goes to Support by itself: a person hands it over.
  */
@@ -22,9 +24,9 @@ import { secrets } from "./secrets.js";
 import { JsonStore, newId } from "./store.js";
 import type { ApprovalMode, Job } from "./types.js";
 
-export type Autonomy = "standard" | "report" | "ask" | "auto-safe";
+export type Autonomy = "standard" | "report" | "ask" | "auto-safe" | "drafts";
 export type Every = "daily" | "weekly" | "monthly";
-export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft";
+export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft" | "custom";
 
 export interface Routine {
   id: string;
@@ -42,6 +44,10 @@ export interface Routine {
   /** Browser Date.getTimezoneOffset() in minutes (e.g. -330 for IST); undefined = server local. */
   tzOffset?: number;
   autonomy: Autonomy;
+  /** A custom routine: the owner's standing instructions, used for every run (never a prompt per run). */
+  instructions?: string;
+  /** The template it was made from ("blog": the daily blog post). */
+  template?: "blog";
   escalate: boolean;
   active: boolean;
   lastRunAt?: string;
@@ -82,12 +88,14 @@ export const KINDS: Record<RoutineKind, { label: string; brief: string; safe: st
     brief: "Find broken links and missing images on the site's pages and suggest the right target for each." },
   "blog-draft": { label: "Blog draft", safe: [],
     brief: "Write one blog post draft for the site in its voice, on a topic its customers search for. Save it as a draft; never publish." },
+  custom: { label: "Custom", safe: [], brief: "Follow the routine's own instructions." },
 };
 
 export const autonomyBrief = (a: Autonomy, kindOrKinds: RoutineKind | RoutineKind[]): string => {
   const list = Array.isArray(kindOrKinds) ? kindOrKinds : [kindOrKinds];
   const safe = [...new Set(list.flatMap((k) => KINDS[k]?.safe ?? []))];
   return a === "standard" ? "AUTONOMY: standard. Code runs the checks; nothing is changed until a person deploys."
+    : a === "drafts" ? "AUTONOMY: drafts only. Make drafts (a blog post, a page, a change); nothing goes live until a person publishes it."
     : a === "report" ? "AUTONOMY: report only. Do not change anything on the site; list what you found and what you would do."
     : a === "ask" ? "AUTONOMY: prepare every fix as a draft and ask before anything goes live."
       : `AUTONOMY: safe fixes may go live after your checks pass: ${safe.join(", ") || "none for this routine"}. Everything else (content, layout, settings, major updates) must ask first. If a live check fails, roll back at once.`;
@@ -109,7 +117,38 @@ export function pipelineOf(r: Pick<Routine, "kind" | "kinds" | "autonomy">): Job
   return { kinds, autonomy: r.autonomy, ...(aiTasks.length ? { aiTasks } : {}) };
 }
 
-export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" || a === "standard" ? "safe" : a === "report" ? "report" : "every");
+export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" || a === "standard" ? "safe" : a === "report" ? "report" : a === "drafts" ? "drafts" : "every");
+
+export const isCustom = (r: Pick<Routine, "kind" | "kinds">) => routineKindsOf(r).includes("custom");
+
+/** A custom run waits for its posts to be reviewed: past this many unreviewed posts the schedule skips it (Run now still runs). */
+export const MAX_WAITING_POSTS = 3;
+
+/** What a custom routine's run is told: the owner's instructions, the rules of a run nobody watches, the topics already written. */
+export function customBrief(r: Pick<Routine, "name" | "instructions">, topics: Array<{ title: string; at: string }>, today = new Date()): string {
+  const day = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  return [
+    `CUSTOM ROUTINE "${r.name}". The owner's standing instructions, written once for every run:`,
+    '"""', (r.instructions ?? "").trim(), '"""',
+    "",
+    `Today is ${day(today)}.`,
+    "",
+    "RULES:",
+    "- Nobody is watching this run: never ask questions. Decide by yourself within the instructions and mention any doubt in your final summary.",
+    "- Make drafts only. Nothing goes live: the person reviews the result on the run page and publishes it.",
+    "- First register your plan (one step per part of the work) with your plan tool, so progress shows live.",
+    ...(topics.length ? ["- Already written by this routine. Never write about these topics again; pick something new:", ...topics.map((t) => `  - ${t.title} (${t.at.slice(0, 10)})`)] : []),
+    "",
+    "BLOG POSTS (when the instructions ask for one):",
+    "- Research first with web_search. When the instructions ask for news or trends, use only what was reported in the last 2 days, and confirm it in more than one source where you can.",
+    "- Write in your own words. Never copy sentences from a source; quote at most one short sentence, in quotation marks, naming its source.",
+    "- Pictures: make them with generate_image (one featured image and at most one more inside the post, unless the instructions say otherwise). Never reuse a picture from another website.",
+    "- End the post with a 'Sources' heading (h2) and a list of links to the pages you used.",
+    "- Use list_terms and the site's existing categories and tags, then create ONE post with create_blog_post (it is a draft).",
+    "",
+    "End with a short summary in plain English: what you made, the topic and why you picked it, and the sources.",
+  ].join("\n");
+}
 
 /* ------------------------------------------------------------------ schedule */
 export function nextRun(r: Pick<Routine, "every" | "day" | "time" | "tzOffset">, from = new Date()): Date {
@@ -185,18 +224,26 @@ export class Autopilot {
     for (const k of kinds) {
       if (!KINDS[k]) throw new AutopilotError(400, `Unknown routine kind "${k}"; use one of ${Object.keys(KINDS).join(", ")}.`);
     }
+    const custom = kinds.includes("custom");
+    if (custom && kinds.length > 1) throw new AutopilotError(400, "A custom routine follows its own instructions: it can't be combined with other tasks.");
     const kind = kinds[0];
     const every = (["daily", "weekly", "monthly"].includes(b.every) ? b.every : base?.every ?? "weekly") as Every;
-    const autonomy = (["standard", "report", "ask", "auto-safe"].includes(b.autonomy) ? b.autonomy : base?.autonomy ?? "standard") as Autonomy;
+    const asked = (["standard", "report", "ask", "auto-safe"].includes(b.autonomy) ? b.autonomy : base && base.autonomy !== "drafts" ? base.autonomy : "standard") as Autonomy;
+    const autonomy: Autonomy = custom ? "drafts" : asked;
     const siteIds = Array.isArray(b.siteIds) ? [...new Set(b.siteIds.map(String))] as string[] : base?.siteIds ?? [];
     if (!siteIds.length) throw new AutopilotError(400, "Pick at least one site.");
+    // one website each: the same post on several websites hurts their search ranking, and each site has its own voice
+    if (custom && siteIds.length > 1) throw new AutopilotError(400, "A custom routine runs on one website. Make one routine per website.");
+    const instructions = custom ? String(b.instructions ?? base?.instructions ?? "").trim().slice(0, 4000) : undefined;
+    if (custom && (instructions ?? "").length < 20) throw new AutopilotError(400, "Write the instructions: what DORA should make on every run (at least a sentence).");
+    const template = custom ? (b.template === "blog" || (b.template === undefined && base?.template === "blog") ? "blog" as const : undefined) : undefined;
     const time = typeof b.time === "string" && /^\d{1,2}:\d{2}$/.test(b.time) ? b.time : base?.time ?? "09:00";
     const tzOffset = typeof b.tzOffset === "number" && Number.isFinite(b.tzOffset) ? Math.round(b.tzOffset) : base?.tzOffset;
     const day = Number.isInteger(b.day) ? Number(b.day) : base?.day ?? (every === "monthly" ? 1 : 1);
-    const defaultName = kinds.length === 1 ? KINDS[kind].label : `${KINDS[kind].label} + ${kinds.length - 1} more`;
+    const defaultName = custom ? (template === "blog" ? "Daily blog post" : "Custom routine") : kinds.length === 1 ? KINDS[kind].label : `${KINDS[kind].label} + ${kinds.length - 1} more`;
     return {
       name: String(b.name ?? base?.name ?? defaultName).trim().slice(0, 80) || defaultName,
-      kind, kinds, siteIds, every, day, time, ...(tzOffset !== undefined ? { tzOffset } : {}), autonomy,
+      kind, kinds, siteIds, every, day, time, ...(tzOffset !== undefined ? { tzOffset } : {}), autonomy, instructions, template,
       escalate: typeof b.escalate === "boolean" ? b.escalate : base?.escalate ?? true,
       active: typeof b.active === "boolean" ? b.active : base?.active ?? true,
       lastRunAt: base?.lastRunAt, lastTaskId: base?.lastTaskId, lastPreflight: base?.lastPreflight,
@@ -225,8 +272,9 @@ export class Autopilot {
     const r = this.get(id);
     if (!r) throw new AutopilotError(404, "No such routine.");
     const kinds = routineKindsOf(r);
+    const custom = isCustom(r);
     const checklist = kinds.map((k, i) => `${i + 1}. ${KINDS[k].label}: ${KINDS[k].brief}`).join("\n");
-    const detail = [
+    const detail = custom ? customBrief(r, this.pastTopics(r.id)) : [
       `AMC ROUTINE CHECKLIST (${kinds.length} task${kinds.length === 1 ? "" : "s"}):`,
       checklist,
       "",
@@ -254,7 +302,8 @@ export class Autopilot {
     const checking: PreflightResult = { status: "checking", checks: [], startedAt: iso() };
     const shown = board.setPreflight(t.id, checking) ?? t;
     this.store.put({ ...r, lastRunAt: iso(), lastTaskId: t.id, lastPreflight: checking, nextRunAt: nextRun(r).toISOString(), updatedAt: iso() });
-    const p = this.preflight(r.id, t.id, agentsToTry(t.model || secrets.defaultModel()), who, !pipeline, r.autonomy !== "standard").finally(() => this.checking.delete(t.id));
+    // a custom run writes (search, text, images): it needs the agent, not the browser
+    const p = this.preflight(r.id, t.id, agentsToTry(t.model || secrets.defaultModel()), who, !pipeline && !custom, r.autonomy !== "standard").finally(() => this.checking.delete(t.id));
     this.checking.set(t.id, p);
     return shown;
   }
@@ -286,9 +335,27 @@ export class Autopilot {
     for (const r of this.list()) {
       if (!r.active || new Date(r.nextRunAt) > now) continue;
       if (!this.claim(r)) continue; // the other server process has it
+      // posts nobody has reviewed yet: don't pay for another one (Run now still runs)
+      if (isCustom(r) && this.waitingPosts(r.id) >= MAX_WAITING_POSTS) {
+        const at = iso();
+        this.store.put({ ...r, lastPreflight: { status: "failed", checks: [], startedAt: at, finishedAt: at,
+          summary: `Skipped: ${MAX_WAITING_POSTS} posts are waiting for your review. Publish or discard them and it carries on.` }, nextRunAt: nextRun(r, now).toISOString(), updatedAt: at });
+        continue;
+      }
       try { this.run(r.id); ran.push(r.id); } catch { this.store.put({ ...r, nextRunAt: nextRun(r, now).toISOString() }); }
     }
     return ran;
+  }
+  /** The posts this routine wrote, newest first (its runs keep them): what not to write about again. */
+  pastTopics(routineId: string, limit = 40): Array<{ title: string; at: string }> {
+    return board.list().filter((t) => t.labels.includes(`routine:${routineId}`))
+      .flatMap((t) => t.runs.flatMap((x) => x.post ? [{ title: x.post.title, at: x.post.at }] : []))
+      .sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+  }
+  /** Posts this routine wrote that nobody has published or discarded yet. */
+  waitingPosts(routineId: string): number {
+    return board.list().filter((t) => t.labels.includes(`routine:${routineId}`) && !t.archived)
+      .reduce((n, t) => n + t.runs.filter((x) => x.post && !x.review).length, 0);
   }
   /** Checks every 5 s (reading a few small files), so a routine starts within seconds of its time, not up to a minute late. */
   attach(everyMs = 5_000) { if (!this.timer) { this.timer = setInterval(() => { try { this.tick(); } catch { /* next check */ } }, everyMs); this.timer.unref?.(); } }
@@ -310,6 +377,8 @@ export function needsYou(tasks: BoardTask[]) {
   const failures: Failure[] = [];
   /** Routines that did not start: the preflight found the agent or the browser missing. */
   const skipped: { taskId: string; taskKey: string; title: string; siteIds: string[]; reason: string; since: string }[] = [];
+  /** Posts a custom routine wrote that wait for the person: Publish or Discard on the run page. Every one counts, not only the newest run's. */
+  const posts: { taskId: string; taskKey: string; title: string; siteId: string; postTitle: string; image?: string; at: string }[] = [];
   // a routine's newest run replaces its older ones: only the newest one's failures still need someone
   const routineKey = (t: BoardTask) => t.labels.find((l) => l.startsWith("routine:"));
   const newest = new Map<string, BoardTask>();
@@ -319,6 +388,7 @@ export function needsYou(tasks: BoardTask[]) {
     const sk = t.runs.filter((r) => r.state === "skipped");
     if (sk.length) skipped.push({ taskId: t.id, taskKey: t.key, title: t.title, siteIds: sk.map((r) => r.siteId), reason: sk[0].error ?? "Skipped.", since: sk[0].finishedAt ?? t.updatedAt });
     for (const r of t.runs) {
+      if (r.post && !r.review && !t.archived) posts.push({ taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId, postTitle: r.post.title, ...(r.post.image ? { image: r.post.image } : {}), at: r.post.at });
       if (r.state === "review" && (r.pending ?? 1) > 0) approvals.push({ taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId, pending: r.pending ?? 1, jobId: r.jobId });
       if (r.state === "failed" && current(t)) failures.push({
         taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId,
@@ -330,7 +400,7 @@ export function needsYou(tasks: BoardTask[]) {
       });
     }
   }
-  return { approvals, failures, skipped };
+  return { approvals, failures, skipped, posts };
 }
 
 export interface Digest { subject: string; text: string; html: string; counts: { done: number; review: number; failed: number; running: number; skipped: number } }

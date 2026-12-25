@@ -8,6 +8,7 @@ import { useShell } from "./components/shell/ShellContext";
 import { Approval, doingLabel, doneLabel } from "./components/Messages";
 import { Markdown } from "./components/Markdown";
 import { ErrorNote } from "./components/ErrorNote";
+import { DeployDialog } from "./components/DeployDialog";
 import { useModelChoice } from "./components/ModelPicker";
 import { RunFindings } from "./components/RunFindings";
 import { EmptyState, PageHeader, Skeleton, confirmAction, cx, toast, usePoll } from "./components/ui";
@@ -136,7 +137,7 @@ export default function RunPage() {
         <PageHeader title={<>{name} {view && <span className="run-n num">{runNumber(view.task.key)}</span>}</>}
           description={view ? (
             <span className="run-sum">
-              <span className={cx("run-mode", standard ? "std" : "ai")}>{standard ? "Standard · no AI" : "AI"}</span>
+              <span className={cx("run-mode", standard ? "std" : "ai")}>{standard ? "Standard · no AI" : view.task.approvalMode === "drafts" ? "Custom · drafts" : "AI"}</span>
               <span>{view.task.trigger?.kind === "schedule" ? "Scheduled" : `Run by ${view.task.trigger?.by ?? "someone"}`}</span>
               <span className="num">{plural(view.sites.length, "website")}</span>
               <span>Started {day(started)}</span>
@@ -144,6 +145,9 @@ export default function RunPage() {
               {of("done").length > 0 && <span className="run-sum-ok num">{of("done").length} passed</span>}
               {ready.length > 0 && <span className="run-sum-ready num">{ready.length} ready to deploy</span>}
               {of("deployed").length > 0 && <span className="run-sum-ok num">{of("deployed").length} deployed</span>}
+              {of("topublish").length > 0 && <span className="run-sum-ready num">Post ready to publish</span>}
+              {of("published").length > 0 && <span className="run-sum-ok num">Post published</span>}
+              {of("discarded").length > 0 && <span className="run-sum num">Post discarded</span>}
               {of("review").length > 0 && <span className="run-sum-warn num">{of("review").length} waiting for review</span>}
               {of("early").length > 0 && <span className="run-sum-warn num">{of("early").length} finished early</span>}
               {failed.length > 0 && <span className="run-sum-bad num">{failed.length} failed</span>}
@@ -226,6 +230,7 @@ export default function RunPage() {
 function Overview({ view, pick, a }: { view: RunView; pick: (site?: string, step?: number, job?: string) => void; a: Actions }) {
   return (
     <section className="flow-overview">
+      {view.sites.filter((s) => s.post).map((s) => <PostReview key={s.siteId} s={s} a={a} />)}
       {view.task.preflight && view.task.preflight.status !== "checking" && <details className="flow-checks">
         <summary><LookIcon look={view.task.preflight.status === "failed" ? "failed" : "done"} />Checks before start · {view.task.preflight.status}</summary>
         {view.task.preflight.checks.map((check) => <p key={check.id}><b>{check.label}</b> · {check.detail} {check.fix}</p>)}
@@ -280,7 +285,7 @@ function SiteActions({ s, l, a, compact }: { s: RunSite; l: Look; a: Actions; co
       {s.fix && (fixNow || !bad) && <button type="button" className="btn sm" onClick={() => a.openFix(s)} title="DORA's chat about this run">
         <Mark size={13} mono />{s.fix.status === "running" || s.fix.status === "queued" ? "Being fixed" : "DORA's chat"}</button>}
       {bad && !fixNow && <button type="button" className="btn sm" onClick={() => a.askDora(s)}><Mark size={13} mono />Ask DORA</button>}
-      {(bad || (!compact && (l === "done" || l === "deployed" || l === "early" || (l === "ready" && !a.latest)))) &&
+      {(bad || (!compact && (l === "done" || l === "deployed" || l === "early" || l === "discarded" || (l === "ready" && !a.latest)))) &&
         <button type="button" className={cx("btn sm", compact && "ghost")} onClick={rerun}><Lu.RefreshCw size={13} />Re-run</button>}
       {!compact && (st === "running" || st === "queued" || (st === "review" && s.approvals.length > 0)) &&
         <button type="button" className="btn sm" onClick={() => void a.after(api.stopTask(a.taskId, one), `Pausing ${s.siteName}`)}><Lu.Pause size={13} />Pause</button>}
@@ -371,6 +376,8 @@ function SiteRun({ s, a, standard, initialStep, onChanged, onDeployJob }: { s: R
       {s.deploy?.state === "failed" && <div className="run-notice bad" role="alert"><Lu.CircleAlert size={16} /><p><b>The deploy failed.</b> {s.deploy.error}</p><button type="button" className="btn sm" onClick={onDeployJob}>Open the deploy job</button></div>}
       {s.deploy?.state === "deployed" && <div className="run-notice ok" role="status"><Lu.CircleCheck size={16} /><p><b>Deployed</b> {day(s.deploy.finishedAt)}{s.deploy.by ? ` by ${s.deploy.by}` : ""}: {s.deploy.updates.map((u) => `${u.name} ${u.to}`).join(", ")}.</p><button type="button" className="btn ghost sm" onClick={onDeployJob}>Deploy log</button></div>}
 
+      {s.post && <PostReview s={s} a={a} />}
+
       {(ready.length > 0 || held.length > 0) && s.deploy?.state !== "deployed" && s.deploy?.state !== "running" && (
         <section className={cx("run-card run-ready", ready.length > 0 && a.latest && "go")} aria-label="Prepared updates">
           <div className="run-ready-head">
@@ -429,6 +436,74 @@ function SiteRun({ s, a, standard, initialStep, onChanged, onDeployJob }: { s: R
 }
 
 /** The deploy job of a website: what it deploys, its own steps and log, its report. */
+/** The post as written, safe to show here: no comments of the block editor, no scripts, frames or event handlers, links open apart. */
+function articleHtml(content: string): string {
+  const doc = new DOMParser().parseFromString(content.replace(/<!--[\s\S]*?-->/g, ""), "text/html");
+  doc.querySelectorAll("script, style, iframe, object, embed, form, input, button, link, meta, h1").forEach((n) => n.remove());
+  doc.querySelectorAll("*").forEach((el) => {
+    for (const at of [...el.attributes]) {
+      if (/^on/i.test(at.name) || ((at.name === "href" || at.name === "src") && /^\s*javascript:/i.test(at.value))) el.removeAttribute(at.name);
+    }
+    if (el.tagName === "A") { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noreferrer"); }
+  });
+  return doc.body.innerHTML;
+}
+/** The links under the post's "Sources" heading (every outside link when it has none). */
+function sourcesOf(content: string): number {
+  const at = content.search(/<h[23][^>]*>\s*Sources\b/i);
+  const links = (at >= 0 ? content.slice(at) : content).match(/href="https?:\/\/[^"]+"/gi) ?? [];
+  return new Set(links).size;
+}
+
+/**
+ * A custom run's post, for the person to decide: the post as visitors will read it (title, picture, article,
+ * sources), then Publish (the site's Deploy dialog: their password, or the assistant's pass), Ask for changes (that
+ * website's chat with this draft) or Discard (the draft is undone on the site). Afterwards it says who did what.
+ */
+function PostReview({ s, a }: { s: RunSite; a: Actions }) {
+  const post = s.post!;
+  const [publishing, setPublishing] = useState(false);
+  const html = useMemo(() => articleHtml(post.content), [post.content]);
+  const sources = useMemo(() => sourcesOf(post.content), [post.content]);
+  const images = (post.image ? 1 : 0) + (post.content.match(/<img\b/gi)?.length ?? 0);
+  const done = s.review;
+  const changed = !done && !!s.fix;
+  const discard = async () => {
+    if (!(await confirmAction({ title: "Discard this post?", destructive: true, confirmLabel: "Discard",
+      description: "The draft is removed from the website. Its pictures stay in the Media Library. The routine remembers the topic, so it won't write about it again." }))) return;
+    await a.after(api.autopilotReviewPost(a.taskId, s.siteId, "discarded"), "Post discarded");
+  };
+  return (
+    <section className={cx("run-card post-review", !done && "waiting")} aria-label="Post to review">
+      <header className="post-review-head">
+        <div className="post-review-title">
+          <span className={cx("post-review-state", done?.state)}>
+            {done ? <><LookIcon look={done.state} />{done.state === "published" ? "Published" : "Discarded"} by {done.by} · {day(done.at)}</>
+              : <><Lu.FileText size={13} />Draft · waiting for you</>}
+          </span>
+          <h3>{post.title}</h3>
+          <small className="num">{[post.words ? `${post.words} words` : "", images ? plural(images, "picture") : "", sources ? plural(sources, "source") : "", post.categories.join(", ")].filter(Boolean).join(" · ")}</small>
+        </div>
+        <div className="post-review-acts">
+          {post.preview && done?.state !== "discarded" && <a className="btn ghost sm" href={post.preview} target="_blank" rel="noreferrer"><Lu.ExternalLink size={13} />{done ? "View on site" : "Preview on site"}</a>}
+          {!done && <>
+            <button type="button" className="btn ghost sm" onClick={() => void discard()}><Icon.Trash size={14} />Discard</button>
+            <button type="button" className="btn sm" onClick={() => (s.fix ? a.openFix(s) : a.askDora(s))}><Mark size={13} mono />{s.fix ? "DORA's chat" : "Ask for changes"}</button>
+            <button type="button" className="btn primary sm" onClick={() => setPublishing(true)}><Lu.ArrowUpRight size={14} />Publish</button>
+          </>}
+        </div>
+      </header>
+      {changed && <p className="post-review-note"><Mark size={14} mono />You asked DORA for changes in its chat. This is the post as the routine wrote it: Preview on site shows the draft as it is now.</p>}
+      {post.image && <img className="post-review-img" src={post.image} alt="" loading="lazy" />}
+      {post.excerpt && <p className="post-review-excerpt">{post.excerpt}</p>}
+      <article className="post-review-body" dangerouslySetInnerHTML={{ __html: html }} />
+      {post.tags.length > 0 && <p className="post-review-tags">{post.tags.map((t) => <span key={t}>#{t}</span>)}</p>}
+      {publishing && <DeployDialog siteId={s.siteId} siteName={s.siteName} onClose={() => setPublishing(false)}
+        onDeployed={() => { setPublishing(false); void a.after(api.autopilotReviewPost(a.taskId, s.siteId, "published"), "Post published"); }} />}
+    </section>
+  );
+}
+
 function DeployRun({ s, a }: { s: RunSite; a: Actions }) {
   const d = s.deploy!;
   const l: Look = d.state === "running" ? "deploying" : d.state === "deployed" ? "deployed" : d.state === "failed" ? "deployfail" : "stopped";

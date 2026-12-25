@@ -5,7 +5,7 @@ import { JiraClient } from "./jira.js";
 import type { JobRunner } from "./jobs.js";
 import { secrets } from "./secrets.js";
 import { JsonStore, newId } from "./store.js";
-import type { ApprovalMode, DeployItem, Job, JobOrigin, RunOutcome, Site } from "./types.js";
+import type { ApprovalMode, DeployItem, Job, JobOrigin, RunOutcome, RunPost, Site } from "./types.js";
 import { log } from "./usage.js";
 import type { PreflightResult } from "./preflight.js";
 
@@ -30,8 +30,8 @@ import type { PreflightResult } from "./preflight.js";
 export type RunState = "todo" | "queued" | "running" | "review" | "done" | "failed" | "stopped" | "skipped";
 export type Priority = "highest" | "high" | "medium" | "low" | "lowest";
 export const PRIORITIES: Priority[] = ["highest", "high", "medium", "low", "lowest"];
-const MODES: ApprovalMode[] = ["every", "request", "auto", "safe", "report"];
-const MODE_TEXT: Record<ApprovalMode, string> = { every: "every change approved", request: "one approval per site", auto: "changes run without asking", safe: "safe changes run, the rest is listed for you", report: "nothing is changed, findings are reported" };
+const MODES: ApprovalMode[] = ["every", "request", "auto", "safe", "report", "drafts"];
+const MODE_TEXT: Record<ApprovalMode, string> = { every: "every change approved", request: "one approval per site", auto: "changes run without asking", safe: "safe changes run, the rest is listed for you", report: "nothing is changed, findings are reported", drafts: "drafts only, you publish" };
 /** Whose Jira (and spend) the root key's work goes to: the same owner id adminRoutes.jiraOwner() gives it. */
 export const ROOT_OWNER = "_root";
 
@@ -60,6 +60,34 @@ export interface TaskRun {
   deploy?: RunDeploy;
   /** The site chat a person opened from this run with "Ask DORA" (the same failure opens the same chat again). */
   fix?: { jobId: string; attempt: number; at: string };
+  /** The blog post this run wrote (a draft), for its review page. */
+  post?: RunPost;
+  /** What the person did with that post: published it (deployed) or discarded it (the draft was undone). */
+  review?: { state: "published" | "discarded"; by: string; at: string };
+}
+
+/** The last blog post a session wrote and still has (not undone), from its tool calls. */
+export function postOf(job: Job): RunPost | undefined {
+  let input: any;
+  let post: RunPost | undefined;
+  for (const e of job.events ?? []) {
+    if (e.data.tool !== "create_blog_post") continue;
+    if (e.type === "tool_start") input = e.data.input;
+    else if (e.type === "tool_end" && e.data.ok !== false && input) {
+      const ui = (e.data.ui ?? {}) as Record<string, any>;
+      post = {
+        title: String(input.title ?? ""), content: String(input.content ?? ""), excerpt: input.excerpt, metaDescription: input.metaDescription,
+        categories: Array.isArray(ui.categories) ? ui.categories : Array.isArray(input.categories) ? input.categories : [],
+        tags: Array.isArray(ui.tags) ? ui.tags : Array.isArray(input.tags) ? input.tags : [],
+        ...(typeof ui.id === "number" ? { postId: ui.id } : {}), ...(ui.changeId ? { changeId: String(ui.changeId) } : {}),
+        ...(ui.image ? { image: String(ui.image) } : {}), ...(ui.preview ? { preview: String(ui.preview) } : {}), ...(ui.edit ? { edit: String(ui.edit) } : {}),
+        ...(typeof ui.words === "number" ? { words: ui.words } : {}), at: e.ts,
+      };
+    }
+  }
+  if (!post?.title) return undefined;
+  const undone = post.changeId && (job.changes ?? []).find((c) => c.id === post!.changeId || c.id === "lc_" + post!.changeId)?.revertedAt;
+  return undone ? undefined : post;
 }
 
 export type DeployState = "running" | "deployed" | "failed" | "skipped" | "stopped";
@@ -254,6 +282,8 @@ export class Board {
       } else continue;
       // a fixed-step routine starts over in a new session (a new attempt with its own log), never continues the old one
       if (t.pipeline) { r.resume = undefined; r.jobId = undefined; r.outcome = undefined; r.deploy = undefined; }
+      // a new attempt writes its own post: the old one stays on the site as a draft, it is no longer this run's
+      if (!r.resume) { r.post = undefined; r.review = undefined; }
       r.state = "queued"; r.queuedAt = now; r.error = undefined; r.stopped = undefined; r.finishedAt = undefined;
       queued++;
     }
@@ -373,6 +403,16 @@ export class Board {
     return this.store.put(t);
   }
 
+  /** The person published or discarded the post this run wrote. */
+  setReview(id: string, siteId: string, state: "published" | "discarded", by: string): BoardTask {
+    const t = this.mustGet(id);
+    const r = t.runs.find((x) => x.siteId === siteId);
+    if (!r?.post) throw new BoardError(404, "This website wrote no post in this run.");
+    r.review = { state, by, at: iso() };
+    t.updatedAt = iso();
+    return this.store.put(t);
+  }
+
   setJira(id: string, jira: TaskJira | undefined) {
     const t = this.mustGet(id);
     t.jira = jira; t.updatedAt = iso();
@@ -447,6 +487,7 @@ export class Board {
       if (r.state === "done" || r.state === "failed") r.stopped = undefined;
       if (r.state === "done") r.result = excerpt(job.result);
       if (r.state === "done" || r.state === "failed") r.outcome = job.outcome;
+      if (r.state === "done" && !r.review) { const p = postOf(job); if (p) r.post = p; else delete r.post; }
       if (r.state === "skipped") r.result = undefined;
       r.error = r.state === "skipped" ? job.skipReason : r.state === "failed" ? (job.error || (job.status === "interrupted" ? "The server restarted while it worked. Start it again to continue." : "The session failed.")) : undefined;
       if (FINAL.includes(r.state) && !FINAL.includes(prev)) r.finishedAt = iso();

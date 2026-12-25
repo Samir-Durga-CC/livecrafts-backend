@@ -28,10 +28,21 @@ export const REPORT_REFUSAL =
 
 export const isSafeAuto = (tool: string) => SAFE_AUTO_TOOLS.has(tool);
 
+/**
+ * Approval mode "drafts" (custom routines, e.g. the daily blog post): nobody is watching and nothing goes live. The
+ * agent may make drafts (a post, a page, a change, an AI image in the Media Library) and nothing else; the person
+ * publishes from the run's review page.
+ */
+export const DRAFT_TOOLS = new Set<string>(["create_blog_post", "generate_image", "make_change", "create_page", "set_post_terms", "revert_change"]);
+export const DRAFTS_REFUSAL =
+  "Custom routine: it only makes drafts (a blog post, a page, a draft change, an AI image), so this was not done and nobody is asked now. " +
+  "Do not retry it. Mention it in your final summary if it matters, then carry on.";
+
 /** For the two background modes: null = run it, a string = refused with that reason. Other modes: null (not decided here). */
 export function backgroundRefusal(mode: string, tool: string): string | null {
   if (mode === "report") return REPORT_REFUSAL;
   if (mode === "safe") return isSafeAuto(tool) ? null : SAFE_REFUSAL;
+  if (mode === "drafts") return DRAFT_TOOLS.has(tool) ? null : DRAFTS_REFUSAL;
   return null;
 }
-export const isBackgroundMode = (mode: string) => mode === "safe" || mode === "report";
+export const isBackgroundMode = (mode: string) => mode === "safe" || mode === "report" || mode === "drafts";

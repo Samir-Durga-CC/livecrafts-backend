@@ -91,6 +91,8 @@ export default function DashboardPage() {
       out.push({ key: `esc-${e.taskId}-${e.siteId}`, tone: e.severity === "P1" ? "danger" : "warning", kind: "autofail", title: e.title, detail: `Automation failed · ${humanizeError(e.what).title}`, site: siteName(e.siteId), action: "Open run", go: () => navigate(runHref(e.taskId, e.siteId)) });
     for (const a of autopilot?.approvals ?? [])
       out.push({ key: `apr-${a.taskId}-${a.siteId}`, tone: "warning", kind: "approve", title: a.title, detail: `Automation · ${a.pending} change${a.pending === 1 ? "" : "s"} to approve`, site: siteName(a.siteId), action: "Review", go: () => navigate(runHref(a.taskId, a.siteId)) });
+    for (const p of autopilot?.posts ?? [])
+      out.push({ key: `apr-post-${p.taskId}-${p.siteId}`, tone: "warning", kind: "approve", title: p.postTitle, detail: "Automation · a new post to publish", site: siteName(p.siteId), action: "Review post", go: () => navigate(runHref(p.taskId, p.siteId)) });
     for (const j of jobs) if ((j.status === "failed" || j.status === "interrupted") && !isRun(j) && !isCentral(j) && Date.now() - Date.parse(j.updatedAt) < DAY)
       out.push({ key: `fail-${j.id}`, tone: "danger", kind: "failed", title: shell.titleOf(j), detail: j.error ? humanizeError(j.error).title : "The run stopped before it finished.", site: siteName(j.siteId) || "New website", action: "Open", go: () => navigate(chatUrl(j)),
         alt: { label: "Retry", go: () => { api.resume(j.id).then(() => { toast.success("Running again"); shell.refreshJobs(); }).catch((e) => toast.error((e as Error).message)); } } });

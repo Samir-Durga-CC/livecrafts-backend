@@ -15,7 +15,8 @@ import { LOOK_WORD, LookIcon, countdown, isBad, isMoving, runLook, runNumber, ty
 /**
  * The Automation page, one screen with three parts:
  *   Needs you  what the newest run of each routine left for a person: updates ready to deploy (Deploy), changes to
- *              approve (Review), websites that failed (Ask DORA, Re-run). Each decision shows here once.
+ *              approve (Review), websites that failed (Ask DORA, Re-run), and every post a custom routine wrote that
+ *              waits to be published (Review post). Each decision shows here once.
  *   Routines   each routine with its last runs, its next run (a live countdown), Run now, Edit (the routine's popup)
  *              and a menu (pause, stop, report, delete). Picking one shows only its runs.
  *   Runs       one row per run of a routine, newest first, ten to a page, like a CI's workflow runs; a run opens its
@@ -29,7 +30,7 @@ const exactly = (iso: string) => new Date(iso).toLocaleString([], { weekday: "sh
 const since = (iso: string) => { const a = ago(iso); return a === "now" ? "just now" : `${a} ago`; };
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const glyphs: Record<string, typeof Lu.Activity> = {
-  "health-fix": Lu.Activity, "plugin-updates": Lu.Puzzle, speed: Lu.Gauge, "vuln-scan": Lu.ShieldCheck, "broken-links": Lu.Link, "blog-draft": Lu.Pencil,
+  "health-fix": Lu.Activity, "plugin-updates": Lu.Puzzle, speed: Lu.Gauge, "vuln-scan": Lu.ShieldCheck, "broken-links": Lu.Link, "blog-draft": Lu.Pencil, custom: Lu.FileText,
 };
 const routineOf = (t: BoardTask, routines: Routine[]) => routines.find((r) => t.labels.includes("routine:" + r.id) || r.lastTaskId === t.id);
 const titleOf = (t: BoardTask, owner?: Routine) => owner?.name ?? t.title.replace(/\s*\([^)]*\)\s*$/, "");
@@ -41,18 +42,21 @@ export function taskLook(t: BoardTask): Look {
   if (t.preflight?.status === "checking" || looks.some(isMoving)) return "running";
   if (looks.some(isBad)) return "failed";
   if (looks.includes("review")) return "review";
+  if (looks.includes("topublish")) return "topublish";
   if (looks.includes("ready")) return "ready";
   if (!looks.length || looks.every((l) => l === "todo")) return "todo";
   if (looks.every((l) => l === "skipped")) return "skipped";
   if (looks.every((l) => l === "deployed")) return "deployed";
+  if (looks.every((l) => l === "published")) return "published";
+  if (looks.every((l) => l === "discarded")) return "discarded";
   return "done";
 }
-const RUN_FILTERS: Look[] = ["running", "ready", "review", "failed", "done", "deployed", "skipped", "todo"];
+const RUN_FILTERS: Look[] = ["running", "ready", "topublish", "review", "failed", "done", "deployed", "published", "skipped", "todo"];
 
 /** "2 ready · 1 failed" / "3 passed": how the websites of a run ended. */
 function siteSummary(t: BoardTask) {
-  const words: Array<[string, string]> = [["running", "running"], ["deploying", "deploying"], ["review", "to review"], ["ready", "ready"], ["failed", "failed"],
-    ["deployed", "deployed"], ["passed", "passed"], ["early", "finished early"], ["stopped", "paused"], ["todo", "not started"]];
+  const words: Array<[string, string]> = [["running", "running"], ["deploying", "deploying"], ["review", "to review"], ["topublish", "post to publish"], ["ready", "ready"], ["failed", "failed"],
+    ["deployed", "deployed"], ["published", "published"], ["discarded", "discarded"], ["passed", "passed"], ["early", "finished early"], ["stopped", "paused"], ["todo", "not started"]];
   const count = new Map<string, number>();
   for (const r of t.runs) {
     const l = runLook(r);
@@ -70,14 +74,18 @@ function duration(t: BoardTask, moving: boolean) {
   return elapsed(starts[0], moving || !ends.length ? Date.now() : Date.parse(ends.at(-1)!));
 }
 
-type Need = { kind: "ready" | "review" | "failed"; r?: Routine; t: BoardTask; runs: TaskRun[] };
-/** What the newest run of each routine (and each run started from a Jira ticket) left for a person. */
+type Need = { kind: "ready" | "review" | "failed" | "topublish"; r?: Routine; t: BoardTask; runs: TaskRun[] };
+/**
+ * What the newest run of each routine (and each run started from a Jira ticket) left for a person, then every post a
+ * custom routine wrote that nobody has published or discarded yet (each post is its own piece of work, not replaced).
+ */
 export function needsOf(data: AutopilotState): Need[] {
+  const posts = data.recent.flatMap((t) => t.runs.filter((x) => runLook(x) === "topublish").map((x) => ({ kind: "topublish" as const, r: routineOf(t, data.routines), t, runs: [x] })));
   const tasks = [
     ...data.routines.map((r) => data.recent.find((t) => t.id === r.lastTaskId)).filter((t): t is BoardTask => !!t),
     ...data.recent.filter((t) => !routineOf(t, data.routines)).slice(0, 5),
   ];
-  return tasks.flatMap((t) => {
+  return [...posts, ...tasks.flatMap((t) => {
     const r = routineOf(t, data.routines);
     const of = (f: (l: Look) => boolean) => t.runs.filter((x) => f(runLook(x)));
     const ready = of((l) => l === "ready"), review = of((l) => l === "review"), bad = of(isBad);
@@ -86,7 +94,7 @@ export function needsOf(data: AutopilotState): Need[] {
       ...(review.length ? [{ kind: "review" as const, r, t, runs: review }] : []),
       ...(bad.length ? [{ kind: "failed" as const, r, t, runs: bad }] : []),
     ];
-  });
+  })];
 }
 
 export function RunExplorer({ data, sites, routineId, onRoutine, onEdit, onDelete, onReport, refresh, running }: {
@@ -158,18 +166,22 @@ export function RunExplorer({ data, sites, routineId, onRoutine, onEdit, onDelet
           const first = rs[0];
           const run = `${titleOf(t, r)} ${runNumber(t.key)}`;
           return <article key={kind + t.id} className={cx("ap-now-card", kind)}>
-            <span className="ap-now-ico" aria-hidden="true">{kind === "ready" ? <Icon.ArrowUp size={16} /> : kind === "review" ? <Lu.ListChecks size={16} /> : <Lu.CircleAlert size={16} />}</span>
+            <span className="ap-now-ico" aria-hidden="true">{kind === "ready" ? <Icon.ArrowUp size={16} /> : kind === "topublish" ? <Lu.FileText size={16} /> : kind === "review" ? <Lu.ListChecks size={16} /> : <Lu.CircleAlert size={16} />}</span>
             <div className="ap-now-text">
               <b className="num">{kind === "ready" ? `${plural(n, "update")} ready to deploy`
+                : kind === "topublish" ? `New post: “${first.post?.title ?? "Untitled"}”`
                 : kind === "review" ? `${plural(pend, "change")} to approve`
                 : rs.length === 1 ? `${name(first.siteId)} failed` : `${rs.length} websites failed`}</b>
-              <small>{run} · {kind === "failed" ? (first.error ?? "See the run for why").replace(/\s+/g, " ").slice(0, 90) : rs.map((x) => name(x.siteId)).join(", ")}</small>
+              <small>{run} · {kind === "failed" ? (first.error ?? "See the run for why").replace(/\s+/g, " ").slice(0, 90)
+                : kind === "topublish" ? `${name(first.siteId)}${first.post?.words ? ` · ${first.post.words} words` : ""} · ready to publish`
+                : rs.map((x) => name(x.siteId)).join(", ")}</small>
             </div>
             <div className="ap-now-acts">
               {kind === "ready" ? <>
                 <a className="btn ghost sm" href={runHref(t.id, rs.length === 1 ? first.siteId : undefined)}>Review</a>
                 <button type="button" className="btn primary sm" disabled={pending} onClick={() => void deploy(t, rs)}><Lu.ArrowUpRight size={13} />{rs.length > 1 ? "Deploy all" : "Deploy"}</button>
-              </> : kind === "review" ? <a className="btn sm" href={runHref(t.id, rs.length === 1 ? first.siteId : undefined)}><Lu.ListChecks size={13} />Review</a>
+              </> : kind === "topublish" ? <a className="btn primary sm" href={runHref(t.id, first.siteId)}><Lu.FileText size={13} />Review post</a>
+              : kind === "review" ? <a className="btn sm" href={runHref(t.id, rs.length === 1 ? first.siteId : undefined)}><Lu.ListChecks size={13} />Review</a>
               : <>
                 {rs.length === 1 && <button type="button" className="btn sm" disabled={pending} onClick={() => askDora(t, first)}><Mark size={13} mono />{first.fix ? "DORA's chat" : "Ask DORA"}</button>}
                 {rs.length > 1 && <a className="btn sm" href={runHref(t.id)}>Open run</a>}
@@ -178,7 +190,7 @@ export function RunExplorer({ data, sites, routineId, onRoutine, onEdit, onDelet
             </div>
           </article>;
         })}
-      </div> : <p className="ap-none"><Lu.CircleCheck size={16} />Nothing needs you. Updates ready to deploy, changes to approve and failed websites show up here.</p>}
+      </div> : <p className="ap-none"><Lu.CircleCheck size={16} />Nothing needs you. Updates ready to deploy, posts to publish, changes to approve and failed websites show up here.</p>}
     </section>
 
     <section className="routine-index" aria-labelledby="ap-routines-title">
@@ -191,11 +203,12 @@ export function RunExplorer({ data, sites, routineId, onRoutine, onEdit, onDelet
         const left = countdown(r.nextRunAt);
         const kinds = r.kinds?.length ? r.kinds : [r.kind];
         const std = r.autonomy === "standard";
+        const custom = kinds.includes("custom");
         return <div key={r.id} className={cx("routine-line", routine === r && "selected", !r.active && "paused")}>
           <button className="routine-choose" onClick={() => onRoutine(routine === r ? "" : r.id)} aria-pressed={routine === r} title={routine === r ? "Show every routine's runs" : `Show only ${r.name}'s runs`}>
             <span className="routine-glyph"><Glyph size={17} /></span>
-            <span className="routine-name"><b>{r.name}<span className={cx("routine-mode", std ? "std" : "ai")}>{std ? "Standard · no AI" : "AI"}</span></b>
-              <small>{plural(r.siteIds.length, "website")} · {kinds.map((k) => data.kinds[k]?.label ?? k).join(" · ")}</small></span>
+            <span className="routine-name"><b>{r.name}<span className={cx("routine-mode", std ? "std" : "ai")}>{std ? "Standard · no AI" : custom ? "Custom · drafts" : "AI"}</span></b>
+              <small>{custom ? `${name(r.siteIds[0] ?? "")} · ${r.template === "blog" ? "Writes a blog post" : "Follows your instructions"}` : `${plural(r.siteIds.length, "website")} · ${kinds.map((k) => data.kinds[k]?.label ?? k).join(" · ")}`}</small></span>
             <span className="routine-strip" aria-label="Last runs, oldest first">
               {tasks.slice(0, 10).reverse().map((t) => { const l = taskLook(t); return <i key={t.id} className={l} title={`${runNumber(t.key)} · ${LOOK_WORD[l]} · ${since(t.createdAt)}`} />; })}
               {!tasks.length && <small>No runs yet</small>}
@@ -248,7 +261,7 @@ export function RunExplorer({ data, sites, routineId, onRoutine, onEdit, onDelet
           const moving = l === "running";
           const latest = isLatest(t);
           const of = (f: (x: Look) => boolean) => t.runs.filter((x) => f(runLook(x)));
-          const ready = of((x) => x === "ready"), bad = of(isBad), review = of((x) => x === "review");
+          const ready = of((x) => x === "ready"), bad = of(isBad), review = of((x) => x === "review"), post = of((x) => x === "topublish");
           const title = titleOf(t, owner);
           return <div className={cx("run-row", l, !latest && "old")} key={t.id} role="listitem">
             <span className={cx("run-row-ico", l)} title={LOOK_WORD[l]}><LookIcon look={l} size={16} /><span className="sr-only">{LOOK_WORD[l]}</span></span>
@@ -266,6 +279,7 @@ export function RunExplorer({ data, sites, routineId, onRoutine, onEdit, onDelet
             <span className="run-row-act">
               {moving ? <a className="btn sm" href={runHref(t.id)}><Lu.ScrollText size={13} />Watch</a>
                 : ready.length && latest ? <button type="button" className="btn primary sm" disabled={pending} onClick={() => void deploy(t, ready)}><Lu.ArrowUpRight size={13} />{ready.length > 1 ? "Deploy all" : "Deploy"}</button>
+                : post.length ? <a className="btn primary sm" href={runHref(t.id, post[0].siteId)}><Lu.FileText size={13} />Review post</a>
                 : review.length ? <a className="btn sm" href={runHref(t.id, review.length === 1 ? review[0].siteId : undefined)}><Lu.ListChecks size={13} />Review</a>
                 : bad.length === 1 && latest ? <button type="button" className="btn sm" disabled={pending} onClick={() => askDora(t, bad[0])}><Mark size={13} mono />{bad[0].fix ? "DORA's chat" : "Ask DORA"}</button>
                 : <a className="run-row-link" href={runHref(t.id)}>View run <Lu.ArrowRight size={14} /></a>}

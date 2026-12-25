@@ -35,6 +35,9 @@ export interface RunSite {
   deploy?: RunDeploy & { steps: RunStep[]; log: RunLogLine[] };
   /** The site chat "Ask DORA" opened for this run (same attempt = same chat). */
   fix?: { jobId: string; attempt: number; at: string; status?: string; title?: string };
+  /** The blog post this run wrote (a draft) and what the person did with it. */
+  post?: TaskRun["post"];
+  review?: TaskRun["review"];
 }
 export interface RunView {
   task: {
@@ -202,6 +205,7 @@ export function buildRunView(t: BoardTask, getJob: (id: string) => Job | undefin
         activity: running && job?.status === "running" ? { tool: running.tool!, detail: running.detail, since: running.ts } : null,
         ...(r.outcome ? { outcome: r.outcome } : job?.outcome && OVER.has(job.status) ? { outcome: job.outcome } : {}),
         ...(r.deploy ? { deploy: { ...r.deploy, ...(() => { const d = r.deploy!.jobId ? getJob(r.deploy!.jobId) : undefined; const x = stepsAndLog(d, r.deploy!.finishedAt); return { steps: x.steps, log: x.log, result: d?.result ?? r.deploy!.result }; })() } } : {}),
+        ...(r.post ? { post: r.post } : {}), ...(r.review ? { review: r.review } : {}),
         ...(r.fix ? { fix: { ...r.fix, ...(() => { const f = getJob(r.fix!.jobId); return f ? { status: f.status, title: f.title } : {}; })() } } : {}),
       };
     }),

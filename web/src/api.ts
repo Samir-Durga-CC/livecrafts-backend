@@ -111,6 +111,8 @@ export const api = {
   /** Run websites again, a new attempt each: some, the failed ones, or all. */
   autopilotRerun: (taskId: string, b: { siteIds?: string[]; failed?: boolean } = {}) => request<BoardTask>("POST", `/autopilot/runs/${encodeURIComponent(taskId)}/rerun`, b),
   /** "Ask DORA": the website's chat for this failure (made once per attempt). */
+  /** A custom run's post: "published" after the Deploy dialog put it live, or "discarded" (the draft is undone on the site). */
+  autopilotReviewPost: (taskId: string, siteId: string, state: "published" | "discarded") => request<BoardTask>("POST", `/autopilot/runs/${encodeURIComponent(taskId)}/review`, { siteId, state }),
   autopilotAskDora: (taskId: string, siteId: string, model?: string) => request<{ jobId: string; reused: boolean }>("POST", `/autopilot/runs/${encodeURIComponent(taskId)}/ask`, { siteId, ...(model ? { model } : {}) }),
   /** Approve what one run (or one website of it) is waiting for. */
   autopilotApproveRun: (taskId: string, siteId?: string) =>

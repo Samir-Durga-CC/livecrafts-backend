@@ -44,6 +44,31 @@ const model = mockModel(async ({ prompt }: any) => {
   const out = lastTool?.output?.value ?? lastTool?.output;
   const wanted = user.match(/\bto\s+["“]?(.+?)["”]?\s*$/i)?.[1];
 
+  // A custom routine's run (Automation › New routine › Custom, e.g. the daily blog): writes one post as a draft.
+  if (/CUSTOM ROUTINE/.test(user)) {
+    const items = (done: number) => ["Find today's AI trend", "Write the post", "Save it as a draft"].map((content, i) => ({ content, status: i < done ? "completed" : i === done ? "in_progress" : "pending" }));
+    if (!plans) return call("update_plan", { intro: "Today's post from the routine's instructions.", items: items(0) });
+    if (!ran.includes("create_blog_post")) return call("create_blog_post", {
+      title: "Small AI models now run on your phone: what it means for your shop",
+      excerpt: "This week three phone makers shipped AI that works offline. Here is what changes for a small business, and one way to use it tomorrow.",
+      metaDescription: "AI that runs on the phone, without the cloud: what it is, why it matters to small businesses and how to use it this week.",
+      content: [
+        "<!-- wp:paragraph --><p>This week, three phone makers shipped assistants that run <strong>on the phone itself</strong>, without sending what you type to the cloud.</p><!-- /wp:paragraph -->",
+        "<!-- wp:heading --><h2>What it is</h2><!-- /wp:heading -->",
+        "<!-- wp:paragraph --><p>A small language model is a compact AI that fits in a phone's memory. It is less clever than the big ones, but it answers instantly and works offline.</p><!-- /wp:paragraph -->",
+        "<!-- wp:heading --><h2>Why it matters to you</h2><!-- /wp:heading -->",
+        "<!-- wp:list --><ul><li>Customer notes stay on your phone.</li><li>It works in a basement shop with no signal.</li><li>No monthly fee for simple tasks.</li></ul><!-- /wp:list -->",
+        "<!-- wp:heading --><h2>Try it this week</h2><!-- /wp:heading -->",
+        "<!-- wp:paragraph --><p>Ask it to turn a photo of a handwritten order into a tidy list, then paste the list into your invoice.</p><!-- /wp:paragraph -->",
+        "<!-- wp:heading --><h2>Sources</h2><!-- /wp:heading -->",
+        "<!-- wp:list --><ul><li><a href=\"https://example.com/phone-ai-launch\">Phone makers ship offline AI</a></li><li><a href=\"https://example.org/small-models\">What small language models can do</a></li></ul><!-- /wp:list -->",
+      ].join("\n"),
+      categories: ["Performance"], tags: ["speed"], reason: "Today's post",
+    });
+    if (plans < 2) return call("update_plan", { items: items(3) });
+    return say("**Wrote today's post as a draft:** “Small AI models now run on your phone”. I picked it because three phone makers shipped offline AI this week. Sources: two articles, linked at the end of the post.");
+  }
+
   // DORA, the central agent (one conversation over every website): answers from its read tools, hands work out with
   // start_site_threads. Say "what needs me", "automation", "tickets", or an instruction like "update the footer to 2027 on every site".
   if (prompt.some((m: any) => m.role === "system" && String(m.content).includes("DORA's central agent"))) {
@@ -162,6 +187,9 @@ sites.put({ id: "site_offline", name: "Old shop (offline preview)", url: "http:/
 // An HTML website served from a COPY of its folder: PREVIEW_WEB_DIR=<folder>. A deploy writes into that folder.
 const web = process.env.PREVIEW_WEB_DIR ? await startWebFolder(process.env.PREVIEW_WEB_DIR) : null;
 if (web) webSiteStore().put({ id: "web_preview", name: process.env.PREVIEW_WEB_NAME ?? "HTML site (preview)", url: web.url, createdAt: new Date().toISOString() });
+// The preview's model is the scripted stand-in above: Automation's checks before a run must not ping a real one.
+const { autopilot } = await import("../src/autopilot.js");
+(autopilot as any).checks = { testModel: async () => ({ ok: true, reply: "ok" }), openBrowser: async () => ({}), sleep: async () => {} };
 const runner = new JobRunner(jobs, sites, buildAgent(files, { model, hostinger: null, ...(web ? {} : { browser: null }) }));
 const port = Number(process.env.PREVIEW_PORT ?? 8799);
 createApp(runner, sites, files, web ? { web: { skipHostCheck: true, remoteFor: () => web.remote } } : {}).listen(port, "127.0.0.1", () => {

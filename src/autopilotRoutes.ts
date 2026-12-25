@@ -22,6 +22,7 @@ import { compileThemeJson, lintCss, lintTokens, parseDesignMd, TokenError } from
  *   POST   /autopilot/runs/:taskId/deploy { siteId? }  deploy what a standard run prepared (one site, or every ready one)
  *   POST   /autopilot/runs/:taskId/rerun  { siteIds? | failed: true }  run sites again (a new attempt each)
  *   POST   /autopilot/runs/:taskId/ask    { siteId, model? }  "Ask DORA": the site chat for this failure (made once)
+ *   POST   /autopilot/runs/:taskId/review { siteId, state: published | discarded }  a custom run's post: mark it published (after the Deploy dialog) or discard the draft
  * /design:
  *   GET    /design/catalog               sections and motion presets
  *   POST   /design/tokens                { md, css? } → tokens, theme.json, lint issues
@@ -34,6 +35,12 @@ function fixPrompt(t: BoardTask, s: RunSite, siteName: string): string {
   const lines = (deployFailed ? deployFailed.log : s.log).filter((l) => l.kind === "tool" || l.kind === "error").slice(-14)
     .map((l) => `- ${l.kind === "error" ? "ERROR" : l.ok === false ? "FAILED" : "ok"} ${l.tool ?? ""}${l.detail ? ` (${l.detail})` : ""}${l.text ? `: ${l.text.replace(/\s+/g, " ").slice(0, 200)}` : ""}`);
   const warnings = s.outcome?.warnings ?? [];
+  // a post waiting for review: the person wants changes to the draft, and says what in this chat
+  if (s.post && !s.review && s.state === "done") return [
+    `The routine run ${t.key} "${t.title}" wrote this blog post on ${siteName} as a draft: "${s.post.title}"${s.post.postId ? ` (post ${s.post.postId})` : ""}${s.post.preview ? `, preview: ${s.post.preview}` : ""}.`,
+    "",
+    "I want changes to it. Say in one line that you have the draft open, then wait for what I want changed. Change this draft (not a new post), keep it a draft, and tell me when it is ready to publish.",
+  ].join("\n");
   return [
     deployFailed ? `The deploy on ${siteName} (from the routine run ${t.key} "${t.title}") ${deployFailed.state === "skipped" ? "was skipped" : "failed"}. Find out why and fix it.`
       : s.state === "failed" ? `The routine run ${t.key} "${t.title}" failed on ${siteName}. Find out why and fix it.`
@@ -68,6 +75,23 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
       const view = buildRunView(t, (id) => c.runner.get(id), (id) => c.sites.get(id));
       const routine = view.task.routineId ? autopilot.get(view.task.routineId) : undefined;
       return send(res, 200, { ...view, task: { ...view.task, latest: !routine || routine.lastTaskId === t.id } }), true;
+    }
+    const rev = /^\/autopilot\/runs\/([\w-]+)\/review$/.exec(url.pathname);
+    if (rev && req.method === "POST") {
+      const t = board.get(rev[1]);
+      if (!t || !t.labels.includes("autopilot")) return send(res, 404, { error: "No such run." }), true;
+      const b = await readJson(req).catch(() => ({} as Record<string, unknown>));
+      const r = t.runs.find((x) => x.siteId === b.siteId);
+      const state = b.state === "published" || b.state === "discarded" ? b.state : undefined;
+      if (!r?.post || !state) return send(res, 400, { error: "Pick a website of this run that wrote a post, and published or discarded." }), true;
+      if (r.review) return send(res, 409, { error: `This post was already ${r.review.state}.` }), true;
+      // discard = undo the draft on the site (the post goes; its AI pictures stay in the Media Library)
+      if (state === "discarded" && r.jobId && r.post.changeId) {
+        const id = r.post.changeId.startsWith("lc_") ? r.post.changeId : `lc_${r.post.changeId}`;
+        try { await c.runner.revertChange(r.jobId, id, "button"); }
+        catch (e) { if (!/already reverted/i.test((e as Error).message)) return send(res, 502, { error: `The draft could not be removed: ${(e as Error).message}` }), true; }
+      }
+      return send(res, 200, board.setReview(t.id, r.siteId, state, who.name)), true;
     }
     const act = /^\/autopilot\/runs\/([\w-]+)\/(deploy|rerun|ask)$/.exec(url.pathname);
     if (act && req.method === "POST") {

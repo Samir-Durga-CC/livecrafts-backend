@@ -180,7 +180,8 @@ interface NavLink { key: RouteKey | "settings"; href: string; label: string; ico
 /** The sidebar: where you can go, your recent chats, and your account. */
 function Sidebar({ route }: { route: Route }) {
   const shell = useShell();
-  const approvals = shell.autopilot?.approvals.length ?? 0;
+  // changes to approve and posts to publish: both wait for the person on Automation
+  const approvals = (shell.autopilot?.approvals.length ?? 0) + (shell.autopilot?.posts?.length ?? 0);
   const wide = useMediaQuery("(min-width: 900px)");
   const settingsOn = route.key === "chat" && new URLSearchParams(route.search).get("view") === "settings";
   const main: NavLink[] = [

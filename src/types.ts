@@ -23,9 +23,12 @@ export interface Site {
  *  request - the assistant shows its plan once per request; after one yes it carries out all steps
  *  auto    - no approval; every change is still verified and can be reverted
  */
-/** Background routines: "safe" (Auto-safe: safe changes run, the rest is refused) and "report" (every change refused); neither waits (src/autoSafe.ts). */
-export type ApprovalMode = "every" | "request" | "auto" | "safe" | "report";
-export const APPROVAL_MODES: ApprovalMode[] = ["every", "request", "auto", "safe", "report"];
+/**
+ * Background routines: "safe" (Auto-safe: safe changes run, the rest is refused), "report" (every change refused) and
+ * "drafts" (custom routines: drafts are made, anything else refused); none of them waits (src/autoSafe.ts).
+ */
+export type ApprovalMode = "every" | "request" | "auto" | "safe" | "report" | "drafts";
+export const APPROVAL_MODES: ApprovalMode[] = ["every", "request", "auto", "safe", "report", "drafts"];
 
 export type JobStatus = "queued" | "running" | "waiting_approval" | "paused" | "completed" | "failed" | "interrupted";
 
@@ -95,6 +98,14 @@ export interface JobOrigin { kind: "automation" | "board"; taskId: string; taskK
 export interface DeployItem { plugin: string; name: string; from: string; to: string; self?: boolean }
 export interface SpeedPair { phone: number | null; desktop: number | null }
 /** What a finished routine run (or deploy run) found, for its run page. */
+/** A blog post a run wrote (create_blog_post), kept on the run for its review page: a draft until a person publishes it. */
+export interface RunPost {
+  title: string; content: string; excerpt?: string; metaDescription?: string;
+  categories: string[]; tags: string[];
+  postId?: number; changeId?: string; image?: string; preview?: string; edit?: string; words?: number;
+  at: string;
+}
+
 export interface RunOutcome {
   /** Updates prepared and safe to deploy (minor / patch, compatible). */
   ready?: DeployItem[];

@@ -1147,7 +1147,7 @@ export class JobRunner {
         !!this.localServerUrl &&
         !connector.connected() &&
         process.env.LC_CLAUDE_NATIVE_MCP !== "0" &&
-        (mode === "auto" || mode === "safe" || mode === "report" || (mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1)));
+        (mode === "auto" || mode === "safe" || mode === "report" || mode === "drafts" || (mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1)));
 
       if (canNativeMcp) {
         const cli = await claudeCliStatus(false).catch(() => null);

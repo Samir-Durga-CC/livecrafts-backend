@@ -28,6 +28,25 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 
 
+/** The daily blog template's instructions: written once, every run follows them and picks its own topic. */
+const BLOG_INSTRUCTIONS = [
+  "Write one blog post about the newest AI trend from the last two days.",
+  "Audience: small-business owners who are not technical.",
+  "Explain what it is, why it matters to them and how they could use it, with one practical example.",
+  "Friendly, plain English, 800–1,000 words, clear H2 sections.",
+  "Add a featured image and one image inside the post.",
+  "End with the sources.",
+].join("\n");
+
+const TYPE_ITEMS: Array<{ value: "standard" | "custom"; label: string }> = [
+  { value: "standard", label: "Standard" },
+  { value: "custom", label: "Custom" },
+];
+const TEMPLATE_ITEMS: Array<{ value: "blog" | "blank"; label: string }> = [
+  { value: "blog", label: "Daily AI blog" },
+  { value: "blank", label: "Blank" },
+];
+
 function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
   open: boolean;
   onClose: () => void;
@@ -37,8 +56,12 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
   onSaved: () => void;
 }) {
   const [name, setName] = useState("");
+  const [type, setType] = useState<"standard" | "custom">("standard");
   const [selectedKinds, setSelectedKinds] = useState<RoutineKind[]>(["health-fix"]);
   const [siteIds, setSiteIds] = useState<string[]>([]);
+  const [siteId, setSiteId] = useState("");
+  const [template, setTemplate] = useState<"blog" | "blank">("blog");
+  const [instructions, setInstructions] = useState("");
   const [every, setEvery] = useState<RoutineEvery>("weekly");
   const [day, setDay] = useState(1);
   const [time, setTime] = useState("09:00");
@@ -48,17 +71,26 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
   useEffect(() => {
     if (!open) return;
     if (initial) {
+      const custom = (initial.kinds ?? [initial.kind]).includes("custom");
       setName(initial.name);
-      setSelectedKinds(initial.kinds?.length ? initial.kinds : [initial.kind]);
+      setType(custom ? "custom" : "standard");
+      setSelectedKinds(custom ? ["health-fix", "plugin-updates"] : initial.kinds?.length ? initial.kinds : [initial.kind]);
       setSiteIds(initial.siteIds);
+      setSiteId(initial.siteIds[0] ?? sites[0]?.id ?? "");
+      setTemplate(initial.template === "blog" ? "blog" : "blank");
+      setInstructions(initial.instructions ?? "");
       setEvery(initial.every);
       setDay(initial.day);
       setTime(initial.time);
-      setAutonomy(initial.autonomy);
+      setAutonomy(initial.autonomy === "drafts" ? "standard" : initial.autonomy);
     } else {
       setName("");
+      setType("standard");
       setSelectedKinds(["health-fix", "plugin-updates"]);
       setSiteIds(sites.map((s) => s.id));
+      setSiteId(sites[0]?.id ?? "");
+      setTemplate("blog");
+      setInstructions(BLOG_INSTRUCTIONS);
       setEvery("weekly");
       setDay(1);
       setTime("09:00");
@@ -66,31 +98,40 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
     }
   }, [open, initial, sites]);
 
+  const custom = type === "custom";
+  /** Switching to Custom on a new routine: a blog post goes out every morning unless the person changes it. */
+  const chooseType = (v: "standard" | "custom") => {
+    setType(v);
+    if (v === "custom" && !initial) { setEvery("daily"); setTime("07:00"); }
+    if (v === "standard" && !initial) { setEvery("weekly"); setTime("09:00"); }
+  };
+  const chooseTemplate = (v: "blog" | "blank") => {
+    setTemplate(v);
+    // never throw away instructions the person wrote: only swap the template's own text
+    if (v === "blog" && !instructions.trim()) setInstructions(BLOG_INSTRUCTIONS);
+    if (v === "blank" && instructions === BLOG_INSTRUCTIONS) setInstructions("");
+  };
+
   const toggleKind = (k: RoutineKind) =>
     setSelectedKinds((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
 
   const toggleSite = (id: string) =>
     setSiteIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
+  const ready = custom ? !!siteId && instructions.trim().length >= 20 : siteIds.length > 0 && selectedKinds.length > 0;
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!siteIds.length || !selectedKinds.length) return;
+    if (!ready) return;
     setBusy(true);
     try {
-      const defaultName = selectedKinds.length === 1
-        ? kinds[selectedKinds[0]]?.label
+      const defaultName = custom ? (template === "blog" ? "Daily blog post" : "Custom routine")
+        : selectedKinds.length === 1 ? kinds[selectedKinds[0]]?.label
         : `${kinds[selectedKinds[0]]?.label ?? "AMC"} + ${selectedKinds.length - 1} more`;
-      const payload = {
-        name: name.trim() || defaultName,
-        kind: selectedKinds[0],
-        kinds: selectedKinds,
-        siteIds,
-        every,
-        day,
-        time,
-        tzOffset: new Date().getTimezoneOffset(),
-        autonomy,
-      };
+      const when = { every, day, time, tzOffset: new Date().getTimezoneOffset() };
+      const payload = custom
+        ? { name: name.trim() || defaultName, kind: "custom" as RoutineKind, kinds: ["custom" as RoutineKind], siteIds: [siteId], instructions: instructions.trim(), ...(template === "blog" ? { template: "blog" as const } : {}), ...when }
+        : { name: name.trim() || defaultName, kind: selectedKinds[0], kinds: selectedKinds, siteIds, autonomy, ...when };
       if (initial) {
         await api.updateRoutine(initial.id, payload);
         toast.success("Routine updated");
@@ -107,53 +148,82 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
     }
   };
 
-  const kindKeys = Object.keys(kinds) as RoutineKind[];
+  // the blog lives in Custom now; an older routine that still has the "Blog draft" task keeps it visible
+  const kindKeys = (Object.keys(kinds) as RoutineKind[]).filter((k) => k !== "custom" && (k !== "blog-draft" || selectedKinds.includes(k)));
   const safeList = [...new Set(selectedKinds.flatMap((k) => kinds[k]?.safe ?? []))];
+  const placeholder = custom ? (template === "blog" ? "Daily blog post" : "Custom routine") : selectedKinds.length === 1 ? (kinds[selectedKinds[0]]?.label ?? "Routine name") : "Weekly AMC Maintenance";
 
   return (
-    <Modal open={open} onClose={onClose} title={initial ? "Edit routine" : "New routine"} description="Select one or more AMC tasks to run as a unified checklist across your sites.">
+    <Modal open={open} onClose={onClose} title={initial ? "Edit routine" : "New routine"}
+      description={custom ? "DORA follows your instructions on every run and makes drafts. You review each result and publish it." : "Select one or more AMC tasks to run as a unified checklist across your sites."}>
       <form onSubmit={submit}>
         <div className="modal-body" style={{ display: "grid", gap: 14 }}>
+          <div className="field">
+            <span className="field-label">Type</span>
+            <Segmented aria-label="Routine type" value={type} onValueChange={(v) => chooseType(v as "standard" | "custom")} items={TYPE_ITEMS} />
+            <span className="field-hint">{custom ? "Your instructions, written once. AI does the work as drafts; you publish." : "Fixed checks with no AI; you deploy what they prepare."}</span>
+          </div>
+
           <label className="field">
             <span className="field-label">Routine name (optional)</span>
-            <input className="input" data-autofocus placeholder={selectedKinds.length === 1 ? (kinds[selectedKinds[0]]?.label ?? "Routine name") : "Weekly AMC Maintenance"} value={name} onChange={(e) => setName(e.target.value)} />
+            <input className="input" data-autofocus placeholder={placeholder} value={name} onChange={(e) => setName(e.target.value)} />
           </label>
 
-          <div className="field">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="field-label">AMC Tasks ({selectedKinds.length} selected)</span>
-              <button type="button" className="btn ghost sm" onClick={() => setSelectedKinds(selectedKinds.length === kindKeys.length ? [kindKeys[0]] : kindKeys)}>
-                {selectedKinds.length === kindKeys.length ? "Select one" : "Select all"}
-              </button>
+          {custom ? <>
+            <div className="field">
+              <span className="field-label">Start from</span>
+              <Segmented aria-label="Template" value={template} onValueChange={(v) => chooseTemplate(v as "blog" | "blank")} items={TEMPLATE_ITEMS} />
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, padding: "4px 2px" }}>
-              {kindKeys.map((k) => (
-                <label key={k} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer", padding: "6px 8px", borderRadius: 8, border: "1px solid var(--border)", background: selectedKinds.includes(k) ? "var(--surface-2, rgba(255,255,255,0.03))" : "transparent" }}>
-                  <Checkbox checked={selectedKinds.includes(k)} onCheckedChange={() => toggleKind(k)} />
-                  <span>{kinds[k].label}</span>
-                </label>
-              ))}
+            <label className="field">
+              <span className="field-label">Instructions</span>
+              <textarea className="textarea" rows={7} value={instructions} onChange={(e) => setInstructions(e.target.value)}
+                placeholder="What DORA should make on every run: the kind of post, the audience, the tone, the length, pictures." />
+              <span className="field-hint">Written once and used for every run. DORA picks each day's topic itself and never repeats one it already wrote.</span>
+            </label>
+            <label className="field">
+              <span className="field-label">Website</span>
+              <select className="select-native" value={siteId} onChange={(e) => setSiteId(e.target.value)}>
+                {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+              <span className="field-hint">One website per routine: the same post on several websites hurts their search ranking.</span>
+            </label>
+          </> : <>
+            <div className="field">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label">AMC Tasks ({selectedKinds.length} selected)</span>
+                <button type="button" className="btn ghost sm" onClick={() => setSelectedKinds(selectedKinds.length === kindKeys.length ? [kindKeys[0]] : kindKeys)}>
+                  {selectedKinds.length === kindKeys.length ? "Select one" : "Select all"}
+                </button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, padding: "4px 2px" }}>
+                {kindKeys.map((k) => (
+                  <label key={k} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer", padding: "6px 8px", borderRadius: 8, border: "1px solid var(--border)", background: selectedKinds.includes(k) ? "var(--surface-2, rgba(255,255,255,0.03))" : "transparent" }}>
+                    <Checkbox checked={selectedKinds.includes(k)} onCheckedChange={() => toggleKind(k)} />
+                    <span>{kinds[k].label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
-          </div>
 
-          <div className="field">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="field-label">Sites ({siteIds.length} selected)</span>
-              <button type="button" className="btn ghost sm" onClick={() => setSiteIds(siteIds.length === sites.length ? [] : sites.map((s) => s.id))}>
-                {siteIds.length === sites.length ? "Clear all" : "Select all"}
-              </button>
+            <div className="field">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="field-label">Sites ({siteIds.length} selected)</span>
+                <button type="button" className="btn ghost sm" onClick={() => setSiteIds(siteIds.length === sites.length ? [] : sites.map((s) => s.id))}>
+                  {siteIds.length === sites.length ? "Clear all" : "Select all"}
+                </button>
+              </div>
+              <div style={{ display: "grid", gap: 6, maxHeight: 150, overflowY: "auto", padding: "4px 2px", position: "relative" }}>
+                {sites.map((s) => (
+                  <label key={s.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+                    <Checkbox checked={siteIds.includes(s.id)} onCheckedChange={() => toggleSite(s.id)} />
+                    <span>{s.name}</span>
+                  </label>
+                ))}
+              </div>
             </div>
-            <div style={{ display: "grid", gap: 6, maxHeight: 150, overflowY: "auto", padding: "4px 2px", position: "relative" }}>
-              {sites.map((s) => (
-                <label key={s.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
-                  <Checkbox checked={siteIds.includes(s.id)} onCheckedChange={() => toggleSite(s.id)} />
-                  <span>{s.name}</span>
-                </label>
-              ))}
-            </div>
-          </div>
+          </>}
 
-          <div style={{ display: "grid", gridTemplateColumns: "1.4fr 0.8fr 0.8fr", gap: 10, alignItems: "end" }}>
+          <div className="routine-when">
             <div className="field">
               <span className="field-label">Schedule</span>
               <Segmented aria-label="Schedule frequency" value={every} onValueChange={(v) => setEvery(v as RoutineEvery)} items={EVERY_ITEMS} />
@@ -177,21 +247,28 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
             </label>
           </div>
 
-          <div className="field">
-            <span className="field-label">Autonomy</span>
-            <Segmented aria-label="Autonomy level" value={autonomy} onValueChange={(v) => setAutonomy(v as Autonomy)} items={AUTONOMY_ITEMS} />
-            <span className="field-hint">
-              {autonomy === "standard" && "No AI. Checks every website and prepares the safe updates; you press Deploy when the run is ready, or Ask DORA when it failed."}
-              {autonomy === "report" && "Inspect and report only; no changes made."}
-              {autonomy === "ask" && "Prepares all fixes as drafts and waits for your approval."}
-              {autonomy === "auto-safe" && `Safe fixes go live after checks pass${safeList.length ? ` (${safeList.join(", ")})` : ""}; everything else asks first.`}
-            </span>
-          </div>
+          {custom ? (
+            <div className="routine-drafts" role="note">
+              <Lu.FileText size={16} aria-hidden="true" />
+              <p><b>Drafts only.</b> Nothing goes live by itself: each post waits on its run page, where you publish it, ask DORA for changes or discard it. While 3 posts are waiting, the schedule skips new ones.</p>
+            </div>
+          ) : (
+            <div className="field">
+              <span className="field-label">Autonomy</span>
+              <Segmented aria-label="Autonomy level" value={autonomy} onValueChange={(v) => setAutonomy(v as Autonomy)} items={AUTONOMY_ITEMS} />
+              <span className="field-hint">
+                {autonomy === "standard" && "No AI. Checks every website and prepares the safe updates; you press Deploy when the run is ready, or Ask DORA when it failed."}
+                {autonomy === "report" && "Inspect and report only; no changes made."}
+                {autonomy === "ask" && "Prepares all fixes as drafts and waits for your approval."}
+                {autonomy === "auto-safe" && `Safe fixes go live after checks pass${safeList.length ? ` (${safeList.join(", ")})` : ""}; everything else asks first.`}
+              </span>
+            </div>
+          )}
 
         </div>
         <div className="modal-foot">
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn primary" disabled={busy || !siteIds.length || !selectedKinds.length}>
+          <button type="submit" className="btn primary" disabled={busy || !ready}>
             {busy ? "Saving…" : initial ? "Save changes" : "Create routine"}
           </button>
         </div>

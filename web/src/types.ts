@@ -11,7 +11,7 @@ export type JobStatus = "queued" | "running" | "waiting_approval" | "paused" | "
 
 export interface Pending { approvalId: string; toolName: string; input: any; current?: unknown }
 
-export type ApprovalMode = "every" | "request" | "auto" | "safe" | "report";
+export type ApprovalMode = "every" | "request" | "auto" | "safe" | "report" | "drafts";
 
 /** One change a chat made (a pointer to the site history in the plugin). */
 export interface ChangeRecord {
@@ -329,7 +329,16 @@ export interface TaskRun {
   deploy?: RunDeploy;
   /** The site chat "Ask DORA" opened for this run. */
   fix?: { jobId: string; attempt: number; at: string };
+  /** A custom run: the blog post it wrote (a draft), and what the person did with it. */
+  post?: RunPost;
+  review?: RunReview;
 }
+/** A blog post a run wrote (backend types.ts RunPost): a draft until a person publishes it. */
+export interface RunPost {
+  title: string; content: string; excerpt?: string; metaDescription?: string; categories: string[]; tags: string[];
+  postId?: number; changeId?: string; image?: string; preview?: string; edit?: string; words?: number; at: string;
+}
+export interface RunReview { state: "published" | "discarded"; by: string; at: string }
 /** One update a standard routine prepared (backend types.ts DeployItem). */
 export interface DeployItem { plugin: string; name: string; from: string; to: string; self?: boolean }
 export interface RunOutcome {
@@ -354,12 +363,15 @@ export interface JiraIssueRow { key: string; summary: string; status: string; ty
 export interface NewTaskInput { title?: string; detail?: string; priority?: Priority; labels?: string[]; jiraKey?: string }
 
 /* ---------------------------------------------------------------- autopilot (backend autopilot.ts) */
-export type Autonomy = "standard" | "report" | "ask" | "auto-safe";
+/** "drafts": a custom routine (its instructions, drafts only, the person publishes). */
+export type Autonomy = "standard" | "report" | "ask" | "auto-safe" | "drafts";
 export type RoutineEvery = "daily" | "weekly" | "monthly";
-export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft";
+export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft" | "custom";
 export interface Routine {
   id: string; name: string; kind: RoutineKind; kinds?: RoutineKind[]; siteIds: string[]; every: RoutineEvery; day: number; time: string; tzOffset?: number;
-  autonomy: Autonomy; escalate: boolean; active: boolean; lastRunAt?: string; lastTaskId?: string; lastPreflight?: PreflightResult; nextRunAt: string;
+  autonomy: Autonomy; escalate: boolean; active: boolean;
+  /** A custom routine: the standing instructions every run follows, and the template it came from. */
+  instructions?: string; template?: "blog"; lastRunAt?: string; lastTaskId?: string; lastPreflight?: PreflightResult; nextRunAt: string;
   createdAt: string; updatedAt: string;
 }
 export interface RoutineReportRow {
@@ -386,6 +398,8 @@ export interface AutopilotState {
   failures: AutopilotEscalation[];
   /** Routines that did not start: the preflight found the agent or the browser missing. */
   skipped?: { taskId: string; taskKey: string; title: string; siteIds: string[]; reason: string; since: string }[];
+  /** Posts custom routines wrote that wait for the person (Publish or Discard on the run page). */
+  posts?: { taskId: string; taskKey: string; title: string; siteId: string; postTitle: string; image?: string; at: string }[];
   digest: AutopilotDigest;
   recent: BoardTask[];
 }
@@ -411,6 +425,8 @@ export interface RunSite {
   outcome?: RunOutcome;
   deploy?: RunDeploy & { steps: RunStep[]; log: RunLogLine[] };
   fix?: { jobId: string; attempt: number; at: string; status?: string; title?: string };
+  post?: RunPost;
+  review?: RunReview;
 }
 export interface RunView {
   task: {

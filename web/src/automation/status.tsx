@@ -5,19 +5,22 @@ import type { RunSite, RunState, TaskRun } from "../types";
  * The states of an Automation run on one website, shared by the Automation page and a run's page (/runs/<id>).
  * The board's states, plus what a standard run adds at the end: its updates are ready to deploy, being deployed,
  * deployed, or the deploy failed. "early": the board said done, but steps were left (an AI run that stopped short).
+ * A custom run that wrote a post ends "topublish" until the person publishes it ("published") or discards it.
  */
-export type Look = RunState | "early" | "ready" | "deploying" | "deployed" | "deployfail";
+export type Look = RunState | "early" | "ready" | "deploying" | "deployed" | "deployfail" | "topublish" | "published" | "discarded";
 
 export const LOOK_WORD: Record<Look, string> = {
   todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed",
   stopped: "Paused", skipped: "Skipped", early: "Finished early",
   ready: "Ready to deploy", deploying: "Deploying", deployed: "Deployed", deployfail: "Deploy failed",
+  topublish: "Ready to publish", published: "Published", discarded: "Discarded",
 };
 
 /** A finished website's look once its deploy is counted: a deploy running wins over everything. */
-export function withDeploy(base: Look, r: Pick<TaskRun, "outcome" | "deploy">): Look {
+export function withDeploy(base: Look, r: Pick<TaskRun, "outcome" | "deploy" | "post" | "review">): Look {
   if (r.deploy?.state === "running") return "deploying";
   if (base !== "done") return base;
+  if (r.post) return r.review?.state === "published" ? "published" : r.review?.state === "discarded" ? "discarded" : "topublish";
   if (r.deploy?.state === "deployed") return "deployed";
   if (r.deploy?.state === "failed") return "deployfail";
   if (r.outcome?.ready?.length) return "ready";
@@ -46,7 +49,9 @@ export const isBad = (l: Look) => l === "failed" || l === "skipped" || l === "de
 /** The mark beside a state: a spinner while it moves, else one icon per outcome. */
 export function LookIcon({ look, size = 13 }: { look: Look; size?: number }) {
   if (look === "running" || look === "deploying") return <span className="spin xs" aria-hidden="true" />;
-  if (look === "done" || look === "deployed") return <Lu.CircleCheck size={size} />;
+  if (look === "done" || look === "deployed" || look === "published") return <Lu.CircleCheck size={size} />;
+  if (look === "topublish") return <Lu.FileText size={size} />;
+  if (look === "discarded") return <Lu.CircleDashed size={size} />;
   if (look === "ready") return <Icon.ArrowUp size={size} />;
   if (look === "failed" || look === "skipped" || look === "deployfail") return <Lu.CircleAlert size={size} />;
   if (look === "review") return <Lu.ListChecks size={size} />;
