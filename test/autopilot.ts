@@ -1,4 +1,4 @@
-/** Autopilot: schedule, digest, multi-task routines, report, and escalations. */
+/** Autopilot: schedule, digest, multi-task routines, report, and failures. */
 import { autonomyBrief, buildDigest, buildRoutineReport, KINDS, nextRun, needsYou, routineKindsOf, SPEED_GUARD } from "../src/autopilot.js";
 import { formatJiraWorklog } from "../src/board.js";
 let failed = 0;
@@ -10,11 +10,13 @@ const mo = nextRun({ every: "monthly", day: 1, time: "09:00" }, from); ok(mo.get
 const task: any = { id: "t", key: "LC-1", title: "Health check", labels: ["autopilot", "routine:rtn_1"], priority: "medium", updatedAt: new Date().toISOString(),
   runs: [{ siteId: "a", state: "done", changes: 2, result: "Fixed hero image" }, { siteId: "b", state: "failed", error: "Checkout 500 after update" }, { siteId: "c", state: "review", pending: 2 }] };
 const n = needsYou([task]);
-ok(n.approvals.length === 1 && n.escalations.length === 1 && n.escalations[0].severity === "P1", "approvals and a P1 escalation");
+ok(n.approvals.length === 1 && n.failures.length === 1 && n.failures[0].severity === "P1", "approvals and a P1 failure");
+const older: any = { ...task, id: "t0", key: "LC-0", createdAt: "2026-12-01T09:00:00Z" }, newer: any = { ...task, createdAt: "2026-12-08T09:00:00Z", runs: [{ siteId: "b", state: "done" }] };
+ok(needsYou([older, newer]).failures.length === 0, "a routine's newer run replaces the older run's failures");
 const d = buildDigest([task], (id) => id.toUpperCase());
 ok(d.counts.done === 1 && d.counts.failed === 1 && d.subject.includes("needs you") && d.html.includes("Checkout") === false && d.text.includes("✓ A"), "digest counts and lines");
 const wl = formatJiraWorklog({ ...task, runs: [{ siteId: "a", state: "done", changes: 2, result: "Compressed hero", jobId: "job_1" }, { siteId: "b", state: "failed", error: "Checkout 500", attempts: 2, jobId: "job_2" }] }, (id) => id.toUpperCase());
-ok(wl.includes("1 of 2 sites done (1 escalated)") && wl.includes("done (2 changes)") && wl.includes("failed (P1)") && wl.includes("chat: job_2"), "concise jira worklog format");
+ok(wl.includes("1 of 2 sites done (1 failed)") && wl.includes("done (2 changes)") && wl.includes("failed (P1)") && wl.includes("chat: job_2"), "concise jira worklog format");
 
 // Multi-task routines & business report
 const kinds = routineKindsOf({ kind: "health-fix", kinds: ["health-fix", "plugin-updates", "broken-links"] });

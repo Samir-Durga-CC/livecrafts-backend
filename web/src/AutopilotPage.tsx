@@ -1,21 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
-import { ErrorNote, humanizeError } from "./components/ErrorNote";
-import { doingLabel } from "./components/Messages";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { humanizeError } from "./components/ErrorNote";
 import { ReportBar } from "./components/ReportBar";
-import { SiteGlyph } from "./components/shell/Shell";
 import { useShell } from "./components/shell/ShellContext";
-import { elapsed, useTick } from "./components/TaskCard";
-import { navigate, replaceUrl, runHref } from "./router";
-import { RunExplorer } from "./automation/RunExplorer";
-import { ago } from "./util";
-import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { api, buildTimeline } from "./api";
+import { replaceUrl, runHref } from "./router";
+import { RunExplorer, needsOf } from "./automation/RunExplorer";
+import { api } from "./api";
 import { RunJiraModal } from "./components/RunJiraModal";
 import { AppShell } from "./components/shell/AppShell";
-import { Badge, Checkbox, EmptyState, Modal, PageHeader, Segmented, Skeleton, StatTile, Switch, confirmAction, cx, toast, usePoll } from "./components/ui";
-import { Icon, Lu } from "./icons";
-import type { Autonomy, AutopilotState, BoardTask, JobEvent, Routine, RoutineEvery, RoutineKind, RoutineReport, RunState, Site, TaskRun } from "./types";
+import { Checkbox, EmptyState, Modal, PageHeader, Segmented, Skeleton, confirmAction, cx, toast, usePoll } from "./components/ui";
+import { Lu } from "./icons";
+import type { Autonomy, AutopilotState, Routine, RoutineEvery, RoutineKind, RoutineReport, RunState, Site, TaskRun } from "./types";
 
 const AUTONOMY_ITEMS: Array<{ value: Autonomy; label: string }> = [
   { value: "standard", label: "Standard" },
@@ -32,18 +26,7 @@ const EVERY_ITEMS: Array<{ value: RoutineEvery; label: string }> = [
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-const AUTONOMY_TONE: Record<Autonomy, "default" | "warning" | "success"> = {
-  standard: "default",
-  report: "default",
-  ask: "warning",
-  "auto-safe": "success",
-};
 
-function formatSchedule(r: Routine) {
-  if (r.every === "daily") return `Daily · ${r.time}`;
-  if (r.every === "weekly") return `Weekly · ${DAYS[r.day] ?? "Mon"} ${r.time}`;
-  return `Monthly · Day ${r.day} ${r.time}`;
-}
 
 function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
   open: boolean;
@@ -60,7 +43,6 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
   const [day, setDay] = useState(1);
   const [time, setTime] = useState("09:00");
   const [autonomy, setAutonomy] = useState<Autonomy>("standard");
-  const [escalate, setEscalate] = useState(true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -73,7 +55,6 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
       setDay(initial.day);
       setTime(initial.time);
       setAutonomy(initial.autonomy);
-      setEscalate(initial.escalate);
     } else {
       setName("");
       setSelectedKinds(["health-fix", "plugin-updates"]);
@@ -82,7 +63,6 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
       setDay(1);
       setTime("09:00");
       setAutonomy("standard");
-      setEscalate(true);
     }
   }, [open, initial, sites]);
 
@@ -110,7 +90,6 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
         time,
         tzOffset: new Date().getTimezoneOffset(),
         autonomy,
-        escalate,
       };
       if (initial) {
         await api.updateRoutine(initial.id, payload);
@@ -209,13 +188,6 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
             </span>
           </div>
 
-          <label className="switch-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, cursor: "pointer" }}>
-            <div>
-              <div style={{ fontSize: 13.5, fontWeight: 500 }}>Escalate failures to support</div>
-              <div className="muted" style={{ fontSize: 12.5 }}>Creates an escalation card and logs to Jira if the agent gets stuck.</div>
-            </div>
-            <Switch checked={escalate} onCheckedChange={setEscalate} />
-          </label>
         </div>
         <div className="modal-foot">
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
@@ -231,42 +203,9 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
 const RUN_LABEL: Record<RunState, string> = {
   todo: "Not started", queued: "Queued", running: "Running", review: "Needs review", done: "Done", failed: "Failed", stopped: "Stopped", skipped: "Skipped",
 };
-const AUTONOMY_LABEL: Record<Autonomy, string> = { standard: "Standard", report: "Just report", ask: "Fix & ask", "auto-safe": "Auto-safe" };
-const host = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
-const inWords = (iso: string) => {
-  const d = Date.parse(iso) - Date.now();
-  if (d <= 0) return "due now";
-  const h = d / 3_600_000;
-  return h < 1 ? `in ${Math.max(1, Math.round(d / 60_000))} min` : h < 48 ? `in ${Math.round(h)} h` : `in ${Math.round(h / 24)} days`;
-};
-/** "6d 14h" / "3h 20m" / "12m" until a time: the routine's countdown. */
-const countdown = (iso: string) => {
-  const ms = Date.parse(iso) - Date.now();
-  if (ms <= 0) return "now";
-  if (ms < 60_000) return `${Math.ceil(ms / 1000)}s`;
-  const m = Math.round(ms / 60_000);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 48 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
-};
 const exactly = (iso: string) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-/** A ring that fills with the run's progress: the live panel's centrepiece. */
-function Ring({ pct, state }: { pct: number; state: string }) {
-  const r = 34, c = 2 * Math.PI * r;
-  return (
-    <svg className={cx("rt-ring", state)} width="84" height="84" viewBox="0 0 84 84" role="img" aria-label={`${pct}% done`}>
-      <circle cx="42" cy="42" r={r} className="rt-ring-track" />
-      <circle cx="42" cy="42" r={r} className="rt-ring-fill" strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} transform="rotate(-90 42 42)" />
-      <text x="42" y="47" textAnchor="middle" className="rt-ring-text num">{pct}%</text>
-    </svg>
-  );
-}
-
-const chatHref = (siteId: string, jobId: string) => `/?site=${encodeURIComponent(siteId)}&job=${encodeURIComponent(jobId)}`;
 const live = (r: TaskRun) => r.state === "running" || r.state === "queued";
-/** "just now" / "5m ago" */
-const since = (iso: string) => { const a = ago(iso); return a === "now" ? "just now" : `${a} ago`; };
 /** A run's report as plain text: the agent writes Markdown, the preview shows words. */
 const plain = (md: string) => md.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>]+/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\n{3,}/g, "\n\n").trim();
 
@@ -275,7 +214,7 @@ function statusLine(d: AutopilotState, routines: Routine[]) {
   const active = routines.filter((r) => r.active);
   const next = active.map((r) => r.nextRunAt).sort()[0];
   const going = d.digest.counts.running;
-  const you = d.approvals.length + d.escalations.length;
+  const you = needsOf(d).length;
   const parts = [
     `${routines.length} routine${routines.length === 1 ? "" : "s"}${active.length < routines.length ? ` (${routines.length - active.length} paused)` : ""}`,
     going ? `${going} site${going === 1 ? "" : "s"} working now` : next ? `next run ${exactly(next)}` : "nothing scheduled",
@@ -288,14 +227,11 @@ export default function AutopilotPage() {
   const shell = useShell();
   const [data, setData] = useState<AutopilotState | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("activity");
   const [routineSel, setRoutineSel] = useState(() => new URLSearchParams(location.search).get("routine") ?? "");
-  const [sel, setSel] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
   const [jiraOpen, setJiraOpen] = useState(false);
   const [reportRoutineId, setReportRoutineId] = useState<string | null | undefined>(undefined);
-  const [logsTarget, setLogsTarget] = useState<{ jobId: string; siteName: string } | null>(null);
   const sites = shell.sites;
 
   const load = useCallback(async () => {
@@ -310,11 +246,7 @@ export default function AutopilotPage() {
   // every 4 s while a run is going or about to (the live panel follows it), every 15 s otherwise
   usePoll(() => { if (!modalOpen && !jiraOpen) void load(); }, running || dueSoon ? 4_000 : 15_000, [modalOpen, jiraOpen, running, dueSoon]);
 
-  const siteMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
-  const siteName = (id: string) => siteMap.get(id)?.name ?? id;
-  const taskOf = (r: Routine) => data?.recent.find((t) => t.id === r.lastTaskId);
   const routines = data?.routines ?? [];
-  const current = routines.find((r) => r.id === sel) ?? routines.find((r) => taskOf(r)?.runs.some(live)) ?? routines[0];
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try { await fn(); toast.success(ok); void load(); shell.refreshJobs(); }
@@ -325,7 +257,7 @@ export default function AutopilotPage() {
     if (ok) await act(() => api.deleteRoutine(r.id), "Routine deleted");
   };
 
-  const needCount = (data?.approvals.length ?? 0) + (data?.escalations.length ?? 0);
+  const needCount = data ? needsOf(data).length : 0;
 
   return (
     <AppShell active="autopilot" badges={needCount ? { autopilot: needCount } : undefined}>
@@ -340,117 +272,22 @@ export default function AutopilotPage() {
         {error && <div className="banner error">Could not load automation: {error}</div>}
 
         {!data && !error ? (
-          <div style={{ display: "grid", gap: 12 }}>
-            <div className="stats-row"><Skeleton style={{ height: 76 }} /><Skeleton style={{ height: 76 }} /><Skeleton style={{ height: 76 }} /><Skeleton style={{ height: 76 }} /></div>
-            <Skeleton style={{ height: 260 }} />
-          </div>
+          <div style={{ display: "grid", gap: 12 }}><Skeleton style={{ height: 96 }} /><Skeleton style={{ height: 150 }} /><Skeleton style={{ height: 320 }} /></div>
         ) : data && (
           <>
-            {tab !== "activity" && (<div className="stats-row dash-stats">
-              <StatTile label={<><Lu.CircleCheck size={15} />Done today</>} value={data.digest.counts.done} tone={data.digest.counts.done ? "success" : undefined} hint="Site runs finished in 24 h" />
-              <StatTile label={<><Lu.ListChecks size={15} />Needs approval</>} value={data.approvals.length} tone={data.approvals.length ? "warning" : undefined} hint="Fixes ready for your OK"
-                onOpen={data.approvals.length ? () => setTab("needs") : undefined} openLabel="Show approvals" />
-              <StatTile label={<><Lu.TriangleAlert size={15} />Escalated</>} value={data.escalations.length} tone={data.escalations.length ? "danger" : undefined} hint="Runs that got stuck"
-                onOpen={data.escalations.length ? () => setTab("needs") : undefined} openLabel="Show escalations" />
-              <StatTile label={<><Lu.Activity size={15} />Running now</>} value={data.digest.counts.running} tone={data.digest.counts.running ? "info" : undefined} hint={`${routines.filter((r) => r.active).length} of ${routines.length} routines scheduled`} />
-            </div>)}
-            <Tabs value={tab} onValueChange={(v) => { if (v) setTab(v); }} className="ap-tabs">
-              <TabsList>
-                <TabsTab value="activity"><Lu.ScrollText size={15} />Routines<span className="count num">{routines.length}</span></TabsTab>
-                <TabsTab value="routines"><Lu.CalendarCheck size={15} />Manage schedules<span className="count num">{routines.length}</span></TabsTab>
-                <TabsTab value="needs"><Lu.CircleAlert size={15} />Needs you{needCount > 0 && <span className="count num">{needCount}</span>}</TabsTab>
-
-                <TabsIndicator />
-              </TabsList>
-
-              <TabsPanel value="routines" className="ap-panel">
-                {routines.length === 0 ? (
-                  <EmptyState icon={<Lu.CalendarCheck size={22} />} title="No routines yet"
-                    description="A routine checks your sites on a schedule: health and fixes, plugin updates, speed, security scans or broken links."
-                    action={<button type="button" className="btn primary" onClick={() => { setEditing(null); setModalOpen(true); }}><Lu.Plus size={15} />Create the first routine</button>} />
-                ) : <div className="ap-routines">
-                  <nav className="rt-list" aria-label="Routines">
-                    {routines.map((r) => {
-                      const t = taskOf(r);
-                      const on = r.id === current?.id;
-                      const runs = t?.runs ?? [];
-                      const checkingNow = t?.preflight?.status === "checking";
-                      const state = runs.some(live) || checkingNow ? "run" : !r.active ? "off" : runs.some((x) => x.state === "failed") ? "bad" : runs.some((x) => x.state === "skipped") ? "skip" : runs.some((x) => x.state === "review") ? "ask" : t ? "ok" : "new";
-                      const done = runs.filter((x) => x.state === "done").length;
-                      const word = { run: checkingNow ? "Checking agent and browser" : "Running now", off: "Schedule paused", bad: "Last run had a failure", skip: "Last run skipped: agent or browser missing", ask: "Waiting for your review", ok: "Last run all good", new: "Not run yet" }[state];
-                      return (
-                        <button key={r.id} type="button" aria-current={on ? "true" : undefined} className={cx("rt-card", on && "on", state === "skip" ? "bad" : state)} onClick={() => setSel(r.id)}>
-                          <span className="rt-card-top">
-                            <span className={cx("rt-card-ico", state)} aria-hidden="true">{state === "run" ? <span className="spin xs" /> : state === "bad" ? <Lu.CircleAlert size={16} /> : state === "ask" ? <Lu.ListChecks size={16} /> : state === "off" ? <Lu.Pause size={15} /> : <Lu.CalendarCheck size={16} />}</span>
-                            <span className="rt-card-name"><b>{r.name}</b><small>{word}</small></span>
-                          </span>
-                          <span className="rt-card-meta">
-                            <span><Lu.CalendarClock size={13} />{formatSchedule(r)}</span>
-                            {r.active && <span className="num"><Lu.Clock size={13} />{Date.parse(r.nextRunAt) <= Date.now() ? "starting" : `in ${countdown(r.nextRunAt)}`}</span>}
-                          </span>
-                          {runs.length > 0 && <span className={cx("rt-card-bar", state)} aria-hidden="true">{runs.map((x) => <span key={x.siteId} className={x.state} />)}</span>}
-                          {runs.length > 0 && <span className="rt-card-foot num">{done} of {runs.length} site{runs.length === 1 ? "" : "s"} done</span>}
-                        </button>
-                      );
-                    })}
-                    <button type="button" className="rt-card add" onClick={() => { setEditing(null); setModalOpen(true); }}><Lu.Plus size={16} />New routine</button>
-                  </nav>
-                  {current && <RoutineView key={current.id} r={current} task={taskOf(current)} kinds={data.kinds} siteName={siteName} siteMap={siteMap}
-                    onEdit={() => { setEditing(current); setModalOpen(true); }} onDelete={() => void removeRoutine(current)}
-                    onViewLogs={(jobId, siteLabel) => setLogsTarget({ jobId, siteName: siteLabel })}
-                    onViewReport={(id) => setReportRoutineId(id)} act={act} />}
-                </div>}
-              </TabsPanel>
-
-              <TabsPanel value="needs" className="ap-panel">
-                {needCount === 0 ? (
-                  <EmptyState icon={<Lu.CircleCheck size={22} />} title="Nothing needs you" description="No fixes are waiting for approval and no runs got stuck." />
-                ) : (
-                  <ul className="att-list ap-needs">
-                    {data.approvals.map((a) => (
-                      <li key={`${a.taskId}-${a.siteId}`} className="att-item warning">
-                        <span className="att-ico" aria-hidden="true"><Lu.CircleCheck size={15} /></span>
-                        <div className="att-body">
-                          <b className="att-name">{a.title}</b>
-                          <small className="att-meta"><span className="att-site">{siteName(a.siteId)}</span>{a.taskKey} · {a.pending} fix{a.pending === 1 ? "" : "es"} waiting for your OK</small>
-                          <div className="att-acts"><a className="btn sm" href={runHref(a.taskId, a.siteId)}>Review</a></div>
-                        </div>
-                      </li>
-                    ))}
-                    {data.escalations.map((e) => (
-                      <li key={`${e.taskId}-${e.siteId}`} className={cx("att-item", e.severity === "P1" ? "danger" : "warning")}>
-                        <span className="att-ico" aria-hidden="true"><Lu.Headset size={15} /></span>
-                        <div className="att-body">
-                          <b className="att-name">{e.title}</b>
-                          <small className="att-meta"><span className="att-site">{siteName(e.siteId)}</span>{e.severity} · {e.taskKey}{e.jira ? ` · ${e.jira}` : ""}</small>
-                          <ErrorNote text={e.what} compact className="ap-err" />
-                          <div className="att-acts">
-                            <a className="btn sm" href="/support">Open in Support</a>
-                            <a className="btn ghost sm" href={runHref(e.taskId, e.siteId)}>View run</a>
-                          </div>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </TabsPanel>
-
-              <TabsPanel value="activity" className="ap-panel">
-                <RunExplorer data={data} sites={sites} running={running} routineId={routines.some((r) => r.id === routineSel) ? routineSel : ""}
-                  onRoutine={(id) => { setRoutineSel(id); replaceUrl(id ? `/autopilot?routine=${encodeURIComponent(id)}` : "/autopilot"); }}
-                  manage={(id) => { setSel(id); setTab("routines"); }} refresh={() => { void load(); shell.refreshJobs(); }} />
-              <ReportBar icon={<Lu.Clipboard size={17} />} title={data.digest.subject || "Daily report"}
-                tone={data.escalations.length ? "danger" : data.digest.counts.failed ? "warning" : undefined}
-                actions={<div style={{ display: "flex", gap: 8 }}>
-                  <button type="button" className="btn sm" onClick={() => { void navigator.clipboard.writeText(data.digest.text).then(() => toast.success("Report copied")); }}><Lu.Copy size={14} />Copy report</button>
-                  <button type="button" className="btn primary sm" onClick={() => setReportRoutineId(null)}>View report →</button>
-                </div>}>
-                In the last 24 hours: <b className="num">{data.digest.counts.done}</b> site run{data.digest.counts.done === 1 ? "" : "s"} done,
-                {" "}<b className="num">{data.digest.counts.review}</b> waiting for review, <b className="num">{data.digest.counts.failed}</b> failed{data.digest.counts.running ? <>, <b className="num">{data.digest.counts.running}</b> running</> : ""}.
-                {data.escalations.length > 0 && <> <span className="num">{data.escalations.length}</span> escalated to Support.</>}
-              </ReportBar>
-              </TabsPanel>
-            </Tabs>
+            <RunExplorer data={data} sites={sites} running={running} routineId={routines.some((r) => r.id === routineSel) ? routineSel : ""}
+              onRoutine={(id) => { setRoutineSel(id); replaceUrl(id ? `/autopilot?routine=${encodeURIComponent(id)}` : "/autopilot"); }}
+              onEdit={(r) => { setEditing(r); setModalOpen(true); }} onDelete={(r) => void removeRoutine(r)} onReport={(id) => setReportRoutineId(id)}
+              refresh={() => { void load(); shell.refreshJobs(); }} />
+            <ReportBar icon={<Lu.Clipboard size={17} />} title={data.digest.subject || "Daily report"}
+              tone={data.digest.counts.failed ? "warning" : undefined}
+              actions={<div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="btn sm" onClick={() => { void navigator.clipboard.writeText(data.digest.text).then(() => toast.success("Report copied")); }}><Lu.Copy size={14} />Copy report</button>
+                <button type="button" className="btn primary sm" onClick={() => setReportRoutineId(null)}>View report →</button>
+              </div>}>
+              In the last 24 hours: <b className="num">{data.digest.counts.done}</b> website run{data.digest.counts.done === 1 ? "" : "s"} done,
+              {" "}<b className="num">{data.digest.counts.review}</b> waiting for review, <b className="num">{data.digest.counts.failed}</b> failed{data.digest.counts.running ? <>, <b className="num">{data.digest.counts.running}</b> running</> : ""}.
+            </ReportBar>
 
 
           </>
@@ -464,250 +301,11 @@ export default function AutopilotPage() {
       {reportRoutineId !== undefined && (
         <ReportModal open onClose={() => setReportRoutineId(undefined)} routineId={reportRoutineId ?? undefined} onChanged={() => { void load(); shell.refreshJobs(); }} />
       )}
-      {logsTarget && (
-        <LogsModal open onClose={() => setLogsTarget(null)} jobId={logsTarget.jobId} siteName={logsTarget.siteName} />
-      )}
     </AppShell>
   );
 }
 
-export function RunIcon({ state }: { state: RunState }) {
-  if (state === "running") return <span className="spin xs" aria-hidden="true" />;
-  if (state === "done") return <Lu.CircleCheck size={13} />;
-  if (state === "failed") return <Lu.CircleAlert size={13} />;
-  if (state === "review") return <Lu.ListChecks size={13} />;
-  if (state === "queued") return <Lu.Clock size={13} />;
-  if (state === "stopped") return <Lu.Square size={12} />;
-  if (state === "skipped") return <Lu.CircleAlert size={13} />;
-  return <Lu.CircleDashed size={13} />;
-}
 
-/**
- * One routine: its schedule and controls, the sites of its latest run with what each is doing, the run that is going
- * on right now step by step, and a one-line report of the run.
- */
-function RoutineView({ r, task, kinds, siteName, siteMap, onEdit, onDelete, onViewLogs, onViewReport, act }: {
-  r: Routine; task?: BoardTask; kinds: AutopilotState["kinds"]; siteName: (id: string) => string; siteMap: Map<string, Site>;
-  onEdit: () => void; onDelete: () => void;
-  onViewLogs: (jobId: string, siteLabel: string) => void;
-  onViewReport: (routineId: string) => void;
-  act: (fn: () => Promise<unknown>, ok: string) => Promise<void>;
-}) {
-  const shell = useShell();
-  const [selectedSiteId, setSelectedSiteId] = useState("");
-  const jobOf = (run: TaskRun) => (run.jobId ? shell.jobs.find((j) => j.id === run.jobId) : undefined);
-  const runs = task?.runs ?? [];
-  const going = runs.filter(live);
-  const pre = task?.preflight;
-  const checking = pre?.status === "checking";
-  // the countdown ticks by the second in its last minute
-  useTick(going.length > 0 || checking || (r.active && Date.parse(r.nextRunAt) - Date.now() < 120_000));
-  const lastDone = [...runs].filter((x) => x.finishedAt).sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""))[0];
-  const focus = runs.find((x) => x.siteId === selectedSiteId) ?? runs.find((x) => x.state === "running") ?? going[0] ?? lastDone ?? runs[0];
-  const count = (st: RunState) => runs.filter((x) => x.state === st).length;
-  const changes = runs.reduce((n, x) => n + (x.changes ?? 0), 0);
-  const routineKinds = r.kinds?.length ? r.kinds : [r.kind];
-  const progressOf = (run: TaskRun) => {
-    const plan = jobOf(run)?.plan;
-    const total = plan?.items.length ?? routineKinds.length;
-    const done = plan ? plan.items.filter((i) => i.status === "completed").length : (run.state === "done" ? total : 0);
-    // a run the agent ended before its last step is not 100%, whatever the board says
-    return { plan, total, done, pct: plan?.items.length ? Math.round((done / total) * 100) : run.state === "done" ? 100 : 0 };
-  };
-  const overall = runs.length ? Math.round(runs.reduce((n, x) => n + progressOf(x).pct, 0) / runs.length) : 0;
-
-  return (
-    <section className="rt" aria-labelledby={`rt-${r.id}`}>
-      <header className="rt-head">
-        <span className={cx("rt-ico", going.length ? "run" : count("failed") ? "bad" : count("review") ? "ask" : !r.active ? "off" : "ok")} aria-hidden="true">{going.length ? <span className="spin" /> : <Lu.CalendarCheck size={20} />}</span>
-        <div className="rt-title">
-          <h2 id={`rt-${r.id}`}>{r.name}</h2>
-          <div className="rt-meta">
-            <span className="rt-tag"><Lu.CalendarClock size={13} />{formatSchedule(r)}</span>
-            {!r.active && <Badge tone="warning">Schedule paused</Badge>}
-            <span className="rt-tag"><Lu.Globe size={13} />{r.siteIds.length} site{r.siteIds.length === 1 ? "" : "s"}</span>
-            <Badge tone={AUTONOMY_TONE[r.autonomy]}>{AUTONOMY_LABEL[r.autonomy]}</Badge>
-            {routineKinds.map((k) => <span key={k} className="rt-kind">{kinds[k]?.label ?? k}</span>)}
-          </div>
-        </div>
-        <div className="rt-next" aria-label="Next run">
-          {going.length ? <><small>Running now</small><b className="num">{overall}%</b><span className="num">{going.length} of {runs.length} site{runs.length === 1 ? "" : "s"} going</span></>
-            : r.active ? (Date.parse(r.nextRunAt) <= Date.now()
-              ? <><small>Scheduled for {exactly(r.nextRunAt)}</small><b className="rt-starting"><span className="spin xs" aria-hidden="true" />Starting</b><span>within a few seconds</span></>
-              : <><small>Next run in</small><b className="num">{countdown(r.nextRunAt)}</b><span>{exactly(r.nextRunAt)}</span></>)
-            : <><small>Next run</small><b>Paused</b><span>Resume the schedule to run it again</span></>}
-        </div>
-        <div className="rt-acts">
-          {going.length > 0 && task && (
-            <button type="button" className="btn sm" onClick={() => void (async () => {
-              if (await confirmAction({ title: "Stop this run on every site?", description: "Sites that already finished keep their result. Changes made so far stay as drafts or are live, as they were.", confirmLabel: "Stop all", destructive: true }))
-                await act(() => api.stopTask(task.id), "Run stopped");
-            })()}><Lu.Square size={13} />Stop all</button>
-          )}
-          <button type="button" className="btn sm" onClick={() => void act(() => api.updateRoutine(r.id, { active: !r.active }), r.active ? "Schedule paused" : "Schedule resumed")}>
-            {r.active ? <><Lu.Pause size={14} />Pause schedule</> : <><Lu.CirclePlay size={14} />Resume schedule</>}
-          </button>
-          <button type="button" className="btn sm" onClick={onEdit}><Lu.Pencil size={14} />Edit routine</button>
-          <button type="button" className="btn primary sm" disabled={going.length > 0 || checking} onClick={() => void act(() => api.runRoutine(r.id), "Checking the agent and the browser, then starting")}>
-            <Lu.CirclePlay size={14} />Run now
-          </button>
-          <Menu>
-            <MenuTrigger className="icon-btn" aria-label={`More for ${r.name}`}><Icon.More size={16} /></MenuTrigger>
-            <MenuContent side="bottom" align="end" sideOffset={6}>
-              {task && <MenuItem onSelect={() => navigate("/tasks")}><Lu.ListChecks size={15} />Open on the Tasks board</MenuItem>}
-              <MenuItem destructive onSelect={onDelete}><Icon.Trash size={15} />Delete routine</MenuItem>
-            </MenuContent>
-          </Menu>
-        </div>
-      </header>
-
-      {!task ? (
-        <div className="rt-empty">
-          <Lu.CircleDashed size={18} />
-          <span>Not run yet. {r.active ? <>The first run starts {inWords(r.nextRunAt)}, or press <b>Run now</b>.</> : <>The schedule is paused; press <b>Run now</b> to run it once.</>}</span>
-        </div>
-      ) : (
-        <div className="rt-body">
-          <div className="rt-runs">
-            <div className="rt-runs-head">
-              <span><b>{going.length ? "This run" : "Last run"}</b> · <span className="mono">{task.key}</span> · started {since(task.createdAt)}</span>
-              {runs.length > 1 && <span className="rt-overall num">{overall}% done</span>}
-            </div>
-            {pre && pre.status !== "passed" && (
-              <div className={cx("rt-pre", pre.status)} role={pre.status === "failed" ? "alert" : "status"}>
-                <div className="rt-pre-head">
-                  {checking ? <span className="spin xs" aria-hidden="true" /> : <Lu.CircleAlert size={15} />}
-                  {checking ? "Checking the AI agent and the browser before starting" : "Skipped: this run did not start"}
-                  {!checking && <button type="button" className="btn sm" onClick={() => void act(() => api.runRoutine(r.id), "Checking again")}><Lu.RefreshCw size={13} />Check again</button>}
-                </div>
-                {pre.checks.length > 0 && (
-                  <ul>
-                    {pre.checks.map((c) => (
-                      <li key={c.id} className={c.ok ? "ok" : "bad"}>
-                        {c.ok ? <Lu.CircleCheck size={14} /> : <Lu.CircleAlert size={14} />}
-                        <span><b>{c.label}</b> · {c.ok ? "available" : "not available"}</span>
-                        {!c.ok && <small>{c.detail}{c.attempts > 1 ? ` (tried ${c.attempts} times)` : ""}</small>}
-                        {!c.ok && c.fix && <small>{c.fix}</small>}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            <table className="rt-table">
-              <thead><tr><th>Website</th><th>Status</th><th>Progress</th><th><span className="sr-only">Actions</span></th></tr></thead>
-              <tbody>
-                {runs.map((run) => {
-                  const p = progressOf(run);
-                  const job = jobOf(run);
-                  const site = siteMap.get(run.siteId);
-                  return (
-                    <tr key={run.siteId} className={cx(run === focus && "focus")} style={{ cursor: "pointer" }} onClick={() => setSelectedSiteId(run.siteId)}>
-                      <td><span className="st-site"><SiteGlyph name={siteName(run.siteId)} /><span><b>{siteName(run.siteId)}</b>{site && <small className="mono">{host(site.url)}</small>}</span></span></td>
-                      <td>{run.state === "done" && p.plan?.items.length && p.done < p.total
-                        ? <span className="run-chip early"><Lu.TriangleAlert size={13} />Finished early</span>
-                        : <span className={cx("run-chip", run.state)}><RunIcon state={run.state} />{RUN_LABEL[run.state]}</span>}</td>
-                      <td className="rt-progress">
-                        {run.state === "running" ? <>
-                          <span className="rt-bar"><span style={{ width: `${Math.max(4, p.pct)}%` }} /></span>
-                          <small>{p.total ? <span className="num">Step {Math.min(p.done + 1, p.total)} of {p.total} · </span> : null}{job?.activity ? doingLabel(job.activity.tool) : "Starting"}{run.startedAt && <span className="num"> · {elapsed(run.startedAt)}</span>}</small>
-                        </> : run.state === "queued" ? <small>Waiting for a free slot</small>
-                          : run.state === "skipped" ? <small className="rt-err">Not started: agent or browser missing</small>
-                          : run.state === "todo" && checking ? <small>Checking agent and browser</small>
-                          : run.state === "failed" ? <small className="rt-err">{humanizeError(run.error ?? "").title || "Stopped with an error"}</small>
-                          : run.state === "review" ? <small><span className="num">{run.pending ?? 0}</span> fix{run.pending === 1 ? "" : "es"} waiting for your OK</small>
-                          : run.state === "done" ? <small><span className="num">{run.changes ?? 0}</span> change{run.changes === 1 ? "" : "s"}{run.finishedAt ? <> · finished {since(run.finishedAt)}</> : ""}</small>
-                          : run.state === "stopped" ? <small>Stopped{run.finishedAt ? ` ${since(run.finishedAt)}` : ""}</small>
-                          : <small>Not started</small>}
-                      </td>
-                      <td className="rt-row-acts">
-                        {live(run) && <button type="button" className="btn ghost sm" onClick={() => void act(() => api.stopTask(task.id, { siteIds: [run.siteId] }), `Stopped on ${siteName(run.siteId)}`)}><Lu.Square size={12} />Stop</button>}
-                        {(run.state === "failed" || run.state === "stopped") && <button type="button" className="btn ghost sm" onClick={() => void act(() => api.startTask(task.id, { siteIds: [run.siteId], again: true }), `Running again on ${siteName(run.siteId)}`)}><Lu.RefreshCw size={13} />Retry</button>}
-                        {run.state === "review" ? <a className="btn sm" href={runHref(task.id, run.siteId)}>Review</a>
-                          : run.state === "done" ? <a className="btn ghost sm" href={runHref(task.id, run.siteId)}><Lu.FileText size={13} />Report</a>
-                          : run.jobId ? <a className="btn ghost sm" href={runHref(task.id, run.siteId)}><Lu.ScrollText size={13} />Logs</a> : null}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <aside className="rt-live" aria-label="Live run">
-            {focus ? (() => {
-              const p = progressOf(focus);
-              const items = p.plan?.items.length
-                ? p.plan.items
-                : routineKinds.map((k) => ({
-                    content: kinds[k]?.label ?? k,
-                    status: focus.state === "done" ? ("completed" as const) : focus.state === "running" ? ("in_progress" as const) : ("pending" as const),
-                  }));
-              const doneCount = items.filter((i) => i.status === "completed").length;
-              return <>
-                <div className={cx("rt-live-head", !live(focus) && "calm")}>
-                  {live(focus) ? <span className="rt-live-dot" aria-hidden="true" /> : <RunIcon state={focus.state} />}
-                  {live(focus) ? "Live" : RUN_LABEL[focus.state]} · {siteName(focus.siteId)}
-                </div>
-                <div className="rt-live-ring">
-                  <Ring pct={focus.state === "queued" ? 0 : p.pct} state={focus.state} />
-                  <div><b className="num">{doneCount} of {items.length}</b><small>{focus.state === "queued" ? "Waiting for a free slot" : "checks done"}</small>
-                    {focus.startedAt && <small className="num">{live(focus) ? `Started ${since(focus.startedAt)}` : focus.finishedAt ? `Finished ${since(focus.finishedAt)}` : ""}</small>}</div>
-                </div>
-                <ol className="rt-check">
-                  {items.map((it, i) => {
-                    // a run that is over has nothing in progress: where it was working is where it failed or stopped
-                    const over = !live(focus);
-                    const st = over && it.status === "in_progress" ? (focus.state === "failed" ? "failed" : "notdone") : it.status;
-                    return (
-                      <li key={i} className={st}>
-                        {st === "completed" ? <Lu.CircleCheck size={14} /> : st === "in_progress" ? <span className="spin xs" aria-hidden="true" /> : st === "failed" ? <Lu.CircleAlert size={14} /> : st === "notdone" ? <Lu.Square size={12} /> : <Lu.CircleDashed size={14} />}
-                        <span>{it.content}{st === "failed" ? " · failed here" : st === "notdone" ? " · not finished" : over && st === "pending" ? " · not reached" : ""}</span>
-                      </li>
-                    );
-                  })}
-                </ol>
-                {focus.error && <ErrorNote text={focus.error} compact className="ap-err" />}
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                  {live(focus) && (
-                    <button type="button" className="btn sm" onClick={() => void act(() => api.stopTask(task.id, { siteIds: [focus.siteId] }), `Stopped on ${siteName(focus.siteId)}`)}>
-                      <Lu.Square size={12} />Stop run
-                    </button>
-                  )}
-                  {(focus.state === "failed" || focus.state === "stopped") && (
-                    <button type="button" className="btn primary sm" onClick={() => void act(() => api.startTask(task.id, { siteIds: [focus.siteId], again: true }), `Retrying on ${siteName(focus.siteId)}`)}>
-                      <Lu.RefreshCw size={13} />Retry
-                    </button>
-                  )}
-                  {focus.state === "review" && focus.jobId && (
-                    <a className="btn primary sm" href={runHref(task.id, focus.siteId)}>Review</a>
-                  )}
-                  {focus.jobId && (
-                    <a className="btn sm rt-logs" href={runHref(task.id, focus.siteId)}>
-                      <Lu.ScrollText size={14} />View logs
-                    </a>
-                  )}
-                </div>
-              </>;
-            })() : <p className="rt-live-note">Nothing running. {r.active ? `Next run ${inWords(r.nextRunAt)}.` : "The schedule is paused."}</p>}
-          </aside>
-        </div>
-      )}
-
-      {task && runs.length > 0 && (
-        <ReportBar icon={<Lu.BarChart size={17} />} title="Run report" tone={count("failed") ? "danger" : count("review") ? "warning" : going.length ? undefined : "success"}
-          actions={<button type="button" className="btn primary sm" onClick={() => onViewReport(r.id)}>View report →</button>}>
-          {going.length ? <><b className="num">{going.length}</b> of <span className="num">{runs.length}</span> site{runs.length === 1 ? "" : "s"} still going · </> : null}
-          <span className="num">{count("done")}</span> done, <span className="num">{count("review")}</span> need review, <span className="num">{count("failed")}</span> failed{count("stopped") ? <>, <span className="num">{count("stopped")}</span> stopped</> : ""}
-          {" "}· <b className="num">{changes}</b> change{changes === 1 ? "" : "s"} made.
-          {r.escalate && " Failures are escalated to Support."}
-        </ReportBar>
-      )}
-    </section>
-  );
-}
-
-/** Business-friendly summary modal: health chart, plain-English outcome table, batch Approve all, and Ask Autopilot. */
 function ReportModal({ open, onClose, routineId, onChanged }: {
   open: boolean; onClose: () => void; routineId?: string; onChanged: () => void;
 }) {
@@ -838,50 +436,3 @@ function ReportModal({ open, onClose, routineId, onChanged }: {
 }
 
 /** Live trace & logs modal for a single site's routine run. */
-function LogsModal({ open, onClose, jobId, siteName }: {
-  open: boolean; onClose: () => void; jobId: string; siteName: string;
-}) {
-  const [events, setEvents] = useState<JobEvent[]>([]);
-  const [job, setJob] = useState<{ status?: string; result?: string; error?: string; siteId?: string } | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const r = await api.adminJob(jobId);
-      setJob(r.job);
-      setEvents(r.events ?? []);
-    } catch { /* ignore */ }
-  }, [jobId]);
-
-  useEffect(() => { if (open) void load(); }, [open, load]);
-  const liveRun = job?.status === "running" || job?.status === "queued";
-  usePoll(() => { void load(); }, liveRun ? 2_500 : 12_000, [liveRun, load]);
-
-  const timeline = useMemo(() => buildTimeline(events), [events]);
-
-  return (
-    <Modal open={open} onClose={onClose} title={`Live trace · ${siteName}`} description={`Session ${jobId}${job?.status ? ` · ${job.status}` : ""}`}>
-      <div className="modal-body" style={{ display: "grid", gap: 10, maxHeight: 420, overflowY: "auto" }}>
-        {timeline.length === 0 ? (
-          <p className="muted">Waiting for trace events…</p>
-        ) : (
-          timeline.map((item, idx) => (
-            <div key={idx} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--border)", fontSize: 13 }}>
-              {item.kind === "tool" ? (
-                <div><b>{doingLabel(item.tool)}</b> <span className="mono muted">({item.tool})</span> · <span className="muted">{item.state}</span></div>
-              ) : item.kind === "assistant" ? (
-                <div style={{ whiteSpace: "pre-wrap" }}>{item.text}</div>
-              ) : (
-                <div className="muted">{item.kind}</div>
-              )}
-            </div>
-          ))
-        )}
-        {job?.error && <ErrorNote text={job.error} compact />}
-      </div>
-      <div className="modal-foot">
-        {job?.siteId && <a className="btn ghost" href={chatHref(job.siteId, jobId)}>Open full chat</a>}
-        <button type="button" className="btn primary" onClick={onClose}>Close</button>
-      </div>
-    </Modal>
-  );
-}

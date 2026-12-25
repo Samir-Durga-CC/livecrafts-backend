@@ -10,7 +10,8 @@
  *   ask        prepare fixes as drafts; a person approves before anything goes live (the default)
  *   auto-safe  safe fixes go live by themselves after checks pass (image optimisation, cache, minor plugin updates);
  *              everything else still asks. Content, layout and settings are never "safe".
- * A run that fails or cannot fix becomes an escalation record (what, where, evidence, what was tried, next step).
+ * A run that fails is a failure record (what, where, what was tried) shown on Automation, where the person chooses
+ * Ask DORA or Re-run. Nothing goes to Support by itself: a person hands it over.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -242,7 +243,7 @@ export class Autopilot {
       title: `${r.name} (${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })})`,
       detail,
       priority: "medium",
-      labels: ["autopilot", `routine:${r.id}`, ...kinds.slice(0, 5), ...(r.escalate ? ["escalate"] : [])],
+      labels: ["autopilot", `routine:${r.id}`, ...kinds.slice(0, 5)],
       approvalMode: approvalModeOf(r.autonomy),
       siteIds: r.siteIds,
     }, who);
@@ -295,7 +296,7 @@ export class Autopilot {
 export const autopilot = new Autopilot();
 
 /* ------------------------------------------------------------------ escalations and the digest */
-export interface Escalation {
+export interface Failure {
   taskId: string; taskKey: string; title: string; siteId: string;
   severity: "P1" | "P2" | "P3";
   what: string; tried: string; nextStep: string; jobId?: string; jira?: string; since: string;
@@ -303,18 +304,23 @@ export interface Escalation {
 
 const isAutopilot = (t: BoardTask) => t.labels.includes("autopilot");
 
-/** Runs that need a person: failed ones become escalations, waiting ones are approvals. */
+/** Runs that need a person: failed ones (Ask DORA, Re-run), waiting ones (approvals). Nothing here goes to Support. */
 export function needsYou(tasks: BoardTask[]) {
   const approvals: { taskId: string; taskKey: string; title: string; siteId: string; pending: number; jobId?: string }[] = [];
-  const escalations: Escalation[] = [];
+  const failures: Failure[] = [];
   /** Routines that did not start: the preflight found the agent or the browser missing. */
   const skipped: { taskId: string; taskKey: string; title: string; siteIds: string[]; reason: string; since: string }[] = [];
+  // a routine's newest run replaces its older ones: only the newest one's failures still need someone
+  const routineKey = (t: BoardTask) => t.labels.find((l) => l.startsWith("routine:"));
+  const newest = new Map<string, BoardTask>();
+  for (const t of tasks) { const k = routineKey(t); if (k && (!newest.has(k) || (newest.get(k)!.createdAt ?? "") < (t.createdAt ?? ""))) newest.set(k, t); }
+  const current = (t: BoardTask) => { const k = routineKey(t); return !k || newest.get(k) === t; };
   for (const t of tasks) {
     const sk = t.runs.filter((r) => r.state === "skipped");
     if (sk.length) skipped.push({ taskId: t.id, taskKey: t.key, title: t.title, siteIds: sk.map((r) => r.siteId), reason: sk[0].error ?? "Skipped.", since: sk[0].finishedAt ?? t.updatedAt });
     for (const r of t.runs) {
       if (r.state === "review" && (r.pending ?? 1) > 0) approvals.push({ taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId, pending: r.pending ?? 1, jobId: r.jobId });
-      if (r.state === "failed") escalations.push({
+      if (r.state === "failed" && current(t)) failures.push({
         taskId: t.id, taskKey: t.key, title: t.title, siteId: r.siteId,
         severity: /p1 critical|checkout|payment|500|404|down|security|vulnerab/i.test(`${t.title} ${r.error ?? ""} ${r.result ?? ""}`) ? "P1" : t.priority === "high" || t.priority === "highest" ? "P2" : "P3",
         what: r.error || "The run stopped without finishing.",
@@ -324,11 +330,11 @@ export function needsYou(tasks: BoardTask[]) {
       });
     }
   }
-  return { approvals, escalations, skipped };
+  return { approvals, failures, skipped };
 }
 
 export interface Digest { subject: string; text: string; html: string; counts: { done: number; review: number; failed: number; running: number; skipped: number } }
-/** The daily email: what Autopilot did in the last day, what waits for the person, what went to support. */
+/** The daily email: what Automation did in the last day, what waits for the person, what failed. */
 export function buildDigest(tasks: BoardTask[], siteName: (id: string) => string, since = new Date(Date.now() - 86_400_000)): Digest {
   const recent = tasks.filter((t) => isAutopilot(t) && new Date(t.updatedAt) >= since);
   const counts = { done: 0, review: 0, failed: 0, running: 0, skipped: 0 };
@@ -340,7 +346,7 @@ export function buildDigest(tasks: BoardTask[], siteName: (id: string) => string
     lines.push(`${s === "done" ? "✓" : s === "failed" ? "✗" : s === "skipped" ? "⊘" : s === "review" ? "•" : "…"} ${siteName(r.siteId)} — ${t.title}${note ? `: ${note.slice(0, 140)}` : ""}`);
   }
   const subject = counts.failed || counts.review || counts.skipped
-    ? `Autopilot: ${counts.review} need${counts.review === 1 ? "s" : ""} you, ${counts.failed} sent to support${counts.skipped ? `, ${counts.skipped} skipped` : ""}`
+    ? `Automation: ${counts.review} need${counts.review === 1 ? "s" : ""} your review, ${counts.failed} failed${counts.skipped ? `, ${counts.skipped} skipped` : ""}`
     : `Autopilot: all good — ${counts.done} task${counts.done === 1 ? "" : "s"} done`;
   const text = [subject, "", ...(lines.length ? lines : ["Nothing ran in the last day."])].join("\n");
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");

@@ -89,7 +89,7 @@ const routine = (ap: InstanceType<typeof Autopilot>) => ap.create({ kinds: ["hea
   ok(after.preflight?.status === "failed" && statusOf(after) === "review", "task shows the failed checks and sits in Needs you");
   ok(ap.get(r.id)?.lastPreflight?.status === "failed", "the routine remembers the last preflight");
   const n = needsYou([after]);
-  ok(n.skipped.length === 1 && n.skipped[0].siteIds.length === 2 && n.escalations.length === 0, "needs-you lists it as skipped, not as an escalation");
+  ok(n.skipped.length === 1 && n.skipped[0].siteIds.length === 2 && n.failures.length === 0, "needs-you lists it as skipped, not as a failure");
   ok(buildDigest([after], (id) => id).counts.skipped === 2, "digest counts skipped sites");
   // fixed: starting the same task again queues the skipped sites
   const again = board.start(after.id, who);

@@ -382,7 +382,8 @@ export interface AutopilotState {
   routines: Routine[];
   kinds: Record<RoutineKind, RoutineKindInfo>;
   approvals: AutopilotApproval[];
-  escalations: AutopilotEscalation[];
+  /** Failed website runs: Automation shows them with Ask DORA and Re-run. They reach Support only when handed over. */
+  failures: AutopilotEscalation[];
   /** Routines that did not start: the preflight found the agent or the browser missing. */
   skipped?: { taskId: string; taskKey: string; title: string; siteIds: string[]; reason: string; since: string }[];
   digest: AutopilotDigest;

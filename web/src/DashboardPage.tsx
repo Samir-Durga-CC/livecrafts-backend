@@ -34,7 +34,7 @@ const since = (iso: string) => { const a = ago(iso); return a === "now" ? "just 
 
 /** What needs a person, across every site: the "Needs your attention" panel. */
 interface Need {
-  key: string; tone: "warning" | "danger"; kind: "approve" | "escalated" | "failed" | "offline"; title: string; detail?: string; site?: string;
+  key: string; tone: "warning" | "danger"; kind: "approve" | "autofail" | "failed" | "offline"; title: string; detail?: string; site?: string;
   action: string; go: () => void; alt?: { label: string; go: () => void };
 }
 
@@ -87,9 +87,8 @@ export default function DashboardPage() {
     const out: Need[] = [];
     for (const j of jobs) if (j.status === "waiting_approval" && !isRun(j) && !isCentral(j)) // runs come in below, from Automation
       out.push({ key: `ok-${j.id}`, tone: "warning", kind: "approve", title: shell.titleOf(j), detail: `${j.pending.length || 1} change${j.pending.length > 1 ? "s" : ""} waiting for your OK`, site: siteName(j.siteId) || "New website", action: "Review", go: () => j.siteId ? shell.openSitePanel({ siteId: j.siteId, jobId: j.id }) : navigate(chatUrl(j)) });
-    for (const e of autopilot?.escalations ?? [])
-      out.push({ key: `esc-${e.taskId}-${e.siteId}`, tone: e.severity === "P1" ? "danger" : "warning", kind: "escalated", title: e.title, detail: `${e.severity} · ${humanizeError(e.what).title}`, site: siteName(e.siteId), action: "Open in Support", go: () => navigate("/support"),
-        alt: { label: "View run", go: () => navigate(runHref(e.taskId, e.siteId)) } });
+    for (const e of autopilot?.failures ?? [])
+      out.push({ key: `esc-${e.taskId}-${e.siteId}`, tone: e.severity === "P1" ? "danger" : "warning", kind: "autofail", title: e.title, detail: `Automation failed · ${humanizeError(e.what).title}`, site: siteName(e.siteId), action: "Open run", go: () => navigate(runHref(e.taskId, e.siteId)) });
     for (const a of autopilot?.approvals ?? [])
       out.push({ key: `apr-${a.taskId}-${a.siteId}`, tone: "warning", kind: "approve", title: a.title, detail: `Automation · ${a.pending} change${a.pending === 1 ? "" : "s"} to approve`, site: siteName(a.siteId), action: "Review", go: () => navigate(runHref(a.taskId, a.siteId)) });
     for (const j of jobs) if ((j.status === "failed" || j.status === "interrupted") && !isRun(j) && !isCentral(j) && Date.now() - Date.parse(j.updatedAt) < DAY)
@@ -125,7 +124,7 @@ export default function DashboardPage() {
   const builds = jobs.filter((j) => !j.siteId && !isCentral(j)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 4);
   const workingNow = jobs.filter(busy);
   const approvals = needs.filter((n) => n.kind === "approve").length;
-  const escalated = autopilot?.escalations.length ?? 0;
+  const escalated = autopilot?.failures.length ?? 0;
 
   // the last day and the last week, from the chats themselves
   const dayAgo = Date.now() - DAY;
@@ -165,8 +164,8 @@ export default function DashboardPage() {
   const ask = (siteId: string, prompt: string) => () => shell.openSitePanel({ siteId, prompt });
   const insights: Insight[] = [];
   for (const n of needs) {
-    const icon = n.kind === "approve" ? <Lu.CircleCheck size={17} /> : n.kind === "offline" ? <Lu.Globe size={17} /> : n.kind === "escalated" ? <Lu.Headset size={17} /> : <Lu.TriangleAlert size={17} />;
-    const cat: InsightCat = n.kind === "offline" ? "uptime" : n.kind === "escalated" || n.key.startsWith("apr-") ? "automation" : "changes";
+    const icon = n.kind === "approve" ? <Lu.CircleCheck size={17} /> : n.kind === "offline" ? <Lu.Globe size={17} /> : n.kind === "autofail" ? <Lu.CircleAlert size={17} /> : <Lu.TriangleAlert size={17} />;
+    const cat: InsightCat = n.kind === "offline" ? "uptime" : n.kind === "autofail" || n.key.startsWith("apr-") ? "automation" : "changes";
     const title = n.kind === "approve" && n.key.startsWith("ok-") ? `${n.title} · waits for your OK` : n.title;
     insights.push({ key: n.key, cat, tone: n.tone, icon, title, detail: n.detail ?? "", chip: n.site,
       act: n.kind === "failed" && n.alt ? n.alt : { label: n.action, go: n.go }, alt: n.kind === "failed" ? { label: n.action, go: n.go } : n.alt });
@@ -274,7 +273,7 @@ export default function DashboardPage() {
                   <span className="ov-kpi-label">Needs you</span>
                   <div className="ov-kpi-row">
                     <b className={cx("ov-kpi-val num", needs.length > 0 && "warning")}>{needs.length}</b>
-                    <small className="ov-kpi-sub num">{needs.length ? [approvals && `${approvals} to approve`, counts.down && `${counts.down} offline`, escalated && `${escalated} stuck`].filter(Boolean).join(" · ") || "See Insights" : "All clear"}</small>
+                    <small className="ov-kpi-sub num">{needs.length ? [approvals && `${approvals} to approve`, counts.down && `${counts.down} offline`, escalated && `${escalated} failed`].filter(Boolean).join(" · ") || "See Insights" : "All clear"}</small>
                   </div>
                 </div>
                 <div className="ov-kpi">

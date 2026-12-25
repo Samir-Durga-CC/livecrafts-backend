@@ -12,7 +12,7 @@ import { compileThemeJson, lintCss, lintTokens, parseDesignMd, TokenError } from
 
 /**
  * /autopilot (owners and developers):
- *   GET    /autopilot                    routines, kinds, what needs a person (approvals, escalations), today's digest
+ *   GET    /autopilot                    routines, kinds, what needs a person (approvals, failures), today's digest, the last 60 runs
  *   POST   /autopilot/routines           create   { name?, kind, siteIds, every, day, time, autonomy, escalate, active }
  *   PATCH  /autopilot/routines/:id       update
  *   DELETE /autopilot/routines/:id       delete
@@ -60,7 +60,7 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
   try {
     if (route === "GET /autopilot") {
       const tasks = board.list().filter((t) => t.labels.includes("autopilot"));
-      return send(res, 200, { routines: autopilot.list(), kinds: KINDS, ...needsYou(tasks), digest: buildDigest(tasks, siteName), recent: tasks.slice(-30).reverse() }), true;
+      return send(res, 200, { routines: autopilot.list(), kinds: KINDS, ...needsYou(tasks), digest: buildDigest(tasks, siteName), recent: tasks.slice(-60).reverse() }), true;
     }
     if (req.method === "GET" && /^\/autopilot\/runs\/[\w-]+$/.test(url.pathname)) {
       const t = board.get(url.pathname.split("/").pop()!);

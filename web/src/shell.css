@@ -505,8 +505,8 @@
 .ap-tabs [data-slot="tabs-tab"][data-selected] svg { color: var(--fg); }
 .ap-tabs .count { margin-left: 2px; }
 .ap-panel { display: flex; flex-direction: column; gap: 14px; }
-.ap-needs { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
-.ap-needs .ap-err { margin-top: 6px; }
+
+
 
 /* the routines, when there are several: pick one */
 .rt-pick { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }

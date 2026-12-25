@@ -234,30 +234,6 @@ export function ShellProvider({ children }: { children: ReactNode }) {
     }
   }, [autopilot]);
 
-  const seenEsc = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!autopilot) return;
-    const keyOf = (e: { taskId: string; siteId: string; since: string }) => `${e.taskId}:${e.siteId}:${e.since}`;
-    const prev = seenEsc.current;
-    const next = new Set(autopilot.escalations.map(keyOf));
-    seenEsc.current = next;
-    if (!prev) return;
-    for (const e of autopilot.escalations) {
-      const k = keyOf(e);
-      if (prev.has(k)) continue;
-      const siteName = sites.find((s) => s.id === e.siteId)?.name ?? e.siteId;
-      const url = e.jobId ? `/?site=${encodeURIComponent(e.siteId)}&job=${encodeURIComponent(e.jobId)}` : "/autopilot";
-      notify({
-        key: `esc:${k}`,
-        siteId: e.siteId,
-        section: "escalation",
-        title: `${e.severity} Escalation: ${e.title}`,
-        body: `${siteName} — ${e.what}`,
-        url,
-        tone: "error",
-      });
-    }
-  }, [autopilot, sites]);
 
   // Names and pins live in this browser; the chat page changes them too.
   useEffect(() => {

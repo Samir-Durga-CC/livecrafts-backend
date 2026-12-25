@@ -519,13 +519,8 @@ export class Board {
     if (!t.round) return;
     const round = t.round;
     const inRound = t.runs.filter((r) => r.state !== "todo");
-    if (!t.jira) {
-      if (!round.notedEnd && t.labels.includes("autopilot") && t.labels.includes("escalate") && inRound.length && inRound.every((r) => FINAL.includes(r.state)) && inRound.some((r) => r.state === "failed")) {
-        round.notedEnd = true; this.store.put(t);
-        void this.jiraEscalate(t.id);
-      }
-      return;
-    }
+    // a failed Automation run no longer opens a Jira issue by itself: the person chooses Ask DORA, Re-run or support
+    if (!t.jira) return;
     if (!round.notedStart && inRound.some((r) => r.startedAt && r.startedAt >= round.startedAt)) {
       round.notedStart = true; this.store.put(t);
       void this.jiraStart(t.id);
@@ -604,7 +599,7 @@ export function formatJiraWorklog(t: BoardTask, siteName: (id: string) => string
     return clean.length > n ? `${clean.slice(0, n - 1)}…` : clean;
   };
   const header = `Livecrafts finished ${t.key}: ${done} of ${inRound.length} site${inRound.length === 1 ? "" : "s"} done` +
-    (failed ? ` (${failed} escalated)` : "") + ".";
+    (failed ? ` (${failed} failed)` : "") + ".";
   const lines = inRound.map((r) => {
     const name = siteName(r.siteId);
     const chat = r.jobId ? ` (chat: ${r.jobId})` : "";

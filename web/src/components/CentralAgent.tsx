@@ -155,12 +155,12 @@ function CentralWelcome({ onPick }: { onPick: (text: string) => void }) {
   const chats = shell.jobs.filter((j) => j.siteId && !isRun(j) && !isCentral(j));
   const working = chats.filter((j) => j.status === "running" || j.status === "queued").length;
   const asking = chats.filter((j) => j.status === "waiting_approval").length;
-  const escalated = shell.autopilot?.escalations.length ?? 0;
+  const escalated = shell.autopilot?.failures.length ?? 0;
   const parts = [
     `${shell.allSites.length} website${shell.allSites.length === 1 ? "" : "s"}`,
     working ? `${working} thread${working === 1 ? "" : "s"} working` : "no thread working",
     asking ? `${asking} waiting for your OK` : "",
-    escalated ? `${escalated} stuck in Automation` : "",
+    escalated ? `${escalated} failed in Automation` : "",
   ].filter(Boolean);
   return (
     <div className="cd-welcome">

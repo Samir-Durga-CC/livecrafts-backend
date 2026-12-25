@@ -16,7 +16,6 @@ function ticket(t:BoardTask):AutopilotEscalation {
 
 export default function SupportPage(){
   const [sites,setSites]=useState<Site[]>([]);
-  const [escalations,setEscalations]=useState<AutopilotEscalation[]>([]);
   const [tasks,setTasks]=useState<BoardTask[]>([]);
   const [error,setError]=useState("");
   const [ready,setReady]=useState(false);
@@ -29,11 +28,11 @@ export default function SupportPage(){
   const [busy,setBusy]=useState(false);
   const [problem,fail]=useState("");
   const load=useCallback(async()=>{
-    const [ap,s,b]=await Promise.allSettled([api.autopilot(),api.board().then(b=>b.sites as Site[]),api.board()]);
-    if(ap.status==="fulfilled")setEscalations(ap.value.escalations);
+    // Automation failures stay on Automation (Ask DORA, Re-run) until a person hands one to support
+    const [s,b]=await Promise.allSettled([api.board().then(b=>b.sites as Site[]),api.board()]);
     if(s.status==="fulfilled")setSites(s.value);
     if(b.status==="fulfilled")setTasks(b.value.tasks.filter(t=>t.labels.includes("support")));
-    setError([ap,s,b].map((r,i)=>r.status==="rejected"?["Escalations","Websites","Tickets"][i]+" unavailable.":"").join(" ").trim());
+    setError([s,b].map((r,i)=>r.status==="rejected"?["Websites","Tickets"][i]+" unavailable.":"").join(" ").trim());
     setReady(true);
   },[]);
   useEffect(()=>{void load()},[load]);
@@ -44,7 +43,7 @@ export default function SupportPage(){
     const task=tasks.find(t=>t.id===e.taskId);
     return !task||task.status==="review"?"Needs review":task.status==="done"?"Closed":"Open";
   };
-  const list=[...escalations,...tasks.map(ticket).filter(t=>!escalations.some(e=>key(e)===key(t)))].filter(e=>
+  const list=tasks.map(ticket).filter(e=>
     (!severity||e.severity===severity)&&(filter==="All issues"||filter===status(e))&&
     [e.title,e.what,e.taskKey,e.jira,name(e.siteId)].join(" ").toLowerCase().includes(query.trim().toLowerCase())
   ).sort((a,b)=>b.since.localeCompare(a.since));

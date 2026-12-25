@@ -181,14 +181,13 @@ interface NavLink { key: RouteKey | "settings"; href: string; label: string; ico
 function Sidebar({ route }: { route: Route }) {
   const shell = useShell();
   const approvals = shell.autopilot?.approvals.length ?? 0;
-  const escalations = shell.autopilot?.escalations.length ?? 0;
   const wide = useMediaQuery("(min-width: 900px)");
   const settingsOn = route.key === "chat" && new URLSearchParams(route.search).get("view") === "settings";
   const main: NavLink[] = [
     { key: "dashboard", href: "/", label: "Websites", icon: <Lu.Monitor size={18} /> },
     { key: "autopilot", href: "/autopilot", label: "Automation", icon: <Lu.Sparkles size={18} />, badge: approvals, staff: true },
     { key: "tasks", href: "/tasks", label: "Tasks", icon: <Lu.CalendarCheck size={18} />, staff: true },
-    { key: "support", href: "/support", label: "Support", icon: <Lu.Headset size={18} />, badge: escalations, staff: true },
+    { key: "support", href: "/support", label: "Support", icon: <Lu.Headset size={18} />, staff: true },
   ];
   const moreItems: NavLink[] = [
     { key: "library", href: "/library", label: "Library", icon: <Lu.Layers size={16} />, staff: true },
