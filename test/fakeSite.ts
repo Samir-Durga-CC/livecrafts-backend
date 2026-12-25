@@ -18,6 +18,13 @@ export async function startFakeSite() {
   const secret = crypto.randomBytes(32).toString("hex");
   const s = {
     secret,
+    /** Installed plugins with updates (for Automation's standard routine and its deploy): slug → [name, version, latest, major?, self?]. */
+    plugins: {
+      "livecrafts/livecrafts.php": { name: "Livecrafts", version: "1.5.1", latest: "1.5.2", self: true },
+      "wordpress-seo/wp-seo.php": { name: "Yoast SEO", version: "25.1", latest: "25.1.1" },
+      "contact-form-7/wp-contact-form-7.php": { name: "Contact Form 7", version: "6.0.4", latest: "6.0.6" },
+      "elementor/elementor.php": { name: "Elementor", version: "3.30.2", latest: "4.0.0" },
+    } as Record<string, { name: string; version: string; latest: string; self?: boolean }>,
     live: { field_hero_title: "Old Title", "abc123:title": "Elementor Heading" } as Record<string, string>,
     changes: [] as FakeChange[],
     notes: { site: "", page: "" },
@@ -74,6 +81,16 @@ export async function startFakeSite() {
     const lc = u.pathname.replace("/wp-json/livecrafts/v1/", "");
     const get = req.method === "GET", post = req.method === "POST";
 
+    if (lc === "plugins" && get) return json(200, { ok: true, wp: "6.8", php: "8.3", canModify: true, blocked: "", checkedAt: new Date().toISOString(),
+      plugins: Object.entries(s.plugins).map(([plugin, p]) => ({ plugin, slug: plugin.split("/")[0], name: p.name, version: p.version, author: "", active: true, self: !!p.self, wporg: true, dbHeavy: false, backups: [],
+        update: p.version === p.latest ? null : { version: p.latest, requires: "6.0", requiresPhp: "7.4", tested: "6.8", compatible: true, package: true } })) });
+    if (lc === "plugins/update" && post) {
+      const p = s.plugins[String(b.plugin)];
+      if (!p) return json(404, { code: "livecrafts_no_plugin", message: "No such plugin." });
+      const from = p.version;
+      p.version = p.latest;
+      return json(200, { ok: true, plugin: b.plugin, name: p.name, from, to: p.latest, message: `Updated ${p.name}`, verified: true });
+    }
     if (lc === "ping") return json(200, { ok: true, plugin: "livecrafts", version: "0.10.0", capabilities: { acf: true, elementor: true, drafts: true }, drafts: s.changes.filter((c) => c.status === "draft").length });
     if (lc === "connect" && post) return json(200, { ok: true, secret, site: s.url, version: "0.10.0" });
     if (lc === "assistant") return json(200, { ok: true, botName: "Aero bot", welcome: "Hi", instructions: "", model: "", approvalMode: "every" });

@@ -5,7 +5,7 @@ import { JiraClient } from "./jira.js";
 import type { JobRunner } from "./jobs.js";
 import { secrets } from "./secrets.js";
 import { JsonStore, newId } from "./store.js";
-import type { ApprovalMode, Job, JobOrigin, Site } from "./types.js";
+import type { ApprovalMode, DeployItem, Job, JobOrigin, RunOutcome, Site } from "./types.js";
 import { log } from "./usage.js";
 import type { PreflightResult } from "./preflight.js";
 
@@ -54,7 +54,16 @@ export interface TaskRun {
   resume?: boolean;
   attempts: number;
   queuedAt?: string; startedAt?: string; finishedAt?: string;
+  /** What a finished standard routine found on this site: updates ready to deploy, speed, warnings. */
+  outcome?: RunOutcome;
+  /** The deploy a person started on what this run prepared: code only, a session of its own (src/pipeline.ts runDeploy). */
+  deploy?: RunDeploy;
+  /** The site chat a person opened from this run with "Ask DORA" (the same failure opens the same chat again). */
+  fix?: { jobId: string; attempt: number; at: string };
 }
+
+export type DeployState = "running" | "deployed" | "failed" | "skipped" | "stopped";
+export interface RunDeploy { jobId?: string; state: DeployState; updates: DeployItem[]; by?: string; startedAt: string; finishedAt?: string; error?: string; result?: string }
 
 export interface TaskJira { key: string; url: string; summary?: string; status?: string; syncedAt?: string; error?: string }
 interface Who { id: string; name: string }
@@ -243,6 +252,8 @@ export class Board {
         r.resume = !!job && (job.status === "paused" || job.status === "failed" || job.status === "interrupted");
         if (!r.resume) r.jobId = undefined;
       } else continue;
+      // a fixed-step routine starts over in a new session (a new attempt with its own log), never continues the old one
+      if (t.pipeline) { r.resume = undefined; r.jobId = undefined; r.outcome = undefined; r.deploy = undefined; }
       r.state = "queued"; r.queuedAt = now; r.error = undefined; r.stopped = undefined; r.finishedAt = undefined;
       queued++;
     }
@@ -302,12 +313,64 @@ export class Board {
         try { this.runner?.stop(r.jobId); } catch { /* it just finished: the next look shows how */ }
         r.stopped = true; n++;
       }
+      if (r.deploy?.state === "running" && r.deploy.jobId) {
+        try { this.runner?.stop(r.deploy.jobId); } catch { /* it just finished */ }
+        n++;
+      }
     }
     if (!n) throw new BoardError(409, "Nothing is running on this task.");
     t.updatedAt = iso();
     this.store.put(t);
     setTimeout(() => this.tick(), 300).unref();
     return t;
+  }
+
+  /**
+   * Deploy what a standard routine prepared, on one site or every site that is ready: a session of its own per site
+   * that applies the updates one at a time (backup, check, rollback of a broken one) and checks the site again. Code
+   * only, never AI. A site another run or deploy is working on is refused, not queued.
+   */
+  deploy(id: string, who: Who, siteIds?: string[]): BoardTask {
+    const t = this.mustGet(id);
+    if (t.pipeline?.autonomy !== "standard") throw new BoardError(409, "Only standard routine runs prepare updates to deploy.");
+    if (!this.runner || !this.sites) throw new BoardError(503, "The board is not ready yet.");
+    const ready = t.runs.filter((r) => (!siteIds?.length || siteIds.includes(r.siteId)) && readyToDeploy(r));
+    if (!ready.length) throw new BoardError(409, siteIds?.length === 1 ? "This website has nothing ready to deploy." : "Nothing is ready to deploy.");
+    const busy = new Set(this.store.list().flatMap((x) => x.runs.filter((r) => r.state === "running" || r.deploy?.state === "running").map((r) => r.siteId)));
+    const now = iso();
+    const problems: string[] = [];
+    for (const r of ready) {
+      const site = this.sites.get(r.siteId);
+      if (!site) { problems.push(`${r.siteId}: no longer connected`); continue; }
+      if (busy.has(r.siteId)) { problems.push(`${site.name}: another run is working on it`); continue; }
+      const updates = r.outcome!.ready!;
+      try {
+        const job = this.runner.create(site.id, `Deploy ${updates.length} update${updates.length === 1 ? "" : "s"}: ${updates.map((u) => `${u.name} ${u.to}`).join(", ")}`.slice(0, 400),
+          `[Deploy run of ${t.key} "${t.title}", started by ${who.name}. Code only: no AI.]`, [], {
+            approvalMode: "safe", model: t.model, layoutPicker: false,
+            origin: { ...originOf(t), title: `${t.title} · Deploy` },
+            pipeline: { kinds: t.pipeline.kinds, autonomy: "standard", deploy: { updates, ...(r.outcome!.speed ? { before: r.outcome!.speed } : {}) } },
+          });
+        r.deploy = { jobId: job.id, state: "running", updates, by: who.name, startedAt: now };
+        log("info", "board deploy started", { task: t.key, site: site.id, job: job.id, updates: updates.length, by: who.name });
+      } catch (e) {
+        problems.push(`${site.name}: ${(e as Error).message}`);
+      }
+    }
+    if (!ready.some((r) => r.deploy?.state === "running" && r.deploy.startedAt === now)) throw new BoardError(409, `Nothing was deployed. ${problems.join("; ")}`);
+    t.updatedAt = now;
+    this.store.put(t);
+    return t;
+  }
+
+  /** "Ask DORA" from a run: remember the site chat it opened, so the same failure opens the same chat again. */
+  setFix(id: string, siteId: string, jobId: string): BoardTask {
+    const t = this.mustGet(id);
+    const r = t.runs.find((x) => x.siteId === siteId);
+    if (!r) throw new BoardError(404, "This website is not in this run.");
+    r.fix = { jobId, attempt: r.attempts ?? 0, at: iso() };
+    t.updatedAt = iso();
+    return this.store.put(t);
   }
 
   setJira(id: string, jira: TaskJira | undefined) {
@@ -323,6 +386,7 @@ export class Board {
       if (t.archived) continue;
       let changed = false;
       for (const r of t.runs) changed = this.follow(r) || changed;
+      for (const r of t.runs) changed = this.followDeploy(r) || changed;
       if (changed) { t.updatedAt = iso(); this.store.put(t); }
     }
   }
@@ -336,11 +400,13 @@ export class Board {
       for (const t of tasks) {
         let changed = false;
         for (const r of t.runs) changed = this.follow(r) || changed;
+        for (const r of t.runs) changed = this.followDeploy(r) || changed;
         if (changed) { t.updatedAt = iso(); this.store.put(t); }
       }
       let working = 0;
       const held = new Set<string>();
       for (const t of tasks) for (const r of t.runs) {
+        if (r.deploy?.state === "running") { working++; held.add(r.siteId); }
         if (r.state === "running") { working++; held.add(r.siteId); }
         else if (r.state === "review" && r.jobStatus === "waiting_approval") held.add(r.siteId);
       }
@@ -380,12 +446,31 @@ export class Board {
       r.state = stateFrom(job, r.stopped);
       if (r.state === "done" || r.state === "failed") r.stopped = undefined;
       if (r.state === "done") r.result = excerpt(job.result);
+      if (r.state === "done" || r.state === "failed") r.outcome = job.outcome;
       if (r.state === "skipped") r.result = undefined;
       r.error = r.state === "skipped" ? job.skipReason : r.state === "failed" ? (job.error || (job.status === "interrupted" ? "The server restarted while it worked. Start it again to continue." : "The session failed.")) : undefined;
       if (FINAL.includes(r.state) && !FINAL.includes(prev)) r.finishedAt = iso();
       if (!FINAL.includes(r.state)) r.finishedAt = undefined;
     }
     return JSON.stringify(r) !== before;
+  }
+
+  /** Read a run's deploy session; true when anything shown about the deploy changed. */
+  private followDeploy(r: TaskRun): boolean {
+    const d = r.deploy;
+    if (!d || d.state !== "running" || !d.jobId || !this.runner) return false;
+    const job = this.runner.get(d.jobId);
+    const next: DeployState = !job ? "failed"
+      : job.status === "completed" ? (job.skipReason ? "skipped" : "deployed")
+      : job.status === "paused" ? "stopped"
+      : job.status === "failed" || job.status === "interrupted" ? "failed"
+      : "running";
+    if (next === "running") return false;
+    d.state = next; d.finishedAt = iso();
+    d.error = !job ? "Its session was deleted." : next === "skipped" ? job.skipReason : next === "failed" ? (job.error || "The deploy failed.") : undefined;
+    d.result = job?.result ? excerpt(job.result, 600) : undefined;
+    log(next === "deployed" ? "info" : "warn", "board deploy finished", { site: r.siteId, job: d.jobId, state: next });
+    return true;
   }
 
   private launch(t: BoardTask, r: TaskRun) {
@@ -505,6 +590,11 @@ export class Board {
 }
 
 /** Concise, employee-style Jira worklog for a finished round: high-signal summary + chat id for deep debugging. */
+/** A site whose routine passed with updates to deploy, not deployed yet (or its deploy can be tried again). */
+export function readyToDeploy(r: TaskRun): boolean {
+  return r.state === "done" && !!r.outcome?.ready?.length && (!r.deploy || r.deploy.state === "failed" || r.deploy.state === "skipped" || r.deploy.state === "stopped");
+}
+
 export function formatJiraWorklog(t: BoardTask, siteName: (id: string) => string): string {
   const inRound = t.runs.filter((r) => r.state !== "todo");
   const done = inRound.filter((r) => r.state === "done").length;

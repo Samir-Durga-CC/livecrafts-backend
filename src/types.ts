@@ -91,6 +91,20 @@ export interface JobPlan {
 
 export interface JobOrigin { kind: "automation" | "board"; taskId: string; taskKey: string; routineId?: string; title: string }
 
+/** One update a standard routine prepared and a person can deploy: a plugin (Livecrafts itself included). */
+export interface DeployItem { plugin: string; name: string; from: string; to: string; self?: boolean }
+export interface SpeedPair { phone: number | null; desktop: number | null }
+/** What a finished routine run (or deploy run) found, for its run page. */
+export interface RunOutcome {
+  /** Updates prepared and safe to deploy (minor / patch, compatible). */
+  ready?: DeployItem[];
+  /** Updates that are never deployed from here (major, not compatible): listed for a person. */
+  held?: Array<DeployItem & { why: string }>;
+  speed?: SpeedPair;
+  /** Worth knowing, not a failure ("passed with warnings"). */
+  warnings?: string[];
+}
+
 export interface Job {
   id: string;
   siteId: string;
@@ -160,9 +174,18 @@ export interface Job {
   /** The current request's task list (see JobPlan). */
   plan?: JobPlan;
   /** An Automation run made of fixed steps run by code, the AI only for fixes (src/pipeline.ts); unset = the AI runs it all. */
-  pipeline?: { kinds: string[]; autonomy: "auto-safe" | "report"; aiTasks?: { label: string; brief: string }[] };
+  pipeline?: {
+    kinds: string[];
+    /** "standard": no AI and no change to the site; it checks and prepares what a person can then deploy. */
+    autonomy: "auto-safe" | "report" | "standard";
+    aiTasks?: { label: string; brief: string }[];
+    /** A deploy run: apply these prepared updates (after a person pressed Deploy), then check the site again. */
+    deploy?: { updates: DeployItem[]; before?: SpeedPair };
+  };
   /** The pipeline left the site alone (a chat was changing it): the board shows the run as skipped, with this reason. */
   skipReason?: string;
+  /** What a finished pipeline found that the run page shows: updates ready to deploy, speed, warnings. */
+  outcome?: RunOutcome;
   /** When the current run started (for "working for 2m 10s" in the background list). */
   runStartedAt?: string;
   result?: string;

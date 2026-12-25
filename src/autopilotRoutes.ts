@@ -2,8 +2,8 @@ import type { RouteContext } from "./adminRoutes.js";
 import { jiraOwner } from "./adminRoutes.js";
 import { isStaff } from "./auth.js";
 import { autopilot, AutopilotError, buildDigest, buildRoutineReport, KINDS, needsYou } from "./autopilot.js";
-import { board } from "./board.js";
-import { buildRunView } from "./runView.js";
+import { board, type BoardTask } from "./board.js";
+import { buildRunView, type RunSite } from "./runView.js";
 import { JiraClient } from "./jira.js";
 import { secrets } from "./secrets.js";
 import { catalogText, MOTION_PRESETS, SECTIONS } from "./design/sections.js";
@@ -19,11 +19,35 @@ import { compileThemeJson, lintCss, lintTokens, parseDesignMd, TokenError } from
  *   POST   /autopilot/routines/:id/run   run now (a board task, started)
  *   GET    /autopilot/runs/:taskId       one run for its page: per site steps with times, log, changes waiting
  *   POST   /autopilot/approve-all        { routineId? | taskId?, siteId? } approve what is waiting
+ *   POST   /autopilot/runs/:taskId/deploy { siteId? }  deploy what a standard run prepared (one site, or every ready one)
+ *   POST   /autopilot/runs/:taskId/rerun  { siteIds? | failed: true }  run sites again (a new attempt each)
+ *   POST   /autopilot/runs/:taskId/ask    { siteId, model? }  "Ask DORA": the site chat for this failure (made once)
  * /design:
  *   GET    /design/catalog               sections and motion presets
  *   POST   /design/tokens                { md, css? } → tokens, theme.json, lint issues
  *   POST   /design/plan                  { plan, motionLevel? } → validation, and when valid the markup
  */
+/** What DORA gets when a person presses Ask DORA on a website of a run: the failure, the steps, the end of the log. */
+function fixPrompt(t: BoardTask, s: RunSite, siteName: string): string {
+  const failed = s.steps.find((x) => x.status === "failed");
+  const deployFailed = s.deploy && (s.deploy.state === "failed" || s.deploy.state === "skipped") ? s.deploy : undefined;
+  const lines = (deployFailed ? deployFailed.log : s.log).filter((l) => l.kind === "tool" || l.kind === "error").slice(-14)
+    .map((l) => `- ${l.kind === "error" ? "ERROR" : l.ok === false ? "FAILED" : "ok"} ${l.tool ?? ""}${l.detail ? ` (${l.detail})` : ""}${l.text ? `: ${l.text.replace(/\s+/g, " ").slice(0, 200)}` : ""}`);
+  const warnings = s.outcome?.warnings ?? [];
+  return [
+    deployFailed ? `The deploy on ${siteName} (from the routine run ${t.key} "${t.title}") ${deployFailed.state === "skipped" ? "was skipped" : "failed"}. Find out why and fix it.`
+      : s.state === "failed" ? `The routine run ${t.key} "${t.title}" failed on ${siteName}. Find out why and fix it.`
+      : `Look at the routine run ${t.key} "${t.title}" on ${siteName} and fix what it found.`,
+    "",
+    ...(failed ? [`Failed step: ${failed.content}${failed.failedAction ? ` (at ${failed.failedAction})` : ""}`] : []),
+    ...(deployFailed?.error ? [`Deploy error: ${deployFailed.error}`] : s.error ? [`Error: ${s.error}`] : []),
+    ...(warnings.length ? ["Warnings:", ...warnings.map((w) => `- ${w}`)] : []),
+    ...(lines.length ? ["", "End of the log:", ...lines] : []),
+    "",
+    "Fix it on this website only, as drafts where you can, and verify the site loads afterwards. When it is fixed, tell me in one line, so I can re-run this website's routine from the run page to confirm.",
+  ].join("\n");
+}
+
 export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
   const { req, res, url, route, caller, send, readJson } = c;
   if (!/^\/(autopilot|design)(\/|$)/.test(url.pathname)) return false;
@@ -41,7 +65,52 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
     if (req.method === "GET" && /^\/autopilot\/runs\/[\w-]+$/.test(url.pathname)) {
       const t = board.get(url.pathname.split("/").pop()!);
       if (!t || !t.labels.includes("autopilot")) return send(res, 404, { error: "No such run." }), true;
-      return send(res, 200, buildRunView(t, (id) => c.runner.get(id), (id) => c.sites.get(id))), true;
+      const view = buildRunView(t, (id) => c.runner.get(id), (id) => c.sites.get(id));
+      const routine = view.task.routineId ? autopilot.get(view.task.routineId) : undefined;
+      return send(res, 200, { ...view, task: { ...view.task, latest: !routine || routine.lastTaskId === t.id } }), true;
+    }
+    const act = /^\/autopilot\/runs\/([\w-]+)\/(deploy|rerun|ask)$/.exec(url.pathname);
+    if (act && req.method === "POST") {
+      const t = board.get(act[1]);
+      if (!t || !t.labels.includes("autopilot")) return send(res, 404, { error: "No such run." }), true;
+      const b = await readJson(req).catch(() => ({} as Record<string, unknown>));
+      const siteId = typeof b.siteId === "string" ? b.siteId : undefined;
+      if (act[2] === "deploy") {
+        const routineId = t.labels.find((l) => l.startsWith("routine:"))?.slice(8);
+        const routine = routineId ? autopilot.get(routineId) : undefined;
+        // an undeployed "ready" is replaced by the next run's: deploy from the newest run, never an older list
+        if (routine && routine.lastTaskId !== t.id) return send(res, 409, { error: "A newer run of this routine prepared its own updates. Deploy from that run." }), true;
+        return send(res, 200, board.deploy(t.id, who, siteId ? [siteId] : undefined)), true;
+      }
+      if (act[2] === "rerun") {
+        const ids = Array.isArray(b.siteIds) ? b.siteIds.map(String)
+          : b.failed ? t.runs.filter((r) => r.state === "failed" || r.state === "skipped" || r.state === "stopped").map((r) => r.siteId)
+          : siteId ? [siteId] : t.runs.map((r) => r.siteId);
+        if (!ids.length) return send(res, 409, { error: "No failed websites to run again." }), true;
+        return send(res, 200, board.start(t.id, who, ids, true)), true;
+      }
+      // ask: a normal chat on that website with the run attached; the same failure (same attempt) reopens it
+      const r = t.runs.find((x) => x.siteId === siteId);
+      const site = siteId ? c.sites.get(siteId) : undefined;
+      if (!r || !site) return send(res, 400, { error: "Pick a website of this run." }), true;
+      const view = buildRunView(t, (id) => c.runner.get(id), (id) => c.sites.get(id)).sites.find((x) => x.siteId === site.id)!;
+      // the same website's failures stay in one chat: a re-run that failed again is sent there as a follow-up
+      const old = r.fix ? c.runner.get(r.fix.jobId) : undefined;
+      if (old) {
+        if (r.fix!.attempt !== (r.attempts ?? 0)) {
+          c.runner.enqueue(old.id, `The re-run (attempt ${r.attempts}) ${view.state === "failed" ? "failed again" : "finished"}.\n\n${fixPrompt(t, view, site.name)}`, "[From the Automation run page, Ask DORA again.]", [],
+            { ...(caller.via === "account" ? { account: { id: caller.account.id, name: caller.account.name } } : {}) });
+          board.setFix(t.id, site.id, old.id);
+        }
+        return send(res, 200, { jobId: old.id, reused: true }), true;
+      }
+      const job = c.runner.create(site.id, fixPrompt(t, view, site.name), "[Opened from an Automation run with Ask DORA. The run's steps and log are below; the person follows this chat beside the run page.]", [], {
+        ...(typeof b.model === "string" && b.model ? { model: b.model } : {}),
+        account: caller.via === "account" ? { id: caller.account.id, name: caller.account.name } : undefined,
+        waitIfBusy: true,
+      });
+      board.setFix(t.id, site.id, job.id);
+      return send(res, 201, { jobId: job.id, reused: false }), true;
     }
     if (route === "GET /autopilot/report") {
       const tasks = board.list().filter((t) => t.labels.includes("autopilot"));

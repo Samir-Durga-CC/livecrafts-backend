@@ -1,5 +1,5 @@
-import type { BoardTask, TaskRun } from "./board.js";
-import type { Job, JobEvent, PendingApproval } from "./types.js";
+import type { BoardTask, RunDeploy, TaskRun } from "./board.js";
+import type { Job, JobEvent, PendingApproval, RunOutcome } from "./types.js";
 
 /**
  * One board task's run as the Automation run page shows it (like a CI run): per site its steps with start and end
@@ -29,9 +29,23 @@ export interface RunSite {
   activity?: { tool: string; detail?: string; since: string } | null;
   /** The run is over but some of its steps never finished: it must not read as plainly "done". */
   unfinished?: number;
+  /** A standard routine: updates ready to deploy, speed, warnings. */
+  outcome?: RunOutcome;
+  /** The deploy a person started on this site, with its own steps and log. */
+  deploy?: RunDeploy & { steps: RunStep[]; log: RunLogLine[] };
+  /** The site chat "Ask DORA" opened for this run (same attempt = same chat). */
+  fix?: { jobId: string; attempt: number; at: string; status?: string; title?: string };
 }
 export interface RunView {
-  task: { id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string; preflight?: BoardTask["preflight"] };
+  task: {
+    id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string; preflight?: BoardTask["preflight"];
+    /** No AI in the run: it checks and prepares, a person deploys (src/pipeline.ts "standard"). */
+    standard?: boolean;
+    /** Started by a person ("Run now") or by the schedule. */
+    trigger?: { kind: "manual" | "schedule"; by?: string };
+    /** false once a newer run of the same routine exists: its prepared updates replace this run's. */
+    latest?: boolean;
+  };
   sites: RunSite[];
 }
 
@@ -142,19 +156,31 @@ export function closeOut(steps: RunStep[], log: RunLogLine[], job: { status: str
   return { steps: closed, log: closedLog };
 }
 
+/** A session's steps (with times) and log, from its latest request. */
+function stepsAndLog(job: Job | undefined, finishedAt?: string) {
+  const events = job?.events ?? [];
+  // the latest request only: a session continued after a stop or retry starts its steps again
+  const req = job?.requestSeq ?? 1;
+  const reqStart = [...events].reverse().find((e) => e.type === "user" && Number(e.data.requestId ?? 1) === req)?.seq ?? 0;
+  const mine = events.filter((e) => e.seq >= reqStart);
+  const plan = job?.plan && job.plan.requestId === req ? job.plan.items : [];
+  return closeOut(stepTimes(mine, plan), runLog(mine), job, finishedAt);
+}
+
 export function buildRunView(t: BoardTask, getJob: (id: string) => Job | undefined, site: (id: string) => { name: string; url?: string } | undefined): RunView {
   const routineId = t.labels.find((l) => l.startsWith("routine:"))?.slice(8);
+  // the schedule starts routines as "Autopilot" (Autopilot.tick → run(id)); a person's Run now carries their name
+  const scheduled = t.createdBy?.name === "Autopilot";
   return {
-    task: { id: t.id, key: t.key, title: t.title, createdAt: t.createdAt, updatedAt: t.updatedAt, approvalMode: t.approvalMode, ...(routineId ? { routineId } : {}), detail: t.detail, ...(t.preflight ? { preflight: t.preflight } : {}) },
+    task: {
+      id: t.id, key: t.key, title: t.title, createdAt: t.createdAt, updatedAt: t.updatedAt, approvalMode: t.approvalMode, ...(routineId ? { routineId } : {}), detail: t.detail, ...(t.preflight ? { preflight: t.preflight } : {}),
+      ...(t.pipeline?.autonomy === "standard" ? { standard: true } : {}),
+      trigger: scheduled ? { kind: "schedule" } : { kind: "manual", by: t.createdBy?.name },
+    },
     sites: t.runs.map((r) => {
       const job = r.jobId ? getJob(r.jobId) : undefined;
       const events = job?.events ?? [];
-      // the latest request only: a session continued after a stop or retry starts its steps again
-      const req = job?.requestSeq ?? 1;
-      const reqStart = [...events].reverse().find((e) => e.type === "user" && Number(e.data.requestId ?? 1) === req)?.seq ?? 0;
-      const mine = events.filter((e) => e.seq >= reqStart);
-      const plan = job?.plan && job.plan.requestId === req ? job.plan.items : [];
-      const closed = closeOut(stepTimes(mine, plan), runLog(mine), job, r.finishedAt);
+      const closed = stepsAndLog(job, r.finishedAt);
       const log = closed.log;
       const running = [...log].reverse().find((l) => l.kind === "tool" && l.running);
       const unfinished = closed.steps.filter((x) => x.status !== "completed" && x.status !== "cancelled").length;
@@ -174,6 +200,9 @@ export function buildRunView(t: BoardTask, getJob: (id: string) => Job | undefin
           return { ...p, current: (p as { current?: unknown }).current ?? e?.data.current, seq: e?.seq };
         }),
         activity: running && job?.status === "running" ? { tool: running.tool!, detail: running.detail, since: running.ts } : null,
+        ...(r.outcome ? { outcome: r.outcome } : job?.outcome && OVER.has(job.status) ? { outcome: job.outcome } : {}),
+        ...(r.deploy ? { deploy: { ...r.deploy, ...(() => { const d = r.deploy!.jobId ? getJob(r.deploy!.jobId) : undefined; const x = stepsAndLog(d, r.deploy!.finishedAt); return { steps: x.steps, log: x.log, result: d?.result ?? r.deploy!.result }; })() } } : {}),
+        ...(r.fix ? { fix: { ...r.fix, ...(() => { const f = getJob(r.fix!.jobId); return f ? { status: f.status, title: f.title } : {}; })() } } : {}),
       };
     }),
   };

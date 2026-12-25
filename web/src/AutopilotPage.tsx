@@ -6,7 +6,8 @@ import { ReportBar } from "./components/ReportBar";
 import { SiteGlyph } from "./components/shell/Shell";
 import { useShell } from "./components/shell/ShellContext";
 import { elapsed, useTick } from "./components/TaskCard";
-import { navigate, runHref } from "./router";
+import { navigate, replaceUrl, runHref } from "./router";
+import { RunExplorer } from "./automation/RunExplorer";
 import { ago } from "./util";
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { api, buildTimeline } from "./api";
@@ -17,6 +18,7 @@ import { Icon, Lu } from "./icons";
 import type { Autonomy, AutopilotState, BoardTask, JobEvent, Routine, RoutineEvery, RoutineKind, RoutineReport, RunState, Site, TaskRun } from "./types";
 
 const AUTONOMY_ITEMS: Array<{ value: Autonomy; label: string }> = [
+  { value: "standard", label: "Standard" },
   { value: "report", label: "Just report" },
   { value: "ask", label: "Fix & ask" },
   { value: "auto-safe", label: "Auto-safe" },
@@ -31,6 +33,7 @@ const EVERY_ITEMS: Array<{ value: RoutineEvery; label: string }> = [
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const AUTONOMY_TONE: Record<Autonomy, "default" | "warning" | "success"> = {
+  standard: "default",
   report: "default",
   ask: "warning",
   "auto-safe": "success",
@@ -56,7 +59,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
   const [every, setEvery] = useState<RoutineEvery>("weekly");
   const [day, setDay] = useState(1);
   const [time, setTime] = useState("09:00");
-  const [autonomy, setAutonomy] = useState<Autonomy>("ask");
+  const [autonomy, setAutonomy] = useState<Autonomy>("standard");
   const [escalate, setEscalate] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -78,7 +81,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
       setEvery("weekly");
       setDay(1);
       setTime("09:00");
-      setAutonomy("auto-safe");
+      setAutonomy("standard");
       setEscalate(true);
     }
   }, [open, initial, sites]);
@@ -199,6 +202,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
             <span className="field-label">Autonomy</span>
             <Segmented aria-label="Autonomy level" value={autonomy} onValueChange={(v) => setAutonomy(v as Autonomy)} items={AUTONOMY_ITEMS} />
             <span className="field-hint">
+              {autonomy === "standard" && "No AI. Checks every website and prepares the safe updates; you press Deploy when the run is ready, or Ask DORA when it failed."}
               {autonomy === "report" && "Inspect and report only; no changes made."}
               {autonomy === "ask" && "Prepares all fixes as drafts and waits for your approval."}
               {autonomy === "auto-safe" && `Safe fixes go live after checks pass${safeList.length ? ` (${safeList.join(", ")})` : ""}; everything else asks first.`}
@@ -227,7 +231,7 @@ function RoutineModal({ open, onClose, initial, sites, kinds, onSaved }: {
 const RUN_LABEL: Record<RunState, string> = {
   todo: "Not started", queued: "Queued", running: "Running", review: "Needs review", done: "Done", failed: "Failed", stopped: "Stopped", skipped: "Skipped",
 };
-const AUTONOMY_LABEL: Record<Autonomy, string> = { report: "Just report", ask: "Fix & ask", "auto-safe": "Auto-safe" };
+const AUTONOMY_LABEL: Record<Autonomy, string> = { standard: "Standard", report: "Just report", ask: "Fix & ask", "auto-safe": "Auto-safe" };
 const host = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 const inWords = (iso: string) => {
   const d = Date.parse(iso) - Date.now();
@@ -280,165 +284,12 @@ function statusLine(d: AutopilotState, routines: Routine[]) {
   return parts.join(" · ");
 }
 
-const routineIcons = {
-  "health-fix": Lu.Activity, "plugin-updates": Lu.Puzzle, speed: Icon.Gauge,
-  "vuln-scan": Icon.Shield, "broken-links": Icon.Link, "blog-draft": Icon.Edit,
-};
-
-function RunExplorer({ data, sites, manage, refresh, running }: {
-  data: AutopilotState; sites: Site[]; manage: (id: string) => void; refresh: () => void; running: boolean;
-}) {
-  const [routineId, selectRoutine] = useState("");
-  const [site, selectSite] = useState("");
-  const [status, setStatus] = useState("");
-  const [query, setQuery] = useState("");
-  const [pending, setPending] = useState(false);
-  const routine = data.routines.find(r => r.id === routineId);
-  const [collapsed, setCollapsed] = useState<string[]>([]);
-  const chooseSite = (id: string) => {
-    selectSite(id);
-    setCollapsed([]);
-    if (routine && id && !routine.siteIds.includes(id)) selectRoutine("");
-  };
-  useTick(running || data.routines.some(r=>r.active));
-  const name = (id: string) => sites.find(s => s.id === id)?.name ?? id;
-  const siteIds = [...new Set([...sites.map(s => s.id), ...data.recent.flatMap(t => t.runs.map(r => r.siteId))])];
-  const rows = data.recent.flatMap(task => {
-    const owner = data.routines.find(r => task.labels.includes("routine:" + r.id) || r.lastTaskId === task.id);
-    if (routine && owner?.id !== routine.id) return [];
-    return task.runs.filter(r => (!site || site === r.siteId) && (!status || r.state === status) &&
-      [name(r.siteId), task.title, task.key, owner?.name, task.jira?.key].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
-      .map(run => ({task, run, owner}));
-  });
-  const execute = async (action: () => Promise<unknown>) => {
-    if (pending) return;
-    setPending(true);
-    try { await action(); refresh(); }
-    catch (e) { toast.error((e as Error).message); }
-    finally { setPending(false); }
-  };
-  const reset = () => { selectRoutine(""); chooseSite(""); setStatus(""); setQuery(""); };
-  const groups = new Map<string, typeof rows>();
-  for (const row of rows) {
-    const id = row.run.siteId;
-    if (!groups.has(id)) groups.set(id, []);
-    groups.get(id)!.push(row);
-  }
-  return <div className="flow-grid">
-    <section className="routine-index" aria-label="All routines">
-      <header><button aria-pressed={!routine} onClick={reset}>All routines</button><span>Next execution · local time</span></header>
-      {data.routines.map(r => {
-        const Glyph = routineIcons[r.kind] ?? Lu.Activity;
-        const tasks = data.recent.filter(t => t.id === r.lastTaskId || t.labels.includes("routine:"+r.id));
-        const active = tasks.find(t => t.runs.some(x => live(x) || x.state === "review"));
-        const checking = tasks.some(t => t.preflight?.status === "checking");
-        const next = Date.parse(r.nextRunAt);
-        const left = Math.max(0,Math.ceil((next-Date.now())/1000));
-        const timer = left ? [
-          left >= 86400 && Math.floor(left/86400)+"d",
-          left >= 3600 && Math.floor(left/3600)%24+"h",
-          Math.floor(left/60)%60+"m",
-          String(left%60).padStart(2,"0")+"s",
-        ].filter(Boolean).join(" ") : "Due now";
-        const kinds = r.kinds?.length ? r.kinds : [r.kind];
-        return <div key={r.id} className={cx("routine-line",routine === r && "selected")}>
-          <button className="routine-choose" onClick={() => {
-            if (r.lastTaskId) navigate(runHref(r.lastTaskId));
-            else manage(r.id);
-          }}>
-            <Glyph size={18}/>
-            <span><b>{r.name}</b><small>{r.siteIds.length} {r.siteIds.length === 1 ? "website" : "websites"} · {kinds.map(k=>data.kinds[k]?.label ?? k).join(" · ")}</small></span>
-            <span className="routine-next">
-              {r.active ? <><b><Icon.Clock size={14}/>{left ? "In " : ""}{timer}</b><small>{exactly(r.nextRunAt)}</small></> :
-                <><b><Lu.Pause size={13}/>Paused</b><small>{formatSchedule(r)}</small></>}
-            </span>
-          </button>
-          {r.lastTaskId && <a className="routine-logs" href={runHref(r.lastTaskId)}><Lu.ScrollText size={15}/>Run logs</a>}
-          <Menu>
-            <MenuTrigger className="icon-btn" aria-label={"Routine options for "+r.name}><Icon.More size={17}/></MenuTrigger>
-            <MenuContent align="end">
-              <MenuItem disabled={pending || !!active || checking} onSelect={()=>void execute(async()=>{
-                const task = await api.runRoutine(r.id);
-                navigate(runHref(task.id));
-              })}><Icon.Play size={14}/>Start now</MenuItem>
-              <MenuItem disabled={pending} onSelect={()=>void execute(()=>api.updateRoutine(r.id,{active:!r.active}))}>
-                {r.active ? <Lu.Pause size={14}/> : <Icon.Calendar size={14}/>}{r.active ? "Pause schedule" : "Resume schedule"}
-              </MenuItem>
-              <MenuItem disabled={pending || !active} onSelect={async()=>{
-                if (active && await confirmAction({title:"Stop "+active.key+"?", description:"Stop active websites after their current step. Their progress is saved. The schedule stays unchanged.",confirmLabel:"Stop run"}))
-                  void execute(()=>api.stopTask(active.id,{siteIds:active.runs.filter(x=>live(x)||x.state==="review").map(x=>x.siteId)}));
-              }}><Icon.Stop size={16}/>Stop current run</MenuItem>
-              <MenuItem onSelect={()=>{reset(); selectRoutine(r.id);}}><Lu.ScrollText size={15}/>Filter run history</MenuItem>
-              <MenuItem onSelect={()=>manage(r.id)}><Icon.Settings size={15}/>Manage routine</MenuItem>
-            </MenuContent>
-          </Menu>
-        </div>;
-      })}
-      {!data.routines.length && <p className="flow-empty">Create a routine to schedule work across your websites.</p>}
-    </section>
-    <section className="flow-main">
-      <div className="flow-head"><div><h2>{routine?.name ?? "Run history"}</h2>
-        <small>{rows.length} site runs · Refreshes every {running ? 4 : 15}s</small></div>
-        {routine && <><button className="btn sm" onClick={()=>manage(routine.id)}>Manage</button><button className="btn sm ghost" onClick={reset}>Show all</button></>}
-      </div>
-      <div className="flow-tools">
-        <label className="flow-search"><Icon.Search size={16}/><input type="search" placeholder="Find a routine, site or task…" aria-label="Search runs" value={query} onChange={e=>{setQuery(e.target.value);setCollapsed([]);}}/></label>
-        <select aria-label="Filter by website" value={site} onChange={e=>chooseSite(e.target.value)}><option value="">All sites</option>{siteIds.map(id=><option key={id} value={id}>{name(id)}</option>)}</select>
-        <select aria-label="Filter by status" value={status} onChange={e=>{setStatus(e.target.value);setCollapsed([]);}}><option value="">All statuses</option>{Object.entries(RUN_LABEL).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
-        <button aria-label="Refresh runs" onClick={refresh} title="Refresh now"><Lu.RefreshCw size={15}/></button>
-      </div>
-      {Array.from(groups, ([id, group]) => {
-        const closed = collapsed.includes(id);
-        const completed = group.filter(x => x.run.state === "done").length;
-        return <section key={id} className="flow-list">
-          <header>
-            <button className="flow-fold" aria-expanded={!closed} onClick={() => setCollapsed(closed ? collapsed.filter(x => x !== id) : [...collapsed,id])}>
-              <SiteGlyph name={name(id)}/><b>{name(id)}</b>
-              <small>{completed}/{group.length} done</small>
-              <Icon.ChevronDown size={15}/>
-            </button>
-            <div className="flow-history" aria-label="Recent runs, latest first">
-              {group.slice(0,16).map(({task,run}) => <a key={task.id} className={run.state}
-                title={task.title+" · "+RUN_LABEL[run.state]} aria-label={task.key+" "+RUN_LABEL[run.state]+" on "+name(id)} href={runHref(task.id,id)}/>)}
-            </div>
-          </header>
-          {!closed && group.map(({task,run:r,owner})=>{
-          const Glyph = owner ? routineIcons[owner.kind] ?? Lu.Activity : Lu.Activity;
-          const active = live(r) || r.state === "review";
-          const action = active ? "Stop" : r.state === "stopped" ? "Resume" : r.state === "done" ? "Restart" : r.state === "failed" ? "Retry" : "Start";
-          const target = {siteIds:[r.siteId]};
-          return <div className="flow-row" key={task.id+r.siteId}>
-            <Glyph size={16}/>
-            <div className="flow-title"><a href={runHref(task.id)}>{task.title}</a>
-              <small>{task.key} · {since(r.startedAt ?? task.createdAt)} {task.jira && <a href={task.jira.url}>{task.jira.key}</a>}</small>
-            </div>
-            <span className={"flow-state "+r.state}><RunIcon state={r.state}/>{RUN_LABEL[r.state]}</span>
-            <small className="flow-when" title={exactly(r.startedAt ?? task.createdAt)}>{r.startedAt && (r.finishedAt || live(r)) ? elapsed(r.startedAt,r.finishedAt ? Date.parse(r.finishedAt) : Date.now()) : "—"}</small>
-            <a className="flow-site" href={runHref(task.id,r.siteId)} aria-label={"Steps for "+task.key+" on "+name(id)}>Logs <Lu.ArrowRight size={14}/></a>
-            <Menu><MenuTrigger className="icon-btn" aria-label={"Actions for "+task.key+" on "+name(r.siteId)}><Icon.More size={16}/></MenuTrigger>
-              <MenuContent align="end">
-                <MenuItem onSelect={()=>navigate(runHref(task.id,r.siteId))}><Lu.ScrollText size={15}/>View steps and logs</MenuItem>
-                <MenuItem disabled={pending || task.preflight?.status === "checking"} onSelect={async ()=>{
-                  if (active && !await confirmAction({title:"Stop work on "+name(r.siteId)+"?",description:"This site will pause after its current step. You can resume it later. Other sites and schedules continue.",confirmLabel:"Stop"})) return;
-                  void execute(()=>active ? api.stopTask(task.id,target) : api.startTask(task.id,{...target,again:r.state==="done"}));
-                }}>{active ? <Icon.Stop size={16}/> : <Icon.Play size={14}/>}{action} on this site</MenuItem>
-                {owner && <MenuItem onSelect={()=>manage(owner.id)}><Icon.Settings size={15}/>Manage routine</MenuItem>}
-              </MenuContent>
-            </Menu>
-          </div>;
-        })}
-        </section>;
-      })}
-        {!rows.length && <div className="flow-empty">{data.recent.length ? <>No matching site runs. <button className="btn sm" onClick={reset}>Clear filters</button></> : "No runs yet. Create a routine or select one to run it now."}</div>}
-    </section>
-  </div>;
-}
-
 export default function AutopilotPage() {
   const shell = useShell();
   const [data, setData] = useState<AutopilotState | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("activity");
+  const [routineSel, setRoutineSel] = useState(() => new URLSearchParams(location.search).get("routine") ?? "");
   const [sel, setSel] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
@@ -585,7 +436,9 @@ export default function AutopilotPage() {
               </TabsPanel>
 
               <TabsPanel value="activity" className="ap-panel">
-                <RunExplorer data={data} sites={sites} refresh={() => void load()} running={running} manage={id => { setSel(id); setTab("routines"); }} />
+                <RunExplorer data={data} sites={sites} running={running} routineId={routines.some((r) => r.id === routineSel) ? routineSel : ""}
+                  onRoutine={(id) => { setRoutineSel(id); replaceUrl(id ? `/autopilot?routine=${encodeURIComponent(id)}` : "/autopilot"); }}
+                  manage={(id) => { setSel(id); setTab("routines"); }} refresh={() => { void load(); shell.refreshJobs(); }} />
               <ReportBar icon={<Lu.Clipboard size={17} />} title={data.digest.subject || "Daily report"}
                 tone={data.escalations.length ? "danger" : data.digest.counts.failed ? "warning" : undefined}
                 actions={<div style={{ display: "flex", gap: 8 }}>

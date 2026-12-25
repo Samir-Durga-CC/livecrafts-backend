@@ -3,7 +3,7 @@
  * no PageSpeed. Checks the order, the skip rules (busy site, healthy site, report only, no browser), plugin update
  * rules, the AI fix step, the recheck that undoes a change that made the site slower, and the link check.
  */
-import { bumpOf, checkLinks, planPluginUpdates, runPipeline, type PipelineDeps, type PipelineSpec, type SpeedRunLike } from "../src/pipeline.js";
+import { bumpOf, checkLinks, planPluginUpdates, runDeploy, runPipeline, type PipelineDeps, type PipelineSpec, type SpeedRunLike } from "../src/pipeline.js";
 
 let failed = 0;
 const ok = (c: unknown, w: string) => { console.log(`  ${c ? "ok " : "FAIL"} ${w}`); if (!c) failed++; };
@@ -240,6 +240,54 @@ ok(bumpOf("2.1.0", "2.1.4") === "patch" && bumpOf("2.1.0", "2.2") === "minor" &&
   ok(r === "Stopped by the person" && f.calls.speed === 0, "Stop ends the run at the next step");
 }
 
+/* standard (Phase 1): no AI, no change; prepares the safe updates; a person's Deploy applies them */
+{
+  const f = fake({ livecrafts: async () => ({ plugin: "livecrafts/livecrafts.php", version: "1.5.1", latest: "1.5.2" }) });
+  f.deps.agent = async () => { throw new Error("standard runs must never call the AI"); };
+  const r = await runPipeline({ kinds: ["plugin-updates", "health-fix", "blog-draft"], autonomy: "standard", aiTasks: [{ label: "Blog", brief: "x" }] }, f.deps);
+  ok(r.status === "completed", "standard: completes");
+  ok(f.calls.updates.length === 0, "standard: nothing is updated during the run");
+  ok(r.outcome?.ready?.map((x) => x.name).join() === "Livecrafts,SEO" && r.outcome?.ready?.[0].self === true, "standard: Livecrafts and the patch update are ready to deploy");
+  ok(r.outcome?.held?.map((x) => x.name).join() === "Big", "standard: the major update is held back");
+  ok(r.outcome?.speed?.phone === 60 && r.outcome?.speed?.desktop === 80, "standard: the speed is kept for the deploy's comparison");
+  ok(!lastPlan(f.log).some((i) => /\(AI\)/.test(i.content)), "standard: no AI step in the list (fix, blog)");
+  ok(/ready to deploy/.test(r.report) && /Held back/.test(r.report), "standard: the report says what is ready and what is held back");
+  ok(!!r.outcome?.warnings?.some((w) => /Speed: phone 60/.test(w)), "standard: a slow site is a warning, not a failure");
+}
+{
+  const f = fake({ status: 503 });
+  const r = await runPipeline(spec(["plugin-updates"], "standard"), f.deps);
+  ok(r.status === "failed" && /P1/.test(r.error ?? "") && !r.outcome?.ready, "standard: a site that is down fails, nothing is prepared");
+}
+{
+  const f = fake({ speedCheck: async () => { throw new Error("PageSpeed quota"); } });
+  const r = await runPipeline(spec(["health-fix"], "standard"), f.deps);
+  ok(r.status === "completed" && !!r.outcome?.warnings?.some((w) => /speed test did not run/.test(w)), "standard: a speed test that did not run is a warning");
+}
+{
+  const updates = [
+    { plugin: "seo/seo.php", name: "SEO", from: "2.1.0", to: "2.1.4" },
+    { plugin: "livecrafts/livecrafts.php", name: "Livecrafts", from: "1.5.1", to: "1.5.2", self: true },
+  ];
+  const f = fake({ runs: [run("after", 61, 82)] });
+  const r = await runDeploy({ kinds: ["plugin-updates", "health-fix"], autonomy: "standard", deploy: { updates, before: { phone: 60, desktop: 80 } } }, f.deps);
+  ok(r.status === "completed" && f.calls.updates.join() === "livecrafts/livecrafts.php,seo/seo.php", "deploy: Livecrafts first, then the rest");
+  ok(f.calls.speed === 1 && /phone 60 → 61/.test(r.report), "deploy: measured again and compared");
+  ok(lastPlan(f.log).every((i) => i.status === "completed"), "deploy: every step completed");
+}
+{
+  const f = fake({ runs: [run("after", 60, 80)] });
+  f.deps.updatePlugin = async (p) => { f.calls.updates.push(p); return p === "a/a.php" ? { ok: false, rolledBack: true, error: "the site broke" } : { ok: true }; };
+  const r = await runDeploy({ kinds: ["plugin-updates"], autonomy: "standard", deploy: { updates: [{ plugin: "a/a.php", name: "A", from: "1.0.0", to: "1.0.1" }, { plugin: "b/b.php", name: "B", from: "1.0.0", to: "1.0.1" }] } }, f.deps);
+  ok(r.status === "failed" && f.calls.updates.join() === "a/a.php" && /rolled back/.test(r.error ?? ""), "deploy: an update that broke the site is rolled back and nothing more goes on");
+  ok(!!r.outcome?.warnings?.some((w) => /B 1\.0\.0 → 1\.0\.1 was not deployed/.test(w)), "deploy: the update left out is listed");
+}
+{
+  const f = fake({ busyChats: () => ["Edit the footer"] });
+  const r = await runDeploy({ kinds: ["plugin-updates"], autonomy: "standard", deploy: { updates: [{ plugin: "a/a.php", name: "A", from: "1", to: "1.1" }] } }, f.deps);
+  ok(r.status === "skipped" && f.calls.updates.length === 0 && /Edit the footer/.test(r.reason ?? ""), "deploy: a busy site is skipped, nothing deployed");
+}
+
 /* links */
 {
   const pages: Record<string, { status: number; html?: string }> = {
@@ -256,6 +304,18 @@ ok(bumpOf("2.1.0", "2.1.4") === "patch" && bumpOf("2.1.0", "2.2") === "minor" &&
   }) as any;
   const r = await checkLinks("https://a.example/", f, new AbortController().signal);
   ok(r.pages === 2 && r.broken.map((b) => b.url).sort().join() === "https://a.example/img/gone.png,https://a.example/missing", "links: own 404/410 found, a site that refuses robots (403) is not reported");
+}
+
+{
+  // when a website's job offers Deploy: checks passed with updates ready, and no deploy that went on or is running
+  const { readyToDeploy } = await import("../src/board.js");
+  const item = { plugin: "seo/seo.php", name: "SEO", from: "1.0", to: "1.1" };
+  const base = { siteId: "s", state: "done", outcome: { ready: [item] } } as any;
+  const dep = (state: string) => ({ ...base, deploy: { state, updates: [item], startedAt: "" } });
+  ok(readyToDeploy(base), "deploy offered: checks passed with an update ready");
+  ok(!readyToDeploy({ ...base, outcome: { ready: [] } }) && !readyToDeploy({ ...base, state: "failed" }), "deploy not offered: nothing ready, or the checks failed");
+  ok(!readyToDeploy(dep("running")) && !readyToDeploy(dep("deployed")), "deploy not offered while one runs or after it went on");
+  ok(readyToDeploy(dep("failed")) && readyToDeploy(dep("skipped")) && readyToDeploy(dep("stopped")), "deploy offered again after a failed, skipped or stopped deploy");
 }
 
 console.log(failed ? `\n${failed} FAILED` : "\nall pipeline checks passed"); process.exit(failed ? 1 : 0);

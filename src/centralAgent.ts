@@ -177,7 +177,7 @@ export function centralKit(deps: CentralDeps) {
       does: routineKindsOf(r).join(", "),
       websites: r.siteIds.map(siteName),
       schedule: scheduleText(r),
-      autonomy: r.autonomy === "auto-safe" ? "fixes safe things by itself" : r.autonomy === "ask" ? "asks before changes" : "reports only",
+      autonomy: r.autonomy === "standard" ? "checks with no AI and prepares updates; the person deploys" : r.autonomy === "auto-safe" ? "fixes safe things by itself" : r.autonomy === "ask" ? "asks before changes" : "reports only",
       next_run: r.active ? ago(r.nextRunAt, now()) : "paused",
       last_run: r.lastRunAt ? {
         when: ago(r.lastRunAt, now()),
@@ -331,6 +331,34 @@ export function centralKit(deps: CentralDeps) {
         if (website) { const f = findSite(website); if ("error" in f) return { ok: false, error: f.error }; siteId = f.site.id; }
         const list = routinesFor(siteId);
         return { ok: true, count: list.length, routines: list.map((r) => routineLine(r, siteId)) };
+      },
+    }),
+
+    rerun_routine: tool({
+      description: "Run a routine's latest run again on some websites only (a new attempt each): after a fix, to confirm it, or after an outage that failed every website. " +
+        "Default: only the websites that failed. Never more than the person asked for.",
+      inputSchema: z.object({
+        routine: z.string().describe("The routine's name (automation_status lists them)."),
+        websites: z.array(z.string()).optional().describe("Only these websites; default = the ones that failed in its latest run."),
+      }),
+      execute: async ({ routine, websites }) => {
+        const q = routine.trim().toLowerCase();
+        const r = autopilot.list().find((x) => x.name.toLowerCase() === q) ?? autopilot.list().find((x) => x.name.toLowerCase().includes(q));
+        if (!r) return { ok: false, error: `No routine called "${routine}".` };
+        const task = r.lastTaskId ? board.get(r.lastTaskId) : undefined;
+        if (!task) return { ok: false, error: "This routine has not run yet: it runs on its schedule or with Run now." };
+        let siteIds: string[];
+        if (websites?.length) {
+          siteIds = [];
+          for (const w of websites) { const f = findSite(w); if ("error" in f) return { ok: false, error: f.error }; siteIds.push(f.site.id); }
+        } else siteIds = task.runs.filter((x) => x.state === "failed" || x.state === "skipped" || x.state === "stopped").map((x) => x.siteId);
+        if (!siteIds.length) return { ok: false, error: "No website failed in its latest run." };
+        try {
+          board.start(task.id, { id: central.accountId ?? "_root", name: central.accountName ?? "DORA" }, siteIds, true);
+          return { ok: true, routine: r.name, run: task.key, rerunning: siteIds.map(siteName), run_page: `/runs/${task.id}` };
+        } catch (e) {
+          return { ok: false, error: clip((e as Error).message, 200) };
+        }
       },
     }),
 

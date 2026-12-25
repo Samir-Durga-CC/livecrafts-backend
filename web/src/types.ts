@@ -323,12 +323,30 @@ export type TaskStatus = "todo" | "active" | "review" | "done";
 export interface TaskRun {
   siteId: string; state: RunState; jobId?: string; jobStatus?: string; pending?: number; changes?: number; result?: string; error?: string;
   stopped?: boolean; attempts: number; queuedAt?: string; startedAt?: string; finishedAt?: string;
+  /** A standard routine: what it found (updates ready to deploy, speed, warnings). */
+  outcome?: RunOutcome;
+  /** The deploy a person started on what this run prepared. */
+  deploy?: RunDeploy;
+  /** The site chat "Ask DORA" opened for this run. */
+  fix?: { jobId: string; attempt: number; at: string };
 }
+/** One update a standard routine prepared (backend types.ts DeployItem). */
+export interface DeployItem { plugin: string; name: string; from: string; to: string; self?: boolean }
+export interface RunOutcome {
+  ready?: DeployItem[];
+  held?: Array<DeployItem & { why: string }>;
+  speed?: { phone: number | null; desktop: number | null };
+  warnings?: string[];
+}
+export type DeployState = "running" | "deployed" | "failed" | "skipped" | "stopped";
+export interface RunDeploy { jobId?: string; state: DeployState; updates: DeployItem[]; by?: string; startedAt: string; finishedAt?: string; error?: string; result?: string }
 export interface TaskJira { key: string; url: string; summary?: string; status?: string; syncedAt?: string; error?: string }
 export interface BoardTask {
   id: string; key: string; title: string; detail: string; priority: Priority; labels: string[]; approvalMode: ApprovalMode; model?: string;
   runs: TaskRun[]; jira?: TaskJira; createdBy: { id: string; name: string }; startedBy?: { id: string; name: string };
   archived?: boolean; preflight?: PreflightResult; createdAt: string; updatedAt: string; status: TaskStatus;
+  /** An Automation run of fixed steps; "standard" = no AI, a person deploys at the end. */
+  pipeline?: { kinds: string[]; autonomy: "auto-safe" | "report" | "standard" };
 }
 export interface BoardSite { id: string; name: string; url: string }
 export interface BoardView { tasks: BoardTask[]; sites: BoardSite[]; parallel: number; jira: { connected: boolean; siteUrl?: string } }
@@ -336,7 +354,7 @@ export interface JiraIssueRow { key: string; summary: string; status: string; ty
 export interface NewTaskInput { title?: string; detail?: string; priority?: Priority; labels?: string[]; jiraKey?: string }
 
 /* ---------------------------------------------------------------- autopilot (backend autopilot.ts) */
-export type Autonomy = "report" | "ask" | "auto-safe";
+export type Autonomy = "standard" | "report" | "ask" | "auto-safe";
 export type RoutineEvery = "daily" | "weekly" | "monthly";
 export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft";
 export interface Routine {
@@ -389,8 +407,14 @@ export interface RunSite {
   unfinished?: number;
   approvals: Array<{ approvalId: string; toolCallId: string; toolName: string; input: unknown; current?: unknown; seq?: number }>;
   activity?: { tool: string; detail?: string; since: string } | null;
+  outcome?: RunOutcome;
+  deploy?: RunDeploy & { steps: RunStep[]; log: RunLogLine[] };
+  fix?: { jobId: string; attempt: number; at: string; status?: string; title?: string };
 }
 export interface RunView {
-  task: { id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string; preflight?: PreflightResult };
+  task: {
+    id: string; key: string; title: string; createdAt: string; updatedAt: string; approvalMode?: string; routineId?: string; detail?: string; preflight?: PreflightResult;
+    standard?: boolean; trigger?: { kind: "manual" | "schedule"; by?: string }; latest?: boolean;
+  };
   sites: RunSite[];
 }

@@ -45,6 +45,8 @@ export interface PreflightOptions {
   models: string[];
   /** Tries per check; a flaky Steel or a provider hiccup gets a second chance before the routine is skipped. */
   attempts?: number;
+  /** false: the routine calls no AI (a standard routine), so no model is asked anything. Default true. */
+  agentRequired?: boolean;
   /** Wait before the 2nd, 3rd ... try. */
   backoffMs?: number[];
   /** Give up on one try after this long. */
@@ -106,7 +108,7 @@ export async function runPreflight(deps: PreflightDeps, opts: PreflightOptions):
   let picked: string | undefined;
 
   const checks = await Promise.all([
-    attempt("agent", "AI agent", "Sign in to Claude Code (claude auth login) or Codex (codex login) on the server or on your connected computer, or add a model API key in Integrations → AI models.", async () => {
+    ...(opts.agentRequired === false ? [] : [attempt("agent", "AI agent", "Sign in to Claude Code (claude auth login) or Codex (codex login) on the server or on your connected computer, or add a model API key in Integrations → AI models.", async () => {
       // Each candidate once per try: an API model, then the CLIs. The first that answers runs the routine.
       const why: string[] = [];
       for (const m of models) {
@@ -115,7 +117,7 @@ export async function runPreflight(deps: PreflightDeps, opts: PreflightOptions):
         why.push(`${agentName(m)}: ${firstLine(r.error) || "no answer"}`);
       }
       throw new Error(why.join("; ") || "No agent to try.");
-    }, o, sleep),
+    }, o, sleep)]),
     attempt("browser", "Browser", "Check Settings → Browser (Steel address and key), or install Chrome/Edge on the server.", async () => {
       await deps.openBrowser();
       return "Browser opened";

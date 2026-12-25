@@ -4,6 +4,8 @@
  * so the board, the chats, approvals and Jira all work as they do for tasks people make.
  *
  * Autonomy per routine:
+ *   standard   no AI and no change: checks every site and prepares the safe updates; a person presses Deploy at the
+ *              end (a deploy run applies them with backup and rollback) or asks DORA to fix a failure (the default)
  *   report     look and report; change nothing
  *   ask        prepare fixes as drafts; a person approves before anything goes live (the default)
  *   auto-safe  safe fixes go live by themselves after checks pass (image optimisation, cache, minor plugin updates);
@@ -19,7 +21,7 @@ import { secrets } from "./secrets.js";
 import { JsonStore, newId } from "./store.js";
 import type { ApprovalMode, Job } from "./types.js";
 
-export type Autonomy = "report" | "ask" | "auto-safe";
+export type Autonomy = "standard" | "report" | "ask" | "auto-safe";
 export type Every = "daily" | "weekly" | "monthly";
 export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan" | "broken-links" | "blog-draft";
 
@@ -84,7 +86,8 @@ export const KINDS: Record<RoutineKind, { label: string; brief: string; safe: st
 export const autonomyBrief = (a: Autonomy, kindOrKinds: RoutineKind | RoutineKind[]): string => {
   const list = Array.isArray(kindOrKinds) ? kindOrKinds : [kindOrKinds];
   const safe = [...new Set(list.flatMap((k) => KINDS[k]?.safe ?? []))];
-  return a === "report" ? "AUTONOMY: report only. Do not change anything on the site; list what you found and what you would do."
+  return a === "standard" ? "AUTONOMY: standard. Code runs the checks; nothing is changed until a person deploys."
+    : a === "report" ? "AUTONOMY: report only. Do not change anything on the site; list what you found and what you would do."
     : a === "ask" ? "AUTONOMY: prepare every fix as a draft and ask before anything goes live."
       : `AUTONOMY: safe fixes may go live after your checks pass: ${safe.join(", ") || "none for this routine"}. Everything else (content, layout, settings, major updates) must ask first. If a live check fails, roll back at once.`;
 };
@@ -94,16 +97,18 @@ export const autonomyBrief = (a: Autonomy, kindOrKinds: RoutineKind | RoutineKin
  * The board approval mode for a routine's runs. Auto-safe never waits: safe changes run, the rest is refused and
  * listed (src/autoSafe.ts). Report-only refuses every change the same way (nothing to wait for either).
  */
-/** The routine as fixed steps (auto-safe and report-only); undefined = one AI session ("ask"). */
+/** The routine as fixed steps (standard, auto-safe and report-only); undefined = one AI session ("ask"). */
 export function pipelineOf(r: Pick<Routine, "kind" | "kinds" | "autonomy">): Job["pipeline"] | undefined {
-  if (r.autonomy !== "auto-safe" && r.autonomy !== "report") return undefined;
+  if (r.autonomy !== "auto-safe" && r.autonomy !== "report" && r.autonomy !== "standard") return undefined;
   const kinds = routineKindsOf(r);
+  // standard: code only, so the AI-by-nature kinds (blog draft, security review) are left out of the run
+  if (r.autonomy === "standard") return { kinds, autonomy: "standard" };
   const aiTasks = kinds.filter((k) => k === "vuln-scan" || k === "blog-draft")
     .map((k) => ({ label: KINDS[k].label, brief: `${KINDS[k].brief}\n\n${autonomyBrief(r.autonomy, k)}` }));
   return { kinds, autonomy: r.autonomy, ...(aiTasks.length ? { aiTasks } : {}) };
 }
 
-export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" ? "safe" : a === "report" ? "report" : "every");
+export const approvalModeOf = (a: Autonomy): ApprovalMode => (a === "auto-safe" || a === "standard" ? "safe" : a === "report" ? "report" : "every");
 
 /* ------------------------------------------------------------------ schedule */
 export function nextRun(r: Pick<Routine, "every" | "day" | "time" | "tzOffset">, from = new Date()): Date {
@@ -181,7 +186,7 @@ export class Autopilot {
     }
     const kind = kinds[0];
     const every = (["daily", "weekly", "monthly"].includes(b.every) ? b.every : base?.every ?? "weekly") as Every;
-    const autonomy = (["report", "ask", "auto-safe"].includes(b.autonomy) ? b.autonomy : base?.autonomy ?? "ask") as Autonomy;
+    const autonomy = (["standard", "report", "ask", "auto-safe"].includes(b.autonomy) ? b.autonomy : base?.autonomy ?? "standard") as Autonomy;
     const siteIds = Array.isArray(b.siteIds) ? [...new Set(b.siteIds.map(String))] as string[] : base?.siteIds ?? [];
     if (!siteIds.length) throw new AutopilotError(400, "Pick at least one site.");
     const time = typeof b.time === "string" && /^\d{1,2}:\d{2}$/.test(b.time) ? b.time : base?.time ?? "09:00";
@@ -248,15 +253,15 @@ export class Autopilot {
     const checking: PreflightResult = { status: "checking", checks: [], startedAt: iso() };
     const shown = board.setPreflight(t.id, checking) ?? t;
     this.store.put({ ...r, lastRunAt: iso(), lastTaskId: t.id, lastPreflight: checking, nextRunAt: nextRun(r).toISOString(), updatedAt: iso() });
-    const p = this.preflight(r.id, t.id, agentsToTry(t.model || secrets.defaultModel()), who, !pipeline).finally(() => this.checking.delete(t.id));
+    const p = this.preflight(r.id, t.id, agentsToTry(t.model || secrets.defaultModel()), who, !pipeline, r.autonomy !== "standard").finally(() => this.checking.delete(t.id));
     this.checking.set(t.id, p);
     return shown;
   }
 
   /** Check the agent and the browser, then start the task's sites or skip them with the reason. */
-  private async preflight(routineId: string, taskId: string, models: string[], who: { id: string; name: string }, browserRequired = true): Promise<PreflightResult | undefined> {
+  private async preflight(routineId: string, taskId: string, models: string[], who: { id: string; name: string }, browserRequired = true, agentRequired = true): Promise<PreflightResult | undefined> {
     let pf: PreflightResult;
-    try { pf = await runPreflight(this.checks, { models, browserRequired }); }
+    try { pf = await runPreflight(this.checks, { models, browserRequired, agentRequired }); }
     catch (e) {
       const at = iso();
       pf = { status: "failed", checks: [], startedAt: at, finishedAt: at, summary: `Skipped: the preflight itself failed (${(e as Error).message})` };

@@ -24,14 +24,21 @@
  * touches the site comes in through `deps`, so tests run it against fakes.
  */
 import { healthFindings, HEALTHY_SCORE, type Finding, type HfRun } from "./shared/healthFindings.js";
+import type { DeployItem, RunOutcome, SpeedPair } from "./types.js";
 
-export type PipelineAutonomy = "auto-safe" | "report";
+/**
+ * "standard": the routine changes nothing and calls no AI. It checks the site and prepares the plugin updates that are
+ * safe to apply; a person presses Deploy, which runs `runDeploy` with them.
+ */
+export type PipelineAutonomy = "auto-safe" | "report" | "standard";
 export interface PipelineSpec {
   /** Routine kinds: health-fix / speed (health steps), plugin-updates, broken-links. */
   kinds: string[];
   autonomy: PipelineAutonomy;
   /** Tasks that are AI work by nature (a blog draft, a security review): label + what to do. */
   aiTasks?: { label: string; brief: string }[];
+  /** Set on a deploy run: the prepared updates to apply, and the speed the routine measured before. */
+  deploy?: { updates: DeployItem[]; before?: SpeedPair };
 }
 
 export interface OutdatedPlugin { plugin: string; name: string; from: string; to: string; compatible: boolean; active?: boolean; dbHeavy?: boolean }
@@ -63,7 +70,7 @@ export interface PipelineDeps {
   look(): Promise<string>;
 }
 
-export interface PipelineResult { status: "completed" | "failed" | "skipped"; report: string; error?: string; reason?: string }
+export interface PipelineResult { status: "completed" | "failed" | "skipped"; report: string; error?: string; reason?: string; outcome?: RunOutcome }
 
 type ItemStatus = "pending" | "in_progress" | "completed" | "cancelled";
 interface Step { id: string; label: string; status: ItemStatus }
@@ -105,20 +112,24 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
   const has = (...k: string[]) => spec.kinds.some((x) => k.includes(x));
   const doHealth = has("health-fix", "speed"), doPlugins = has("plugin-updates"), doLinks = has("broken-links");
   const report = spec.autonomy === "report";
+  /** No AI, no change: check and prepare (see PipelineAutonomy). */
+  const standard = spec.autonomy === "standard";
 
   const steps: Step[] = [
     { id: "busy", label: "Check nobody is editing the site", status: "pending" },
     { id: "loads", label: "Check the site loads", status: "pending" },
     ...(d.browser ? [{ id: "browser", label: "Check the browser", status: "pending" as ItemStatus }] : []),
-    ...(d.livecrafts ? [{ id: "livecrafts", label: "Update Livecrafts", status: "pending" as ItemStatus }] : []),
-    ...(doPlugins ? [{ id: "plugins", label: "Update plugins", status: "pending" as ItemStatus }] : []),
+    ...(d.livecrafts ? [{ id: "livecrafts", label: standard ? "Check Livecrafts" : "Update Livecrafts", status: "pending" as ItemStatus }] : []),
+    ...(doPlugins ? [{ id: "plugins", label: standard ? "Check plugin updates" : "Update plugins", status: "pending" as ItemStatus }] : []),
     ...(doHealth ? [
-      { id: "health", label: "Run the health check", status: "pending" as ItemStatus },
-      { id: "fix", label: "Fix important findings (AI)", status: "pending" as ItemStatus },
-      { id: "recheck", label: "Recheck and compare", status: "pending" as ItemStatus },
+      { id: "health", label: standard ? "Measure the speed" : "Run the health check", status: "pending" as ItemStatus },
+      ...(standard ? [] : [
+        { id: "fix", label: "Fix important findings (AI)", status: "pending" as ItemStatus },
+        { id: "recheck", label: "Recheck and compare", status: "pending" as ItemStatus },
+      ]),
     ] : []),
     ...(doLinks ? [{ id: "links", label: "Check links and images", status: "pending" as ItemStatus }] : []),
-    ...(spec.aiTasks ?? []).map((t, i) => ({ id: `ai${i}`, label: `${t.label} (AI)`.slice(0, 60), status: "pending" as ItemStatus })),
+    ...(standard ? [] : spec.aiTasks ?? []).map((t, i) => ({ id: `ai${i}`, label: `${t.label} (AI)`.slice(0, 60), status: "pending" as ItemStatus })),
     { id: "look", label: "Look at the home page", status: "pending" },
     { id: "report", label: "Write the report", status: "pending" },
   ];
@@ -147,6 +158,10 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
   const problems: string[] = [];   // the run failed at something: a person should look (red, raised)
   const warnings: string[] = [];   // worth knowing, not a failure (an old plugin, a check that could not run)
   let pluginUpdates = 0;
+  /** Standard: the updates prepared for Deploy, those never deployed from here, and the speed measured. */
+  const ready: DeployItem[] = [];
+  const held: Array<DeployItem & { why: string }> = [];
+  let speed: SpeedPair | undefined;
   showPlan();
 
   // 1. nobody is editing the site
@@ -214,6 +229,9 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
         lines.push(`- **Livecrafts:** ${lc.version}; ${lc.latest} is out.`);
         needsApproval.push(`Update Livecrafts ${lc.version} → ${lc.latest} once in wp-admin → Plugins ("Update now"). From 1.5.1 on, the routine updates it by itself.`);
         warnings.push(`Livecrafts ${lc.version} is older than ${lc.latest} and cannot update itself from here; some fix tools need the newer version. Update it once in wp-admin → Plugins.`);
+      } else if (standard) {
+        ready.push({ plugin: lc.plugin, name: "Livecrafts", from: lc.version, to: lc.latest, self: true });
+        lines.push(`- **Livecrafts:** ${lc.version}; ${lc.latest} is ready to deploy.`);
       } else if (report) {
         lines.push(`- **Livecrafts:** ${lc.version}; ${lc.latest} is out (report only, not updated).`);
         needsApproval.push(`Update Livecrafts ${lc.version} → ${lc.latest}`);
@@ -241,6 +259,11 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
       else if (!pl.canModify) {
         lines.push(`- **Plugins:** ${pl.outdated.length} have an update, but this site does not allow updates from Livecrafts${pl.blocked ? ` (${pl.blocked})` : ""}.`);
         for (const p of pl.outdated) needsApproval.push(`Update ${p.name} ${p.from} → ${p.to}`);
+      } else if (standard) {
+        const { go, wait } = planPluginUpdates(pl.outdated);
+        for (const p of go) ready.push({ plugin: p.plugin, name: p.name, from: p.from, to: p.to });
+        for (const p of wait) { held.push({ plugin: p.plugin, name: p.name, from: p.from, to: p.to, why: p.why }); needsApproval.push(`Update ${p.name} ${p.from} → ${p.to} (${p.why}): never deployed from here`); }
+        lines.push(`- **Plugins:** ${go.length ? `${go.length} update${go.length === 1 ? "" : "s"} ready to deploy` : "nothing safe to deploy"}${wait.length ? `; ${wait.length} held back (major or not compatible)` : ""}.`);
       } else if (report) {
         lines.push(`- **Plugins:** ${pl.outdated.length} have an update (report only, nothing updated).`);
         for (const p of pl.outdated) needsApproval.push(`Update ${p.name} ${p.from} → ${p.to}`);
@@ -287,7 +310,8 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
       before = await act("health_check", { url: d.siteUrl }, () => d.speedCheck(), (r) => `phone ${perf(r, "mobile") ?? "?"}, desktop ${perf(r, "desktop") ?? "?"}`);
     } catch (e) {
       stopIfAsked();
-      problems.push(`The health check did not run: ${firstLine(e)}`);
+      // standard runs report it (the rest of the checks still count); fixing runs need it, so it is a problem there
+      (standard ? warnings : problems).push(`The ${standard ? "speed test" : "health check"} did not run: ${firstLine(e)}`);
     }
     set("health", "completed");
 
@@ -297,7 +321,12 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
     // Accessibility fixes change content (labels, forms, colours): never in an automatic speed run, a person decides.
     const targets = found.filter((f) => (f.impact === "high" || f.impact === "medium") && f.key !== "a11y");
     for (const f of found.filter((x) => x.key === "a11y" && x.impact !== "low")) needsApproval.push(`${f.title} (accessibility fixes change content: yours to decide)`);
-    if (before) lines.push(`- **Speed:** phone ${phone ?? "?"}, desktop ${desktop ?? "?"}${healthy ? " — healthy, so nothing to fix" : `; ${targets.length} important finding${targets.length === 1 ? "" : "s"}`}.`);
+    if (before) speed = { phone, desktop };
+    if (before && standard) lines.push(`- **Speed:** phone ${phone ?? "?"}, desktop ${desktop ?? "?"}${healthy ? " — healthy" : `; ${targets.length} important finding${targets.length === 1 ? "" : "s"} (Ask DORA to fix them)`}.`);
+    else if (before) lines.push(`- **Speed:** phone ${phone ?? "?"}, desktop ${desktop ?? "?"}${healthy ? " — healthy, so nothing to fix" : `; ${targets.length} important finding${targets.length === 1 ? "" : "s"}`}.`);
+    if (!before) { /* the problem is already listed */ }
+    else if (standard && !healthy) warnings.push(`Speed: phone ${phone ?? "?"}, desktop ${desktop ?? "?"}, ${targets.length} important finding${targets.length === 1 ? "" : "s"}.`);
+    if (!standard) {
 
     // 5. fixes
     let changes: AgentChange[] = [];
@@ -374,6 +403,7 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
       set("recheck", "completed");
     }
     if (changes.some((c) => c.status === "draft")) lines.push(`- **Drafts:** ${changes.filter((c) => c.status === "draft").length} change${changes.length === 1 ? " is" : "s are"} saved as a draft: visitors do not see ${changes.length === 1 ? "it" : "them"} until you review and deploy (the site's Changes).`);
+    }
   }
 
   // 7. links and images
@@ -390,8 +420,8 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
     set("links", "completed");
   }
 
-  // 8. AI tasks
-  for (const [i, t] of (spec.aiTasks ?? []).entries()) {
+  // 8. AI tasks (never in a standard run)
+  for (const [i, t] of (standard ? [] : spec.aiTasks ?? []).entries()) {
     const id = `ai${i}`;
     begin(id);
     const r = await act("ai_task", { task: t.label }, () => d.agent({ title: t.label, prompt: t.brief }), (x) => x.ok ? "done" : (x.error ?? "did not finish"), (x) => x.ok);
@@ -422,19 +452,167 @@ export async function runPipeline(spec: PipelineSpec, d: PipelineDeps): Promise<
 
   function finish(status: "completed" | "failed", error?: string): PipelineResult {
     begin("report");
-    const head = status === "completed" ? "**Routine finished.**" : "**Routine finished with something for you to look at.**";
+    const head = status !== "completed" ? "**Routine finished with something for you to look at.**"
+      : standard && ready.length ? `**Checks passed. ${ready.length} update${ready.length === 1 ? " is" : "s are"} ready to deploy.**`
+      : "**Routine finished.**";
     const out = [
       head, "",
       ...lines,
       ...(problems.length || warnings.length ? ["", "**Needs attention**", ...problems.map((p) => `- ${p}`), ...warnings.map((w) => `- ${w}`)] : []),
-      ...(needsApproval.length ? ["", "**Needs approval** (not done automatically)", ...needsApproval.slice(0, 20).map((p) => `- ${p}`)] : []),
+      ...(standard && ready.length ? ["", "**Ready to deploy**", ...ready.map((p) => `- ${p.name} ${p.from} → ${p.to}`)] : []),
+      ...(needsApproval.length ? ["", standard ? "**Held back**" : "**Needs approval** (not done automatically)", ...needsApproval.slice(0, 20).map((p) => `- ${p}`)] : []),
       ...(error ? ["", error] : []),
     ].join("\n");
     set("report", "completed");
     for (const s of steps) if (s.status === "pending") s.status = "cancelled";
     showPlan();
-    return { status, report: out, ...(status === "failed" ? { error: error ?? problems.join(" ") } : {}) };
+    const outcome: RunOutcome = {
+      ...(ready.length ? { ready } : {}), ...(held.length ? { held } : {}), ...(speed ? { speed } : {}),
+      ...(warnings.length ? { warnings: [...warnings] } : {}),
+    };
+    return { status, report: out, outcome, ...(status === "failed" ? { error: error ?? problems.join(" ") } : {}) };
   }
+}
+
+/* ------------------------------------------------------------------ deploy */
+
+/** Points the phone or desktop score may fall after a deploy before the run warns (PageSpeed moves 5-20 between runs). */
+export const DEPLOY_SLOWER_BY = 10;
+
+/**
+ * A deploy run: a person pressed Deploy on what a standard routine prepared. Code only, never AI: the updates go on
+ * one at a time through the plugin's own safe update (backup, check, automatic rollback), the site is checked again,
+ * and the speed is measured again when the routine measured it. An update that broke the site is rolled back and no
+ * further update goes on; undoing it never asks, it only puts back what was there.
+ */
+export async function runDeploy(spec: PipelineSpec, d: PipelineDeps): Promise<PipelineResult> {
+  const updates = [...(spec.deploy?.updates ?? [])]
+    // Livecrafts first (later updates use it), then the smallest change first
+    .sort((a, b) => (a.self ? -1 : b.self ? 1 : 0) || (bumpOf(a.from, a.to) === "patch" ? 0 : 1) - (bumpOf(b.from, b.to) === "patch" ? 0 : 1));
+  const before = spec.deploy?.before;
+  const measure = !!before && (before.phone !== null || before.desktop !== null);
+  const steps: Step[] = [
+    { id: "busy", label: "Check nobody is editing the site", status: "pending" },
+    { id: "loads", label: "Check the site loads", status: "pending" },
+    { id: "updates", label: `Deploy ${updates.length} update${updates.length === 1 ? "" : "s"}`, status: "pending" },
+    { id: "after", label: "Check the site after the updates", status: "pending" },
+    ...(measure ? [{ id: "speed", label: "Measure the speed again", status: "pending" as ItemStatus }] : []),
+    { id: "report", label: "Write the report", status: "pending" },
+  ];
+  const r = stepRunner(steps, d);
+  const lines: string[] = [], problems: string[] = [], warnings: string[] = [];
+  const deployed: string[] = [];
+  let speed: SpeedPair | undefined;
+  r.showPlan();
+
+  r.begin("busy");
+  const busy = d.busyChats();
+  if (busy.length) {
+    const reason = `Skipped: a chat is changing this site right now ("${busy[0]}"). Nothing was deployed; press Deploy again when it is done.`;
+    for (const s of steps) if (s.status !== "completed") s.status = "cancelled";
+    r.showPlan(); r.note(reason);
+    return { status: "skipped", report: reason, reason };
+  }
+  r.set("busy", "completed");
+
+  r.begin("loads");
+  const first = await loads(d, r.act).catch((e) => ({ status: 0, fatal: false, error: firstLine(e) }));
+  if (first.status === 0 || first.status >= 500 || first.fatal) {
+    return finish("failed", `P1 CRITICAL: the site is down (${"error" in first && first.error ? first.error : first.fatal ? "the home page shows a PHP error" : `HTTP ${first.status}`}). Nothing was deployed.`);
+  }
+  r.set("loads", "completed");
+
+  r.begin("updates");
+  let broke = false;
+  for (const p of updates) {
+    r.stopIfAsked();
+    if (broke) { warnings.push(`${p.name} ${p.from} → ${p.to} was not deployed: an earlier update broke the site.`); continue; }
+    const tryOnce = () => d.updatePlugin(p.plugin);
+    const x = await r.act("update_plugin", { plugin: p.name }, async () => {
+      const one = await tryOnce();
+      return !one.ok && !one.rolledBack && /before it changed anything/i.test(one.error ?? "") ? tryOnce() : one;
+    }, (y) => y.ok && !y.rolledBack ? `${p.from} → ${y.to ?? p.to}` : y.rolledBack ? `rolled back to ${p.from}: ${y.error ?? "the site broke after the update"}` : (y.error ?? "failed"),
+      (y) => y.ok && !y.rolledBack);
+    if (x.ok && !x.rolledBack) { deployed.push(`${p.name} ${p.from} → ${x.to ?? p.to}`); continue; }
+    if (x.rolledBack) { broke = true; problems.push(`${p.name} ${p.to} broke the site and was rolled back to ${p.from}.`); continue; }
+    problems.push(`${p.name} was not deployed: ${x.error ?? "unknown error"}.`);
+  }
+  lines.push(`- **Deployed:** ${deployed.length ? deployed.join(", ") : "nothing"}.`);
+  r.set("updates", "completed");
+
+  r.begin("after");
+  const after = await loads(d, r.act).catch((e) => ({ status: 0, fatal: false, error: firstLine(e) }));
+  if (after.status === 0 || after.status >= 500 || after.fatal) problems.push(`P1 CRITICAL: the site does not load after the updates (${after.fatal ? "a PHP error" : after.status ? `HTTP ${after.status}` : "no answer"}).`);
+  else lines.push(`- **Site:** loads after the updates (HTTP ${after.status}).`);
+  r.set("after", "completed");
+
+  if (measure) {
+    r.begin("speed");
+    try {
+      const fell = (p2: number | null, d2: number | null) => (before!.phone !== null && p2 !== null && before!.phone - p2 >= DEPLOY_SLOWER_BY) || (before!.desktop !== null && d2 !== null && before!.desktop - d2 >= DEPLOY_SLOWER_BY);
+      const sum = (x: SpeedRunLike) => `phone ${before!.phone ?? "?"} → ${perf(x, "mobile") ?? "?"}, desktop ${before!.desktop ?? "?"} → ${perf(x, "desktop") ?? "?"}`;
+      const one = await r.act("health_recheck", { url: d.siteUrl }, () => d.speedCheck(), sum);
+      let p2 = perf(one, "mobile"), d2 = perf(one, "desktop");
+      if (fell(p2, d2)) {
+        r.note("Slower on the first measure. Measuring once more before deciding: scores move between runs.");
+        const two = await r.act("health_recheck", { url: d.siteUrl, again: true }, () => d.speedCheck(), sum);
+        p2 = Math.max(p2 ?? 0, perf(two, "mobile") ?? 0); d2 = Math.max(d2 ?? 0, perf(two, "desktop") ?? 0);
+      }
+      speed = { phone: p2, desktop: d2 };
+      lines.push(`- **Speed:** phone ${before!.phone ?? "?"} → ${p2 ?? "?"}, desktop ${before!.desktop ?? "?"} → ${d2 ?? "?"}.`);
+      if (fell(p2, d2)) warnings.push(`Speed fell after the deploy (phone ${before!.phone ?? "?"} → ${p2 ?? "?"}, desktop ${before!.desktop ?? "?"} → ${d2 ?? "?"}). Ask DORA to look at it.`);
+    } catch (e) {
+      r.stopIfAsked();
+      warnings.push(`The speed could not be measured again: ${firstLine(e)}`);
+    }
+    r.set("speed", "completed");
+  }
+
+  return finish(problems.length ? "failed" : "completed");
+
+  function finish(status: "completed" | "failed", error?: string): PipelineResult {
+    r.begin("report");
+    const head = status === "completed" ? `**Deployed ${deployed.length} update${deployed.length === 1 ? "" : "s"}.**` : "**The deploy needs you.**";
+    const out = [head, "", ...lines,
+      ...(problems.length || warnings.length ? ["", "**Needs attention**", ...problems.map((p) => `- ${p}`), ...warnings.map((w) => `- ${w}`)] : []),
+      ...(error ? ["", error] : []),
+    ].join("\n");
+    r.set("report", "completed");
+    for (const s of steps) if (s.status === "pending") s.status = "cancelled";
+    r.showPlan();
+    return { status, report: out, outcome: { ...(speed ? { speed } : {}), ...(warnings.length ? { warnings } : {}) }, ...(status === "failed" ? { error: error ?? problems.join(" ") } : {}) };
+  }
+}
+
+/** The step list and the action log of a code-only run (what runPipeline does inline, for the smaller runs). */
+function stepRunner(steps: Step[], d: PipelineDeps) {
+  const showPlan = () => d.emit("plan", { intro: "Routine steps", items: steps.map((s) => ({ content: s.label, status: s.status })) });
+  const set = (id: string, status: ItemStatus) => { const s = steps.find((x) => x.id === id); if (s) { s.status = status; showPlan(); } };
+  const stopIfAsked = () => { if (d.signal.aborted) throw d.signal.reason instanceof Error ? d.signal.reason : new Error("Stopped."); };
+  const begin = (id: string) => { stopIfAsked(); set(id, "in_progress"); };
+  const act = async <T,>(tool: string, input: Record<string, unknown>, fn: () => Promise<T>, summary: (r: T) => string, okOf: (r: T) => boolean = () => true): Promise<T> => {
+    d.emit("tool_start", { tool, input });
+    try {
+      const r = await fn();
+      const ok = okOf(r);
+      d.emit("tool_end", { tool, ok, ...(ok ? { ui: { summary: summary(r) } } : { error: summary(r) }) });
+      return r;
+    } catch (e) {
+      d.emit("tool_end", { tool, ok: false, error: firstLine(e) });
+      throw e;
+    }
+  };
+  const note = (text: string) => d.emit("text", { text });
+  return { showPlan, set, begin, act, note, stopIfAsked };
+}
+
+/** The home page over plain HTTP: its status and whether it shows a PHP error. */
+function loads(d: PipelineDeps, act: ReturnType<typeof stepRunner>["act"]) {
+  return act("check_site_loads", { url: d.siteUrl }, async () => {
+    const res = await d.fetch(d.siteUrl, { redirect: "follow", signal: AbortSignal.any([d.signal, AbortSignal.timeout(25_000)]), headers: { "User-Agent": "Livecrafts routine check" } });
+    const body = await res.text().catch(() => "");
+    return { status: res.status, fatal: FATAL.test(body) };
+  }, (x) => x.fatal ? `HTTP ${x.status}, but the page shows a PHP error` : `HTTP ${x.status}`, (x) => x.status < 500 && !x.fatal);
 }
 
 /* ------------------------------------------------------------------ links */

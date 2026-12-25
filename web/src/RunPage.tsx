@@ -1,114 +1,100 @@
-import { DeployDialog } from "./components/DeployDialog";
-import { formatRunLog, openLogChat } from "./runLogs";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { api } from "./api";
 import { AppShell } from "./components/shell/AppShell";
 import { Mark } from "./components/shell/DoraMark";
+import { SiteGlyph } from "./components/shell/Shell";
 import { useShell } from "./components/shell/ShellContext";
 import { Approval, doingLabel, doneLabel } from "./components/Messages";
 import { Markdown } from "./components/Markdown";
 import { ErrorNote } from "./components/ErrorNote";
-import { EmptyState, PageHeader, Skeleton, confirmAction, cx, toast, usePoll } from "./components/ui";
-import { RunIcon } from "./AutopilotPage";
+import { useModelChoice } from "./components/ModelPicker";
 import { RunFindings } from "./components/RunFindings";
-import { Lu } from "./icons";
+import { EmptyState, PageHeader, Skeleton, confirmAction, cx, toast, usePoll } from "./components/ui";
+import { Icon, Lu } from "./icons";
+import { formatRunLog, openLogChat } from "./runLogs";
 import { navigate, replaceUrl, useRoute } from "./router";
 import type { RunLogLine, RunSite, RunStep, RunView } from "./types";
 import type { SpeedRunSummary } from "./speed";
+import { LOOK_WORD, LookIcon, isBad, isMoving, runNumber, sharedFailure, siteLook, siteState, span, type Look } from "./automation/status";
+
+export { span };
 
 /**
- * /runs/<taskId>?site=<siteId> - one Automation run, read like a CI run: its websites on the left (one job each), and
- * for the chosen one what waits for your review, the steps with their times, each step's log, and the report.
- * Runs work in the background; nothing here is a chat. "Open as chat" is there for when you want to talk to the agent.
+ * /runs/<taskId>?site=<siteId>[&step=<n>][&job=deploy] - one Automation run.
+ *
+ *   All websites  the run's progress per website, what it left for you (updates ready to deploy, failures), and per
+ *                 website its steps as chips; Deploy all ready, Re-run failed, Ask DORA
+ *   A website     its steps with their timed logs (all, or one step), what it prepared, the report; Deploy, Ask DORA
+ *                 (that website's chat opens beside the page), Re-run
+ *   Its deploy    the deploy job of a website: its own steps and log
+ *
+ * A standard run never asks for approval while it runs: the person decides at the end. AI runs keep their review panel.
  */
 
-const STATE: Record<string, string> = { early: "Finished early", todo: "Not started", queued: "Queued", running: "Running", review: "Waiting for review", done: "Done", failed: "Failed", stopped: "Paused", skipped: "Skipped" };
 const host = (url?: string) => (url ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "");
 const clock = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
-export function span(ms: number) {
-  if (!Number.isFinite(ms) || ms < 0) return "";
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
 const took = (from?: string, to?: string) => (from ? span((to ? Date.parse(to) : Date.now()) - Date.parse(from)) : "");
-/** The state a person cares about, from the session itself when it is newer than the board's last look. */
-const stateOf = (s: RunSite): RunSite["state"] =>
-  // paused by a person: it keeps any change waiting for review until it is resumed
-  s.state === "stopped" || (s.jobStatus === "paused" && s.state !== "done" && s.state !== "failed") ? "stopped"
-    : s.approvals.length ? "review"
-    : (s.jobStatus === "running" || s.jobStatus === "queued") && (s.state === "review" || s.state === "running") ? "running"
-    : s.jobStatus === "completed" && (s.state === "review" || s.state === "running") ? "done"
-    : s.jobStatus === "failed" && (s.state === "review" || s.state === "running") ? "failed"
-    : s.state;
-const isLive = (s: RunSite) => { const st = stateOf(s); return st === "running" || st === "queued"; };
+/** The website's own checks still running (not its deploy). */
+const checking = (s: RunSite) => { const st = siteState(s); return st === "running" || st === "queued"; };
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** How far a website's run is: its steps ticked off (a finished run is 100% whatever its list says). */
-/**
- * The board calls a website "done" when the agent stops, even if it stopped at step 2 of 4. That is not done: it
- * finished early, and the page says so (amber, the real share of steps, the steps left "Not done").
- */
-const early = (s: RunSite) => stateOf(s) === "done" && s.steps.length > 0 && s.steps.some((x) => x.status !== "completed" && x.status !== "cancelled");
-/** The state to draw: the board's, or "early". */
-const look = (s: RunSite): string => (early(s) ? "early" : stateOf(s));
-
-/** How far a website's run is: the share of its steps ticked off (100% only when every step is). */
+/** How far a website is: the share of its steps ticked off; a website that finished, however it ended, is 100%. */
 function progressOf(s: RunSite) {
   const total = s.steps.length;
   const done = s.steps.filter((x) => x.status === "completed" || x.status === "cancelled").length;
-  const pct = total ? Math.round((done / total) * 100) : stateOf(s) === "done" ? 100 : 0;
+  const over = !checking(s) && s.state !== "todo";
+  const pct = over ? 100 : total ? Math.round((done / total) * 100) : 0;
   return { done, total, pct };
 }
 
-function SiteIcon({ s }: { s: RunSite }) {
-  return early(s) ? <Lu.TriangleAlert size={13} /> : <RunIcon state={stateOf(s)} />;
-}
-
-/** A thin bar in the colour of the state: blue working, amber waiting for you, green done, red failed. */
-function RunBar({ pct, state, label }: { pct: number; state: string; label: string }) {
-  return (
-    <span className={cx("run-bar", state)} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-      <span style={{ width: `${pct}%` }} />
-    </span>
-  );
-}
+type After = (p: Promise<unknown>, ok: string) => Promise<void>;
+type Actions = { taskId: string; latest: boolean; after: After; askDora: (s: RunSite) => void; openFix: (s: RunSite) => void; deployOne: (s: RunSite) => void };
 
 export default function RunPage() {
   const shell = useShell();
   const route = useRoute();
+  const [model] = useModelChoice();
   const taskId = route.path.split("/")[2] ?? "";
-  const [deploy, setDeploy] = useState<RunSite | null>(null);
   const [view, setView] = useState<RunView | null>(null);
   const [error, setError] = useState("");
   const params = new URLSearchParams(route.search);
   const picked = params.get("site") ?? "";
   const stepIndex = Number(params.get("step") ?? -1);
-  const pick = (siteId = "", step = -1) => replaceUrl("/runs/" + encodeURIComponent(taskId) +
-    (siteId ? "?site=" + encodeURIComponent(siteId) + (step >= 0 ? "&step=" + step : "") : ""));
+  const onDeploy = params.get("job") === "deploy";
+  const pick = (siteId = "", step = -1, job = "") => replaceUrl("/runs/" + encodeURIComponent(taskId) +
+    (siteId ? "?site=" + encodeURIComponent(siteId) + (step >= 0 ? "&step=" + step : "") + (job ? "&job=" + job : "") : ""));
 
   const load = useCallback(async () => {
     try { setView(await api.autopilotRun(taskId)); setError(""); }
     catch (e) { setError((e as Error).message); }
   }, [taskId]);
   useEffect(() => { setView(null); void load(); }, [load]);
-  const live = !!view?.sites.some(isLive);
-  usePoll(() => { void load(); }, live ? 3_000 : 15_000, [live, load]);
+  const moving = !!view && (view.sites.some((s) => isMoving(siteLook(s))) || view.task.preflight?.status === "checking");
+  usePoll(() => { void load(); }, moving ? 3_000 : 15_000, [moving, load]);
 
-  // the site in the address, else the first that needs you, else the first
-  const site = useMemo(() => {
-    if (!view) return undefined;
-    return view.sites.find((s) => s.siteId === picked)
-      ?? view.sites.find((s) => s.approvals.length) ?? view.sites.find((s) => s.state === "failed") ?? view.sites.find(isLive) ?? view.sites[0];
-  }, [view, picked]);
-  const after = async (p: Promise<unknown>, ok: string) => {
+  const after: After = async (p, ok) => {
     try { await p; toast.success(ok); } catch (e) { toast.error((e as Error).message); }
     void load(); shell.refreshJobs();
   };
-  const waiting = view?.sites.reduce((n, s) => n + (stateOf(s) === "stopped" ? 0 : s.approvals.length), 0) ?? 0; // a paused site keeps its review for later
-  const running = view?.sites.filter(isLive).length ?? 0;
+  const askDora = async (s: RunSite) => {
+    try {
+      const r = await api.autopilotAskDora(taskId, s.siteId, model ?? undefined);
+      shell.openSitePanel({ siteId: s.siteId, jobId: r.jobId });
+      shell.refreshJobs();
+      if (!r.reused) toast.success(`DORA is looking at ${s.siteName}`);
+      void load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const openFix = (s: RunSite) => s.fix && shell.openSitePanel({ siteId: s.siteId, jobId: s.fix.jobId });
+  const deployOne = async (s: RunSite) => {
+    const n = s.outcome?.ready?.length ?? 0;
+    if (!(await confirmAction({ title: `Deploy ${plural(n, "update")} on ${s.siteName}?`, description: "One at a time with a backup. An update that breaks the site is rolled back at once, then the site is checked again.", confirmLabel: "Deploy" }))) return;
+    await after(api.autopilotDeploy(taskId, s.siteId), `Deploying on ${s.siteName}`);
+  };
+
+  const site = useMemo(() => view?.sites.find((s) => s.siteId === picked), [view, picked]);
 
   if (error && !view) return (
     <AppShell active="autopilot"><div className="page route-enter">
@@ -117,101 +103,118 @@ export default function RunPage() {
     </div></AppShell>
   );
 
-  // The schedule can change after a run. Read the saved checklist, never
-  // the current schedule, when there was no timestamped agent plan.
-  const checklist = view?.task.detail?.startsWith("AMC ROUTINE CHECKLIST")
-    ? Array.from(view.task.detail.split("\n\n")[0].matchAll(/^\d+\. ([^:\n]+):/gm), m => m[1]) : [];
-  const actions = (s: RunSite) => s.steps.length ? s.steps : checklist.map(content => ({content, status:"shared log"}));
-  const deployable = view?.sites.length && view.sites.every(s => look(s) === "done" && !s.approvals.length)
-    ? view.sites.filter(s => s.changes > 0) : [];
-  const counts = view ? {
-    done: view.sites.filter((s) => s.state === "done" && !early(s)).length,
-    early: view.sites.filter(early).length,
-    failed: view.sites.filter((s) => s.state === "failed").length,
-    review: view.sites.filter((s) => s.approvals.length).length,
-  } : null;
+  const looks = view?.sites.map((s) => ({ s, l: siteLook(s) })) ?? [];
+  const of = (...ls: Look[]) => looks.filter((x) => ls.includes(x.l)).map((x) => x.s);
+  const ready = of("ready"), failed = looks.filter((x) => isBad(x.l)).map((x) => x.s);
+  const updates = ready.reduce((n, s) => n + (s.outcome?.ready?.length ?? 0), 0);
+  const running = of("running", "queued", "deploying").length;
+  const latest = view?.task.latest !== false;
+  const standard = !!view?.task.standard;
+  const shared = view ? sharedFailure(view.sites) : undefined;
+  const waiting = view?.sites.reduce((n, s) => n + (siteState(s) === "stopped" ? 0 : s.approvals.length), 0) ?? 0;
   const started = view?.sites.map((s) => s.startedAt).filter(Boolean).sort()[0] ?? view?.task.createdAt;
-  // the whole run: every website's share of its steps, averaged
+  const ended = view && !running ? view.sites.flatMap((s) => [s.finishedAt, s.deploy?.finishedAt]).filter(Boolean).sort().at(-1) : undefined;
   const overall = view?.sites.length ? Math.round(view.sites.reduce((n, x) => n + progressOf(x).pct, 0) / view.sites.length) : 0;
-  const overallState = !view ? "running" : counts?.failed ? "failed" : counts?.review ? "review" : running ? "running" : counts?.early ? "early" : overall === 100 ? "done" : "todo";
-  const ended = view && !running ? view.sites.map((s) => s.finishedAt).filter(Boolean).sort().at(-1) : undefined;
+  const name = view ? view.task.title.replace(/\s*\(([^)]+)\)\s*$/, " · $1") : "Run";
+  const actions: Actions = { taskId, latest, after, askDora, openFix, deployOne };
+
+  const deployAll = async () => {
+    if (!(await confirmAction({ title: `Deploy ${plural(updates, "update")} on ${plural(ready.length, "website")}?`,
+      description: "Each website gets a deploy job: the updates go on one at a time with a backup, one that breaks the site is rolled back at once, then the site is checked again.", confirmLabel: "Deploy all" }))) return;
+    await after(api.autopilotDeploy(taskId), `Deploying on ${plural(ready.length, "website")}`);
+  };
+  const askAll = () => shell.openCentral({ fresh: true, prompt: [
+    `The routine run "${name}" ${view ? runNumber(view.task.key) : ""} failed on ${failed.length} websites:`,
+    ...failed.map((s) => `- ${s.siteName}: ${(s.error ?? "failed").replace(/\s+/g, " ").slice(0, 200)}`),
+    "Start a thread on each of these websites to find out why and fix it. When a fix is in, re-run only that website with rerun_routine.",
+  ].join("\n") });
 
   return (
     <AppShell active="autopilot">
       <div className="page wide route-enter run-page">
-        <a className="run-back" href="/autopilot"><Lu.ArrowRight size={14} className="flip" />Automation</a>
-        <PageHeader title={view ? view.task.title.replace(/\s*\(([^)]+)\)\s*$/, " · $1") : "Run"}
-          description={view && counts ? (
+        <a className="run-back" href={view?.task.routineId ? `/autopilot?routine=${encodeURIComponent(view.task.routineId)}` : "/autopilot"}><Lu.ArrowRight size={14} className="flip" />Automation</a>
+        <PageHeader title={<>{name} {view && <span className="run-n num">{runNumber(view.task.key)}</span>}</>}
+          description={view ? (
             <span className="run-sum">
-              <span className="num">{view.sites.length} website{view.sites.length === 1 ? "" : "s"}</span>
+              <span className={cx("run-mode", standard ? "std" : "ai")}>{standard ? "Standard · no AI" : "AI"}</span>
+              <span>{view.task.trigger?.kind === "schedule" ? "Scheduled" : `Run by ${view.task.trigger?.by ?? "someone"}`}</span>
+              <span className="num">{plural(view.sites.length, "website")}</span>
               <span>Started {day(started)}</span>
               {running ? <span className="num">{running} running · {took(started)}</span> : ended ? <span className="num">Took {took(started, ended)}</span> : null}
-              {counts.done > 0 && <span className="run-sum-ok num">{counts.done} done</span>}
-              {counts.review > 0 && <span className="run-sum-warn num">{counts.review} waiting for review</span>}
-              {counts.early > 0 && <span className="run-sum-warn num">{counts.early} finished early</span>}
-              {counts.failed > 0 && <span className="run-sum-bad num">{counts.failed} failed</span>}
+              {of("done").length > 0 && <span className="run-sum-ok num">{of("done").length} passed</span>}
+              {ready.length > 0 && <span className="run-sum-ready num">{ready.length} ready to deploy</span>}
+              {of("deployed").length > 0 && <span className="run-sum-ok num">{of("deployed").length} deployed</span>}
+              {of("review").length > 0 && <span className="run-sum-warn num">{of("review").length} waiting for review</span>}
+              {of("early").length > 0 && <span className="run-sum-warn num">{of("early").length} finished early</span>}
+              {failed.length > 0 && <span className="run-sum-bad num">{failed.length} failed</span>}
             </span>
           ) : "Loading"}
-          actions={view && <>
-            {waiting > 0 && <button type="button" className="btn primary" onClick={async () => {
-              if (!(await confirmAction({ title: `Approve all ${waiting} change${waiting === 1 ? "" : "s"}?`, description: "Every change waiting in this run goes ahead on its website. Each one is kept in the site's history and can be reverted.", confirmLabel: "Approve all" }))) return;
-              void after(api.autopilotApproveRun(taskId), "Approved; the run continues");
-            }}><Lu.CircleCheck size={15} />Approve all <span className="num">{waiting}</span></button>}
-            <RunControls view={view} taskId={taskId} after={after} />
-          </>} />
+          actions={view && <RunControls view={view} taskId={taskId} after={after} ready={latest ? ready.length : 0} onDeployAll={deployAll} waiting={waiting} />} />
 
         {view && (
-          <div className="run-overall">
-            <div className="run-overall-head"><span>Overall run progress</span><b className="num">{overall}%</b></div>
-            <RunBar pct={overall} state={overallState} label="Progress of the whole run" />
+          <div className="run-overall run-overall-segs">
+            <div className="run-overall-head"><span>{moving ? "Run progress" : "Overall run progress"}</span><b className="num">{overall}%</b></div>
+            <div className="run-segs" role="group" aria-label="Progress per website">
+              {looks.map(({ s, l }) => {
+                const p = progressOf(s);
+                return <button key={s.siteId} type="button" className={cx("run-seg", l)} onClick={() => pick(s.siteId)}
+                  title={`${s.siteName} · ${LOOK_WORD[l]}${p.total ? ` · ${p.done}/${p.total} steps` : ""}`} aria-label={`${s.siteName}: ${LOOK_WORD[l]}`}>
+                  <span className="run-seg-fill" style={{ width: `${p.pct}%` }} />
+                </button>;
+              })}
+            </div>
           </div>
         )}
-        {deployable.length > 0 && <div className="run-release">
-          <div><b>AI changes ready for review</b><small>Deployment includes all pending drafts on the selected website.</small></div>
-          {deployable.map(s => <button className="btn primary sm" key={s.siteId} onClick={()=>setDeploy(s)}>Deploy · {s.siteName}</button>)}
+
+        {view?.task.preflight?.status === "checking" && <div className="run-notice info" role="status"><span className="spin xs" aria-hidden="true" /><p><b>Checking before the websites start.</b> The browser{standard ? "" : " and the AI agent"} must answer first.</p></div>}
+        {view?.task.preflight?.status === "failed" && <div className="run-notice bad" role="alert"><Lu.CircleAlert size={16} /><p><b>The run did not start.</b> {view.task.preflight.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.detail}`).join(" · ")}</p></div>}
+        {view && !latest && (ready.length > 0) && <div className="run-notice" role="note"><Lu.Clock size={15} /><p>A newer run of this routine prepared its own updates. Deploy from that run.</p></div>}
+
+        {view && !picked && (shared || failed.length > 1 || (ready.length > 0 && latest)) && <div className="run-callouts">
+          {ready.length > 0 && latest && <section className="run-callout ready" aria-label="Ready to deploy">
+            <span className="run-callout-ico" aria-hidden="true"><Icon.ArrowUp size={18} /></span>
+            <div className="run-callout-text">
+              <b className="num">{plural(ready.length, "website")} passed every check · {plural(updates, "update")} ready</b>
+              <ul className="run-callout-list">
+                {ready.map((s) => <li key={s.siteId}><button type="button" onClick={() => pick(s.siteId)}><SiteGlyph name={s.siteName} />{s.siteName}</button>
+                  <span className="num">{(s.outcome?.ready ?? []).map((u) => `${u.name} ${u.to}`).join(" · ")}</span></li>)}
+              </ul>
+            </div>
+            <button type="button" className="btn primary" onClick={() => void deployAll()}><Lu.ArrowUpRight size={15} />{ready.length > 1 ? "Deploy all ready" : "Deploy"}</button>
+          </section>}
+          {shared ? <section className="run-callout bad" aria-label="Every website failed the same way">
+            <span className="run-callout-ico" aria-hidden="true"><Lu.CircleAlert size={18} /></span>
+            <div className="run-callout-text"><b>Every website failed the same way</b><small>{shared.replace(/\s+/g, " ").slice(0, 220)}. That points at the network or the server, not the websites: run them all again.</small></div>
+            <button type="button" className="btn" onClick={() => void after(api.autopilotRerun(taskId, { failed: true }), "Running every website again")}><Lu.RefreshCw size={14} />Re-run all</button>
+          </section> : failed.length > 1 && <section className="run-callout bad" aria-label="Several websites failed">
+            <span className="run-callout-ico" aria-hidden="true"><Lu.CircleAlert size={18} /></span>
+            <div className="run-callout-text"><b className="num">{plural(failed.length, "website")} failed</b><small>Each for its own reason. DORA can open a chat on each website, fix it there, and re-run only that website.</small></div>
+            <button type="button" className="btn" onClick={askAll}><Mark size={14} mono />Ask DORA about all</button>
+          </section>}
         </div>}
-        {deploy && deployable.some(s=>s.siteId === deploy.siteId) && <DeployDialog key={deploy.siteId}
-          siteId={deploy.siteId} siteName={deploy.siteName} onClose={()=>setDeploy(null)} onDeployed={()=>void load()}/>}
+
         {!view ? <div className="run-grid"><Skeleton className="run-jobs-skel" /><Skeleton className="run-detail-skel" /></div> : (
           <div className={cx("run-grid", picked && site && "show-logs")}>
-            {picked && site && <nav className="action-stack" aria-label="Run actions">
-              <button onClick={()=>pick()}><Lu.ArrowRight className="flip" size={14}/>All websites</button>
-              {view.sites.map(s => <div key={s.siteId}>
-                <button className="stack-site" aria-pressed={s.siteId===picked && stepIndex<0} onClick={()=>pick(s.siteId)}>
-                  <SiteIcon s={s}/>{s.siteName}
+            {picked && site && <nav className="action-stack" aria-label="Websites and steps">
+              <button onClick={() => pick()}><Lu.ArrowRight className="flip" size={14} />All websites</button>
+              {looks.map(({ s, l }) => <div key={s.siteId}>
+                <button className="stack-site" aria-pressed={s.siteId === picked && stepIndex < 0 && !onDeploy} onClick={() => pick(s.siteId)}>
+                  <span className={cx("stack-ico", l)}><LookIcon look={l} /></span>{s.siteName}
                 </button>
                 {s.siteId === picked && <>
-                  <button aria-pressed={stepIndex<0} onClick={()=>pick(s.siteId)}><Lu.ScrollText size={14}/>All logs</button>
-                  {actions(s).map((step,i)=><button key={i} aria-pressed={stepIndex===i} onClick={()=>pick(s.siteId,i)}>
-                    <span className={"step-marker "+step.status}/>{step.content}
+                  <button aria-pressed={stepIndex < 0 && !onDeploy} onClick={() => pick(s.siteId)}><Lu.ScrollText size={14} />All logs</button>
+                  {s.steps.map((step, i) => <button key={i} aria-pressed={!onDeploy && stepIndex === i} onClick={() => pick(s.siteId, i)}>
+                    <span className={"step-marker " + step.status} />{step.content}
                   </button>)}
                 </>}
+                {s.deploy && <button className={cx("stack-deploy", s.deploy.state)} aria-pressed={s.siteId === picked && onDeploy} onClick={() => pick(s.siteId, -1, "deploy")}>
+                  <Lu.ArrowUpRight size={14} />Deploy<small>{s.deploy.state === "running" ? "running" : s.deploy.state}</small>
+                </button>}
               </div>)}
             </nav>}
-            {!picked || !site ? <section className="flow-overview">
-              {view.task.preflight && <details className="flow-checks">
-                <summary>Preflight · {view.task.preflight.status}</summary>
-                {view.task.preflight.checks.map(check => <p key={check.id}><b>{check.label}</b> · {check.detail} {check.fix}</p>)}
-              </details>}
-              <div className="flow-map">
-                <header className="lane-head"><b>Website</b><b>Actions &amp; logs</b></header>
-                {view.sites.map(s => <div className="flow-lane" key={s.siteId}>
-                  <button onClick={() => pick(s.siteId)}><span className={cx("run-chip",look(s))}><SiteIcon s={s}/>{STATE[look(s)]}</span><b>{s.siteName}</b></button>
-                  <div className="lane-actions">
-                  {!actions(s).length && <button onClick={() => pick(s.siteId,0)}>
-                    <small>{s.log.length} log {s.log.length === 1 ? "entry" : "entries"}</small>
-                    <b>Run log <Lu.ArrowRight size={13}/></b>
-                  </button>}
-                  {actions(s).map((step,i) => <button key={i} onClick={() => pick(s.siteId,i)}>
-                    <small className={"flow-state "+step.status}>Step {i+1} · {step.status.replaceAll("_"," ")}</small>
-                    <span>{step.content}</span>
-                  </button>)}
-                  {actions(s).length>0 && <button className="lane-log" onClick={()=>pick(s.siteId)}><Lu.ScrollText size={15}/>All logs</button>}
-                  </div>
-                </div>)}
-                {!view.sites.length && <p>No website runs yet.</p>}
-              </div>
-            </section> : <SiteRun shared={site.steps.length ? undefined : checklist[stepIndex]} initialStep={stepIndex} key={site.siteId} taskId={taskId} s={site} onChanged={load} after={after} />}
+            {!picked || !site ? <Overview view={view} pick={pick} a={actions} />
+              : onDeploy && site.deploy ? <DeployRun key={site.siteId + "-deploy"} s={site} a={actions} />
+              : <SiteRun key={site.siteId} s={site} a={actions} standard={standard} initialStep={stepIndex} onChanged={load} onDeployJob={() => pick(site.siteId, -1, "deploy")} />}
           </div>
         )}
       </div>
@@ -219,14 +222,84 @@ export default function RunPage() {
   );
 }
 
-function SiteRun({ taskId, s, onChanged, after, initialStep, shared }: { shared?: string; initialStep: number; taskId: string; s: RunSite; onChanged: () => void; after: (p: Promise<unknown>, ok: string) => Promise<void> }) {
+/** Every website as a lane: its state and what to do about it, then its steps as chips (and its deploy). */
+function Overview({ view, pick, a }: { view: RunView; pick: (site?: string, step?: number, job?: string) => void; a: Actions }) {
+  return (
+    <section className="flow-overview">
+      {view.task.preflight && view.task.preflight.status !== "checking" && <details className="flow-checks">
+        <summary><LookIcon look={view.task.preflight.status === "failed" ? "failed" : "done"} />Checks before start · {view.task.preflight.status}</summary>
+        {view.task.preflight.checks.map((check) => <p key={check.id}><b>{check.label}</b> · {check.detail} {check.fix}</p>)}
+      </details>}
+      <div className="flow-map">
+        <header className="lane-head"><b>Website</b><b>Steps &amp; logs</b></header>
+        {view.sites.map((s) => {
+          const l = siteLook(s);
+          const p = progressOf(s);
+          return <div className={cx("flow-lane", l)} key={s.siteId}>
+            <div className="lane-site">
+              <button type="button" className="lane-name" onClick={() => pick(s.siteId)}><SiteGlyph name={s.siteName} /><b>{s.siteName}</b></button>
+              <span className={cx("run-chip", l)}><LookIcon look={l} />{LOOK_WORD[l]}</span>
+              <small className="num">{p.total ? `${p.done}/${p.total} steps` : s.state === "todo" ? "Not started" : ""}{s.startedAt ? ` · ${took(s.startedAt, checking(s) ? undefined : s.finishedAt)}` : ""}{s.attempts > 1 ? ` · attempt ${s.attempts}` : ""}</small>
+              <SiteActions s={s} l={l} a={a} compact />
+            </div>
+            <div className="lane-actions">
+              {!s.steps.length && <button onClick={() => pick(s.siteId)}>
+                <small>{plural(s.log.length, "log entry").replace("entrys", "entries")}</small>
+                <b>{s.state === "todo" ? "Not started" : "Run log"} <Lu.ArrowRight size={13} /></b>
+              </button>}
+              {s.steps.map((step, i) => <button key={i} className={cx("lane-step", step.status)} onClick={() => pick(s.siteId, i)}>
+                <small className={"flow-state " + step.status}>Step {i + 1} · {step.status === "cancelled" ? "not reached" : step.status.replaceAll("_", " ")}</small>
+                <span>{step.content}</span>
+              </button>)}
+              {view.task.standard && s.steps.length > 0 && <button className={cx("lane-step lane-deploy", s.deploy?.state ?? (l === "ready" ? "ready" : "none"))}
+                onClick={() => (s.deploy ? pick(s.siteId, -1, "deploy") : pick(s.siteId))}>
+                <small className="flow-state">{s.deploy ? `Deploy · ${s.deploy.state === "running" ? "running" : s.deploy.state}` : l === "ready" ? "Deploy · waiting for you" : "Deploy · nothing to deploy"}</small>
+                <span>{s.deploy ? plural(s.deploy.updates.length, "update") : l === "ready" ? plural(s.outcome?.ready?.length ?? 0, "update") : "—"}</span>
+              </button>}
+              {s.steps.length > 0 && <button className="lane-log" onClick={() => pick(s.siteId)}><Lu.ScrollText size={15} />All logs</button>}
+            </div>
+          </div>;
+        })}
+        {!view.sites.length && <p className="flow-empty">No website runs yet.</p>}
+      </div>
+    </section>
+  );
+}
+
+/** What can be done to one website: Deploy (ready), Ask DORA and Re-run (failed), DORA's chat (asked), Re-run, Pause / Resume (AI runs). */
+function SiteActions({ s, l, a, compact }: { s: RunSite; l: Look; a: Actions; compact?: boolean }) {
+  const st = siteState(s);
+  const bad = isBad(l);
+  // DORA's chat is about this attempt; after a re-run failed again, Ask DORA sends the new failure into the same chat
+  const fixNow = !!s.fix && s.fix.attempt === s.attempts;
+  const rerun = () => void a.after(api.autopilotRerun(a.taskId, { siteIds: [s.siteId] }), `Running ${s.siteName} again`);
+  const one = { siteIds: [s.siteId] };
+  return (
+    <span className={cx("run-acts", compact && "compact")}>
+      {l === "ready" && a.latest && <button type="button" className="btn primary sm" onClick={() => a.deployOne(s)}><Lu.ArrowUpRight size={13} />Deploy</button>}
+      {s.fix && (fixNow || !bad) && <button type="button" className="btn sm" onClick={() => a.openFix(s)} title="DORA's chat about this run">
+        <Mark size={13} mono />{s.fix.status === "running" || s.fix.status === "queued" ? "Being fixed" : "DORA's chat"}</button>}
+      {bad && !fixNow && <button type="button" className="btn sm" onClick={() => a.askDora(s)}><Mark size={13} mono />Ask DORA</button>}
+      {(bad || (!compact && (l === "done" || l === "deployed" || l === "early" || (l === "ready" && !a.latest)))) &&
+        <button type="button" className={cx("btn sm", compact && "ghost")} onClick={rerun}><Lu.RefreshCw size={13} />Re-run</button>}
+      {!compact && (st === "running" || st === "queued" || (st === "review" && s.approvals.length > 0)) &&
+        <button type="button" className="btn sm" onClick={() => void a.after(api.stopTask(a.taskId, one), `Pausing ${s.siteName}`)}><Lu.Pause size={13} />Pause</button>}
+      {!compact && st === "stopped" && <button type="button" className="btn primary sm" onClick={() => void a.after(api.startTask(a.taskId, one), `Resuming ${s.siteName}`)}><Lu.CirclePlay size={14} />Resume</button>}
+      {!compact && (st === "todo") && <button type="button" className="btn primary sm" onClick={() => void a.after(api.startTask(a.taskId, one), `Starting ${s.siteName}`)}><Lu.CirclePlay size={14} />Start</button>}
+    </span>
+  );
+}
+
+function SiteRun({ s, a, standard, initialStep, onChanged, onDeployJob }: { s: RunSite; a: Actions; standard: boolean; initialStep: number; onChanged: () => void; onDeployJob: () => void }) {
   const [busy, setBusy] = useState(false);
-  const st = stateOf(s);
-  const [search,setSearch] = useState("");
+  const st = siteState(s);
+  const l = siteLook(s);
+  const run = checking(s);
+  const [search, setSearch] = useState("");
   const term = search.trim().toLowerCase();
   useEffect(() => { setSearch(""); }, [initialStep]);
   const steps: RunStep[] = s.steps.length ? s.steps
-    : [{ content: "Run log", status: isLive(s) ? "in_progress" : st === "done" ? "completed" : st === "failed" ? "failed" : st === "skipped" ? "skipped" : "pending", startedAt: s.startedAt, endedAt: isLive(s) ? undefined : s.finishedAt }];
+    : [{ content: "Run log", status: run ? "in_progress" : st === "done" ? "completed" : st === "failed" ? "failed" : st === "skipped" ? "skipped" : "pending", startedAt: s.startedAt, endedAt: run ? undefined : s.finishedAt }];
   const answer = async (approvalId: string, approved: boolean, reason?: string) => {
     if (!s.jobId) return;
     setBusy(true);
@@ -234,53 +307,90 @@ function SiteRun({ taskId, s, onChanged, after, initialStep, shared }: { shared?
     catch (e) { toast.error((e as Error).message); }
     finally { setBusy(false); onChanged(); }
   };
-  const selected = shared ? undefined : steps[initialStep];
+  const selected = steps[initialStep];
   const scoped = selected ? logFor(s.log, steps, initialStep) : s.log;
-  const title = s.siteName + " · " + (shared ? shared+" (shared log)" : selected?.content ?? "All logs");
-  const output = [
-    selected?.error || (!selected && s.error),
-    selected?.failedAction,
-    ...scoped.map(formatRunLog)
-  ].filter(Boolean).join("\n");
+  const title = s.siteName + " · " + (selected?.content ?? "All logs");
+  const output = [selected?.error || (!selected && s.error), selected?.failedAction, ...scoped.map(formatRunLog)].filter(Boolean).join("\n");
   const copy = async () => {
     try { await navigator.clipboard.writeText(output); toast.success("Logs copied"); }
     catch { toast.error("Clipboard unavailable. Select the log text to copy it."); }
   };
+  const ready = s.outcome?.ready ?? [];
+  const held = s.outcome?.held ?? [];
+  const warnings = s.outcome?.warnings ?? [];
+  const p = progressOf(s);
+  const now = s.steps.findIndex((x) => x.status === "in_progress");
+  const firstBad = steps.findIndex((x) => x.status === "failed");
   return (
     <section className="run-detail" aria-label={s.siteName}>
       <header className="run-site run-card">
         <div className="run-site-name">
-          <div className="run-site-line"><h2>{s.siteName}</h2><small className="mono">{host(s.siteUrl)}</small><span className={cx("run-chip", look(s))}><SiteIcon s={s} />{STATE[look(s)] ?? st}</span></div>
-          {s.startedAt && <span className="run-site-time mono num">{clock(s.startedAt)}{s.finishedAt && !isLive(s) ? <> – {clock(s.finishedAt)}</> : null} · {took(s.startedAt, isLive(s) ? undefined : s.finishedAt)}</span>}
+          <div className="run-site-line"><h2>{s.siteName}</h2><a className="mono" href={s.siteUrl} target="_blank" rel="noreferrer">{host(s.siteUrl)}</a><span className={cx("run-chip", l)}><LookIcon look={l} />{LOOK_WORD[l]}</span></div>
+          {s.startedAt && <span className="run-site-time mono num">{clock(s.startedAt)}{s.finishedAt && !run ? <> – {clock(s.finishedAt)}</> : null} · {took(s.startedAt, run ? undefined : s.finishedAt)}{s.attempts > 1 ? ` · attempt ${s.attempts}` : ""}</span>}
         </div>
         <span className="grow" />
-        <button className="btn ghost sm" disabled={!output} onClick={()=>void copy()}><Lu.Copy size={14}/>Copy logs</button>
-        <button className="btn sm" onClick={()=>openLogChat({site:s.siteId,job:s.jobId ?? "",title,text:output})}>
-          <Lu.MessageCircle size={14}/>Open in chat
-        </button>
-        <SiteControls s={s} taskId={taskId} after={after} />
+        <SiteActions s={s} l={l} a={a} />
+        <button className="btn ghost sm" disabled={!output} onClick={() => void copy()}><Lu.Copy size={14} />Copy logs</button>
+        <Menu>
+          <MenuTrigger className="icon-btn" aria-label={`More for ${s.siteName}`}><Icon.More size={17} /></MenuTrigger>
+          <MenuContent align="end">
+            <MenuItem onSelect={() => openLogChat({ site: s.siteId, job: s.jobId ?? "", title, text: output })}><Lu.MessageCircle size={15} />Send these logs to a chat</MenuItem>
+            {s.jobId && <MenuItem onSelect={() => navigate(`/?site=${encodeURIComponent(s.siteId)}&job=${encodeURIComponent(s.jobId!)}`)}><Lu.ExternalLink size={15} />Open the session as a chat</MenuItem>}
+            {s.deploy && <><MenuSeparator /><MenuItem onSelect={onDeployJob}><Lu.ArrowUpRight size={15} />Open the deploy job</MenuItem></>}
+          </MenuContent>
+        </Menu>
       </header>
 
-      {(() => {
-        const p = progressOf(s);
-        const now = s.steps.findIndex((x) => x.status === "in_progress");
-        return (
-          early(s) ? (
-            <div className="run-notice warn" role="status"><span className="run-notice-dot" aria-hidden="true" />
-              <p>Stopped after <b className="num">{p.done} of {p.total}</b> steps — {firstError(s.log) ?? "the agent ended without finishing them. Its last words are in the report."}</p></div>
-          ) : <div className="run-site-prog">
-            <span className="num">
-              {early(s) ? null
-                : st === "done" ? (p.total ? `All ${p.total} steps done` : "Done")
-                : p.total ? <>Step {now >= 0 ? now + 1 : Math.min(p.done + 1, p.total)} of {p.total}{now >= 0 ? `: ${s.steps[now].content}` : ""}</>
-                : st === "todo" || st === "queued" ? "Not started" : "Starting"}
-            </span>
-            <b className="num">{p.pct}%</b>
-          </div>
-        );
-      })()}
+      {l === "early" ? <div className="run-notice warn" role="status"><span className="run-notice-dot" aria-hidden="true" />
+        <p>Stopped after <b className="num">{p.done} of {p.total}</b> steps: {firstError(s.log) ?? "the agent ended without finishing them. Its last words are in the report."}</p></div>
+        : <div className="run-site-prog">
+          <span className="num">
+            {st === "done" ? (p.total ? `All ${p.total} steps done` : "Done")
+              : st === "failed" ? (p.total ? `Stopped at step ${Math.max(1, firstBad + 1)} of ${p.total}` : "Failed")
+              : st === "skipped" ? "Skipped: nothing ran"
+              : p.total ? <>Step {now >= 0 ? now + 1 : Math.min(p.done + 1, p.total)} of {p.total}{now >= 0 ? `: ${s.steps[now].content}` : ""}</>
+              : st === "todo" || st === "queued" ? "Not started" : "Starting"}
+          </span>
+          <b className="num">{p.pct}%</b>
+        </div>}
 
       {st === "stopped" && <p className="run-paused"><Lu.Pause size={14} />Paused{s.approvals.length ? <> with <span className="num">{s.approvals.length}</span> change{s.approvals.length === 1 ? "" : "s"} waiting for review</> : null}. Press Resume to carry on from here.</p>}
+
+      {(st === "failed" || st === "skipped") && (s.error || st === "skipped") && <div className="run-fix">
+        {s.error && <ErrorNote text={s.error} />}
+        <div className="run-fix-bar">
+          <span className="run-fix-mark" aria-hidden="true"><Mark size={18} /></span>
+          <p>{s.fix && s.fix.attempt === s.attempts
+            ? <><b>DORA is on it</b> in {s.siteName}'s chat. When it says the fix is in, re-run this website.</>
+            : <><b>DORA can fix this on {s.siteName}.</b> It opens that website's chat with this failure and its log, fixes it there as drafts where it can, and tells you when to re-run.</>}</p>
+          <SiteActions s={s} l={l} a={a} compact />
+        </div>
+      </div>}
+
+      {s.deploy?.state === "running" && <div className="run-notice info" role="status"><span className="spin xs" aria-hidden="true" /><p><b>Deploying {plural(s.deploy.updates.length, "update")}</b>, one at a time with a backup.</p><button type="button" className="btn sm" onClick={onDeployJob}>Follow the deploy</button></div>}
+      {s.deploy?.state === "failed" && <div className="run-notice bad" role="alert"><Lu.CircleAlert size={16} /><p><b>The deploy failed.</b> {s.deploy.error}</p><button type="button" className="btn sm" onClick={onDeployJob}>Open the deploy job</button></div>}
+      {s.deploy?.state === "deployed" && <div className="run-notice ok" role="status"><Lu.CircleCheck size={16} /><p><b>Deployed</b> {day(s.deploy.finishedAt)}{s.deploy.by ? ` by ${s.deploy.by}` : ""}: {s.deploy.updates.map((u) => `${u.name} ${u.to}`).join(", ")}.</p><button type="button" className="btn ghost sm" onClick={onDeployJob}>Deploy log</button></div>}
+
+      {(ready.length > 0 || held.length > 0) && s.deploy?.state !== "deployed" && s.deploy?.state !== "running" && (
+        <section className={cx("run-card run-ready", ready.length > 0 && a.latest && "go")} aria-label="Prepared updates">
+          <div className="run-ready-head">
+            <div><h3 className="run-card-title">{ready.length ? "Ready to deploy" : "Updates"}</h3>
+              <small>{ready.length && a.latest ? "Every check passed. Nothing changed on the site yet: it changes when you deploy." : !a.latest && ready.length ? "A newer run replaced these updates." : "Nothing here can be deployed from Automation."}</small></div>
+            {ready.length > 0 && a.latest && <button type="button" className="btn primary" onClick={() => a.deployOne(s)}><Lu.ArrowUpRight size={15} />Deploy {plural(ready.length, "update")}</button>}
+          </div>
+          <ul className="run-updates">
+            {ready.map((u) => <li key={u.plugin}><span className="run-upd-ico"><Lu.Puzzle size={15} /></span><b>{u.name}</b>{u.self && <span className="run-tag">DORA plugin</span>}
+              <span className="run-ver mono num"><s>{u.from}</s><Lu.ArrowRight size={12} /><b>{u.to}</b></span></li>)}
+            {held.map((u) => <li key={u.plugin} className="held"><span className="run-upd-ico"><Lu.Pause size={14} /></span><b>{u.name}</b><span className="run-tag warn">Held back</span>
+              <span className="run-ver mono num"><s>{u.from}</s><Lu.ArrowRight size={12} /><b>{u.to}</b></span><small>{u.why}. Update it yourself after a backup, or ask DORA.</small></li>)}
+          </ul>
+        </section>
+      )}
+
+      {warnings.length > 0 && <section className="run-card run-warnings" aria-label="Worth knowing">
+        <h3 className="run-card-title">Worth knowing <small className="num">{warnings.length}</small></h3>
+        <ul>{warnings.map((w, i) => <li key={i}><Lu.TriangleAlert size={14} /><span>{w}</span></li>)}</ul>
+      </section>}
 
       {s.approvals.length > 0 && st !== "stopped" && (
         <div className="run-review" role="region" aria-label="Waiting for your review">
@@ -288,81 +398,126 @@ function SiteRun({ taskId, s, onChanged, after, initialStep, shared }: { shared?
             <Lu.TriangleAlert size={16} />
             <div><b>Waiting for your review</b><p>The run is paused here. Approve to let each change go ahead, or reject it and the agent moves on to the next task. Nothing goes live until you decide.</p></div>
             {s.approvals.length > 1 && <button type="button" className="btn primary sm" disabled={busy}
-              onClick={() => void after(api.autopilotApproveRun(taskId, s.siteId), `Approved ${s.approvals.length} changes`)}>Approve all <span className="num">{s.approvals.length}</span></button>}
+              onClick={() => void a.after(api.autopilotApproveRun(a.taskId, s.siteId), `Approved ${s.approvals.length} changes`)}>Approve all <span className="num">{s.approvals.length}</span></button>}
           </div>
           <div className="run-review-list">
-            {s.approvals.map((a) => (
-              <Approval key={a.approvalId} busy={busy} onAnswer={(ok, reason) => void answer(a.approvalId, ok, reason)}
-                item={{ kind: "approval", seq: a.seq ?? 0, approvalId: a.approvalId, tool: a.toolName, input: a.input, current: a.current }} />
+            {s.approvals.map((x) => (
+              <Approval key={x.approvalId} busy={busy} onAnswer={(ok, reason) => void answer(x.approvalId, ok, reason)}
+                item={{ kind: "approval", seq: x.seq ?? 0, approvalId: x.approvalId, tool: x.toolName, input: x.input, current: x.current }} />
             ))}
           </div>
         </div>
       )}
 
-      {s.state === "failed" && s.error && <ErrorNote text={s.error} />}
+      <Steps steps={steps} log={s.log} only={selected ? initialStep : -1} heading={selected?.content ?? "All logs"} count={scoped.length}
+        search={search} setSearch={setSearch} term={term} ended={!run && st !== "review" && st !== "stopped" ? s.finishedAt ?? "" : undefined}
+        empty={st === "todo" ? "This website has not started yet." : undefined} />
 
-      <section className="run-card run-steps-card" aria-label="Execution steps">
-      {shared && <p className="flow-log-note">This run recorded one shared log for the website.</p>}
-      <div className="flow-log-head"><h3>{shared ?? selected?.content ?? "All logs"} · {scoped.length}</h3>
-        <label className="flow-search"><Lu.ScrollText size={15}/><input type="search" aria-label="Search logs" placeholder="Search logs" value={search} onChange={e => setSearch(e.target.value)}/></label>
-      </div>
-      <ol className="run-steps">
-        {steps.map((step,i) => {
-          if (selected && initialStep !== i) return null;
-          const log = logFor(s.log, steps, i);
-          const matchesStep = [shared,step.content,step.error,step.failedAction,step.status].join(" ").toLowerCase().includes(term);
-          const lines = matchesStep ? log : log.filter(l => [l.tool,l.detail,l.text,l.kind].join(" ").toLowerCase().includes(term));
-          if (!matchesStep && !lines.length) return null;
-          return <Step key={initialStep+"-"+i+"-"+step.content} step={step} n={i+1} log={lines} ended={!isLive(s) && st !== "review" && st !== "stopped" ? s.finishedAt ?? "" : undefined}
-            open={true} />;
-        })}
-      </ol>
-      <p className="flow-none">No matching steps or logs.</p>
-      </section>
-
-      {(st !== "todo" && st !== "skipped") && <RunFindings s={s} live={isLive(s)} />}
+      {!standard && st !== "todo" && st !== "skipped" && <RunFindings s={s} live={run} />}
 
       <div className="run-bottom">
         <SpeedCard s={s} />
-        {!isLive(s) && s.result && (
+        {!run && s.result && (
           <section className="run-card run-report">
             <h3 className="run-card-title">Report</h3>
             <Markdown text={s.result} />
           </section>
         )}
       </div>
-      {s.state === "todo" && <p className="cell-muted">This website has not started yet.</p>}
     </section>
   );
 }
 
-/** The log lines of step i: from its start to the next step's start (the first step also gets what came before). */
+/** The deploy job of a website: what it deploys, its own steps and log, its report. */
+function DeployRun({ s, a }: { s: RunSite; a: Actions }) {
+  const d = s.deploy!;
+  const l: Look = d.state === "running" ? "deploying" : d.state === "deployed" ? "deployed" : d.state === "failed" ? "deployfail" : "stopped";
+  const [search, setSearch] = useState("");
+  const steps: RunStep[] = d.steps.length ? d.steps : [{ content: "Deploy log", status: d.state === "running" ? "in_progress" : "completed", startedAt: d.startedAt, endedAt: d.finishedAt }];
+  const done = steps.filter((x) => x.status === "completed").length;
+  return (
+    <section className="run-detail" aria-label={`Deploy on ${s.siteName}`}>
+      <header className="run-site run-card">
+        <div className="run-site-name">
+          <div className="run-site-line"><h2>Deploy · {s.siteName}</h2><span className={cx("run-chip", l)}><LookIcon look={l} />{LOOK_WORD[l]}</span></div>
+          <span className="run-site-time mono num">{clock(d.startedAt)}{d.finishedAt ? <> – {clock(d.finishedAt)}</> : null} · {took(d.startedAt, d.state === "running" ? undefined : d.finishedAt)}{d.by ? ` · by ${d.by}` : ""}</span>
+        </div>
+        <span className="grow" />
+        {(d.state === "failed" || d.state === "skipped" || d.state === "stopped") && <>
+          <button type="button" className="btn sm" onClick={() => a.askDora(s)}><Mark size={13} mono />Ask DORA</button>
+          {a.latest && <button type="button" className="btn sm" onClick={() => void a.after(api.autopilotDeploy(a.taskId, s.siteId), `Deploying on ${s.siteName}`)}><Lu.RefreshCw size={13} />Deploy again</button>}
+        </>}
+      </header>
+      <div className="run-site-prog"><span className="num">{d.state === "running" ? `Step ${Math.min(done + 1, steps.length)} of ${steps.length}` : d.state === "deployed" ? `All ${steps.length} steps done` : `${done} of ${steps.length} steps done`}</span><b className="num">{d.state === "running" ? Math.round((done / steps.length) * 100) : 100}%</b></div>
+      {d.error && <div className={cx("run-notice", d.state === "failed" ? "bad" : "warn")} role="alert"><Lu.CircleAlert size={16} /><p>{d.error}</p></div>}
+      <section className="run-card run-ready" aria-label="Updates in this deploy">
+        <div className="run-ready-head"><div><h3 className="run-card-title">Updates</h3><small>Livecrafts first, then one at a time, each with a backup.</small></div></div>
+        <ul className="run-updates">{d.updates.map((u) => <li key={u.plugin}><span className={cx("run-upd-ico", l)}><LookIcon look={l === "deployed" ? "deployed" : l === "deploying" ? "running" : "ready"} size={14} /></span><b>{u.name}</b>{u.self && <span className="run-tag">DORA plugin</span>}
+          <span className="run-ver mono num"><s>{u.from}</s><Lu.ArrowRight size={12} /><b>{u.to}</b></span></li>)}</ul>
+      </section>
+      <Steps steps={steps} log={d.log} only={-1} heading="Deploy log" count={d.log.length} search={search} setSearch={setSearch} term={search.trim().toLowerCase()}
+        ended={d.state === "running" ? undefined : d.finishedAt ?? ""} />
+      {d.state !== "running" && d.result && <section className="run-card run-report"><h3 className="run-card-title">Report</h3><Markdown text={d.result} /></section>}
+    </section>
+  );
+}
+
+/** The steps as a timeline, each opening its timed log; one step alone when `only` is set; searchable. */
+function Steps({ steps, log, only, heading, count, search, setSearch, term, ended, empty }: {
+  steps: RunStep[]; log: RunLogLine[]; only: number; heading: string; count: number; search: string; setSearch: (v: string) => void; term: string; ended?: string; empty?: string;
+}) {
+  return (
+    <section className="run-card run-steps-card" aria-label="Execution steps">
+      <div className="flow-log-head"><h3>{heading} · <span className="num">{count}</span></h3>
+        <label className="flow-search"><Lu.ScrollText size={15} /><input type="search" aria-label="Search logs" placeholder="Search logs" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+      </div>
+      {empty ? <p className="run-log-empty">{empty}</p> : <>
+        <ol className="run-steps">
+          {steps.map((step, i) => {
+            if (only >= 0 && only !== i) return null;
+            const lines = logFor(log, steps, i);
+            const matchesStep = [step.content, step.error, step.failedAction, step.status].join(" ").toLowerCase().includes(term);
+            const shown = matchesStep ? lines : lines.filter((x) => [x.tool, x.detail, x.text, x.kind].join(" ").toLowerCase().includes(term));
+            if (!matchesStep && !shown.length) return null;
+            return <Step key={only + "-" + i + "-" + step.content} step={step} n={i + 1} log={shown} ended={ended} open={true} />;
+          })}
+        </ol>
+        <p className="flow-none">No matching steps or logs.</p>
+      </>}
+    </section>
+  );
+}
+
+/** The log lines of step i: from its start to the next step that ran (a step that never ran has none). */
 function logFor(log: RunLogLine[], steps: RunStep[], i: number): RunLogLine[] {
   if (steps.length === 1) return log;
-  const from = i === 0 ? -Infinity : Date.parse(steps[i].startedAt ?? "") || Infinity;
-  const nextStart = steps.slice(i + 1).map((s) => Date.parse(s.startedAt ?? "")).find((t) => Number.isFinite(t));
-  const to = i === steps.length - 1 ? Infinity : (nextStart ?? Infinity);
-  return log.filter((l) => { const t = Date.parse(l.ts); return t >= from && t < to; });
+  const ran = (x: RunStep) => !!x.startedAt && (x.status === "completed" || x.status === "in_progress" || x.status === "failed" || x.status === "notdone");
+  if (!ran(steps[i])) return [];
+  const starts = steps.map((x) => (ran(x) ? Date.parse(x.startedAt!) : NaN));
+  const first = starts.findIndex((t) => Number.isFinite(t));
+  const from = i === first ? -Infinity : starts[i];
+  const next = starts.slice(i + 1).find((t) => Number.isFinite(t));
+  return log.filter((x) => { const t = Date.parse(x.ts); return t >= from && t < (next ?? Infinity); });
 }
 
 function Step({ step, n, log, open: openFirst, ended }: { step: RunStep; n: number; log: RunLogLine[]; open: boolean; /** set when the run is over: when it ended */ ended?: string }) {
   const [open, setOpen] = useState(openFirst);
   useEffect(() => { if (openFirst) setOpen(true); }, [openFirst]);
   // a step still "in progress" or "pending" in a run that is over was never finished
-  const notDone = step.status === "notdone" || step.status === "skipped" || (ended !== undefined && (step.status === "in_progress" || step.status === "pending"));
+  const notDone = step.status === "notdone" || step.status === "skipped" || step.status === "cancelled" || (ended !== undefined && (step.status === "in_progress" || step.status === "pending"));
   const st = step.status === "failed" ? "failed" : notDone ? "notdone" : step.status;
-  const errors = log.filter((l) => l.kind === "error" || (l.kind === "tool" && l.ok === false)).length;
-  const failed = errors > 0 || st === "failed";
+  // an action that failed in a step that went on is a warning; the run's own error line belongs to the failed step
+  const warns = log.filter((x) => x.kind === "tool" && x.ok === false).length;
   return (
-    <li id={"flow-step-" + (n-1)} className={cx("run-step", st, open && "open")}>
+    <li id={"flow-step-" + (n - 1)} className={cx("run-step", st, open && "open")}>
       <button type="button" className="run-step-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="run-step-ico" aria-hidden="true">
-          {failed && st !== "in_progress" ? <Lu.CircleAlert size={16} className="run-step-bad" /> : st === "completed" ? <Lu.CircleCheck size={16} /> : st === "in_progress" ? <span className="spin xs" /> : st === "cancelled" || st === "notdone" ? <Lu.Square size={13} /> : <Lu.CircleDashed size={16} />}
+          {st === "failed" ? <Lu.CircleAlert size={16} className="run-step-bad" /> : st === "completed" ? (warns ? <Lu.TriangleAlert size={15} className="run-step-warn" /> : <Lu.CircleCheck size={16} />) : st === "in_progress" ? <span className="spin xs" /> : st === "notdone" ? <Lu.Square size={13} /> : <Lu.CircleDashed size={16} />}
         </span>
         <span className="run-step-n num">{n}</span>
         <span className="run-step-text">{step.content}</span>
-        {st === "failed" ? <span className="badge badge-danger">Failed here</span> : failed && <span className="badge badge-danger num">{errors} error{errors === 1 ? "" : "s"}</span>}
-        <span className="run-step-time num">{notDone ? <span className="run-step-notdone">{step.status === "skipped" ? "Not reached" : "Not done"}</span> : step.startedAt ? <span title={`Started ${clock(step.startedAt)}`}>{took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</span> : st === "pending" ? "Waiting" : ""}</span>
+        {st === "failed" ? <span className="badge badge-danger">Failed here</span> : warns > 0 && <span className="badge badge-warning num">{warns} warning{warns === 1 ? "" : "s"}</span>}
+        <span className="run-step-time num">{notDone ? <span className="run-step-notdone">{step.status === "skipped" || step.status === "cancelled" ? "Not reached" : "Not done"}</span> : step.startedAt ? <span title={`Started ${clock(step.startedAt)}`}>{took(step.startedAt, st === "in_progress" ? undefined : step.endedAt)}</span> : st === "pending" ? "Waiting" : ""}</span>
         <Lu.ChevronDown size={15} className="run-step-caret" />
       </button>
       {st === "failed" && (step.error || step.failedAction) && (
@@ -373,8 +528,8 @@ function Step({ step, n, log, open: openFirst, ended }: { step: RunStep; n: numb
       )}
       {open && (
         <div className="run-log" role="log" aria-label={`Log of step ${n}`}>
-          {log.length === 0 ? <p className="run-log-empty">{st === "pending" ? "Starts after the steps above." : "No activity recorded for this step."}</p>
-            : log.map((l) => <LogLine key={l.seq} l={l} />)}
+          {log.length === 0 ? <p className="run-log-empty">{st === "pending" ? "Starts after the steps above." : notDone ? "This step did not run." : "No activity recorded for this step."}</p>
+            : log.map((x) => <LogLine key={x.seq} l={x} />)}
         </div>
       )}
     </li>
@@ -391,7 +546,6 @@ function LogLine({ l }: { l: RunLogLine }) {
       <span className="run-log-what">
         {l.running ? doingLabel(l.tool ?? "") : doneLabel(l.tool ?? "")}{l.detail && <span className="mono run-log-detail"> {l.detail}</span>}
         {l.text && (more || l.ok === false) && <span className="run-log-out">{l.text}</span>}
-        {!l.text && l.ok === false && <span className="run-log-out muted">No reason was recorded for this run (runs from now on keep it).</span>}
       </span>
       {l.text && l.ok !== false && <button type="button" className="run-log-more" onClick={() => setMore((m) => !m)}>{more ? "Less" : "Output"}</button>}
       {l.ms != null && <span className="run-log-ms num">{span(l.ms) || "<1s"}</span>}
@@ -405,48 +559,38 @@ function LogLine({ l }: { l: RunLogLine }) {
   return <div className="run-log-line is-status">{t}<span className="run-log-mark" aria-hidden="true"><Lu.Activity size={13} /></span><span className="run-log-what">{words[l.text ?? ""] ?? l.text}{l.detail ? ` · ${l.detail}` : ""}</span></div>;
 }
 
-type After = (p: Promise<unknown>, ok: string) => Promise<void>;
-
-/**
- * What can be done to one website's run. Pause keeps its session where it is (nothing is undone); Resume and Retry
- * continue from that point; Run again starts a finished website from the beginning.
- */
-function SiteControls({ s, taskId, after }: { s: RunSite; taskId: string; after: After }) {
-  const st = stateOf(s);
-  const one = { siteIds: [s.siteId] };
-  if (st === "running" || st === "queued" || (st === "review" && s.approvals.length))
-    return <button type="button" className="btn sm" onClick={() => void after(api.stopTask(taskId, one), `Pausing ${s.siteName}`)}><Lu.Pause size={13} />Pause</button>;
-  if (st === "stopped")
-    return <button type="button" className="btn primary sm" onClick={() => void after(api.startTask(taskId, one), `Resuming ${s.siteName}`)}><Lu.CirclePlay size={14} />Resume</button>;
-  if (st === "failed")
-    return <button type="button" className="btn primary sm" onClick={() => void after(api.startTask(taskId, one), `Retrying ${s.siteName}`)}><Lu.RefreshCw size={14} />Retry</button>;
-  if (st === "done")
-    return <button type="button" className="btn sm" onClick={() => void after(api.startTask(taskId, { ...one, again: true }), `Running ${s.siteName} again`)}><Lu.RefreshCw size={14} />Run again</button>;
-  if (st === "todo" || st === "skipped")
-    return <button type="button" className="btn primary sm" onClick={() => void after(api.startTask(taskId, one), `Starting ${s.siteName}`)}><Lu.CirclePlay size={14} />Start</button>;
-  return null;
-}
-
-/** The whole run: pause what is going, resume what was paused, retry what failed, or start the routine again. */
-function RunControls({ view, taskId, after }: { view: RunView; taskId: string; after: After }) {
+/** The whole run: Deploy all ready, approve all (AI runs), pause / resume / start, re-run failed, run the routine again. */
+function RunControls({ view, taskId, after, ready, onDeployAll, waiting }: { view: RunView; taskId: string; after: After; ready: number; onDeployAll: () => void; waiting: number }) {
   const ids = (f: (s: RunSite) => boolean) => view.sites.filter(f).map((s) => s.siteId);
-  const live = ids((s) => { const st = stateOf(s); return st === "running" || st === "queued" || st === "review"; });
-  const paused = ids((s) => stateOf(s) === "stopped");
-  const failed = ids((s) => stateOf(s) === "failed");
-  const todo = ids((s) => stateOf(s) === "todo" || stateOf(s) === "skipped");
+  const live = ids((s) => { const st = siteState(s); return st === "running" || st === "queued" || st === "review"; });
+  const paused = ids((s) => siteState(s) === "stopped");
+  const failed = ids((s) => isBad(siteLook(s)));
+  const todo = ids((s) => siteState(s) === "todo");
   const finished = !live.length && !paused.length && !todo.length;
   return <>
+    {ready > 0 && <button type="button" className="btn primary" onClick={onDeployAll}><Lu.ArrowUpRight size={15} />Deploy all ready <span className="num">{ready}</span></button>}
+    {waiting > 0 && <button type="button" className="btn primary" onClick={async () => {
+      if (!(await confirmAction({ title: `Approve all ${waiting} change${waiting === 1 ? "" : "s"}?`, description: "Every change waiting in this run goes ahead on its website. Each one is kept in the site's history and can be reverted.", confirmLabel: "Approve all" }))) return;
+      void after(api.autopilotApproveRun(taskId), "Approved; the run continues");
+    }}><Lu.CircleCheck size={15} />Approve all <span className="num">{waiting}</span></button>}
     {live.length > 0 && <button type="button" className="btn" onClick={async () => {
-      if (!(await confirmAction({ title: "Pause this run?", description: "Every website stops after its current step and keeps its place. Nothing done is undone; press Resume to carry on, or leave it paused to stop here.", confirmLabel: "Pause" }))) return;
+      if (!(await confirmAction({ title: "Pause this run?", description: "Every website stops after its current step and keeps its place. Nothing done is undone; press Resume to carry on.", confirmLabel: "Pause" }))) return;
       void after(api.stopTask(taskId, { siteIds: live }), "Pausing the run");
     }}><Lu.Pause size={14} />Pause run</button>}
     {paused.length > 0 && <button type="button" className="btn primary" onClick={() => void after(api.startTask(taskId, { siteIds: paused }), "Resuming")}><Lu.CirclePlay size={15} />Resume <span className="num">{paused.length}</span></button>}
     {todo.length > 0 && <button type="button" className="btn primary" onClick={() => void after(api.startTask(taskId, { siteIds: todo }), "Starting")}><Lu.CirclePlay size={15} />Start <span className="num">{todo.length}</span></button>}
-    {failed.length > 0 && <button type="button" className="btn" onClick={() => void after(api.startTask(taskId, { siteIds: failed }), "Retrying the failed websites")}><Lu.RefreshCw size={14} />Retry failed <span className="num">{failed.length}</span></button>}
-    {finished && view.task.routineId && <button type="button" className="btn" onClick={async () => {
-      try { const t = await api.runRoutine(view.task.routineId!); toast.success("New run started"); navigate(`/runs/${encodeURIComponent(t.id)}`); }
-      catch (e) { toast.error((e as Error).message); }
-    }}><Lu.CirclePlay size={15} />Run routine again</button>}
+    {failed.length > 0 && !live.length && <button type="button" className="btn" onClick={() => void after(api.autopilotRerun(taskId, { failed: true }), `Running ${plural(failed.length, "website")} again`)}><Lu.RefreshCw size={14} />Re-run failed <span className="num">{failed.length}</span></button>}
+    {finished && view.task.routineId && <Menu>
+      <MenuTrigger className="icon-btn" aria-label="More for this run"><Icon.More size={17} /></MenuTrigger>
+      <MenuContent align="end">
+        <MenuItem onSelect={() => void after(api.autopilotRerun(taskId, { siteIds: view.sites.map((s) => s.siteId) }), "Running every website again")}><Lu.RefreshCw size={15} />Re-run every website</MenuItem>
+        <MenuItem onSelect={async () => {
+          try { const t = await api.runRoutine(view.task.routineId!); toast.success("New run started"); navigate(`/runs/${encodeURIComponent(t.id)}`); }
+          catch (e) { toast.error((e as Error).message); }
+        }}><Lu.CirclePlay size={15} />Start a new run of the routine</MenuItem>
+        <MenuItem onSelect={() => { void navigator.clipboard.writeText(location.href).then(() => toast.success("Link copied")); }}><Lu.Copy size={15} />Copy link</MenuItem>
+      </MenuContent>
+    </Menu>}
   </>;
 }
 
@@ -465,7 +609,7 @@ function SpeedCard({ s }: { s: RunSite }) {
   const [runs, setRuns] = useState<SpeedRunSummary[] | null>(null);
   useEffect(() => { api.speedHistory(s.siteId).then((r) => setRuns(r.runs ?? []), () => setRuns([])); }, [s.siteId, s.finishedAt, s.steps.length]);
   if (!runs || !s.startedAt) return null;
-  const from = Date.parse(s.startedAt), to = s.finishedAt && !isLive(s) ? Date.parse(s.finishedAt) + 60_000 : Date.now();
+  const from = Date.parse(s.startedAt), to = s.finishedAt && !checking(s) ? Date.parse(s.finishedAt) + 60_000 : Date.now();
   const done = runs.filter((r) => r.status === "done").sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const inRun = done.filter((r) => { const t = Date.parse(r.startedAt); return t >= from - 60_000 && t <= to; });
   if (!inRun.length) return null;

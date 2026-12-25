@@ -705,15 +705,17 @@ export class JobRunner {
    */
   private async runPipelineJob(job: Job, site: Site, ctl: { abort: AbortController; stop: boolean }) {
     job.runStartedAt = new Date().toISOString();
-    job.skipReason = undefined; job.error = undefined;
+    job.skipReason = undefined; job.error = undefined; job.outcome = undefined;
     this.setStatus(job, "running");
     const bridge = bridgeFor(site, job.actorToken);
     const sp = defaultSpeedRuns();
     const signal = ctl.abort.signal;
     const children = new Set<string>();
-    const { runPipeline } = await import("./pipeline.js");
+    const { runPipeline, runDeploy } = await import("./pipeline.js");
+    // a deploy run (a person pressed Deploy on what a standard routine prepared) or the routine itself
+    const run = job.pipeline!.deploy ? runDeploy : runPipeline;
     try {
-      const r = await runPipeline(job.pipeline!, {
+      const r = await run(job.pipeline!, {
         siteUrl: site.url,
         signal,
         emit: (type, data) => this.emit(job, type, data),
@@ -773,6 +775,7 @@ export class JobRunner {
         },
       });
       job.result = r.report;
+      job.outcome = r.outcome;
       if (ctl.stop || signal.aborted) { this.setStatus(job, "paused", { note: "Stopped." }); return; }
       if (r.status === "skipped") { job.skipReason = r.reason; this.emit(job, "done", { text: r.report }); this.setStatus(job, "completed"); return; }
       if (r.status === "failed") {

@@ -106,6 +106,12 @@ export const api = {
   autopilotReport: (routineId?: string) =>
     request<RoutineReport>("GET", `/autopilot/report${routineId ? `?routineId=${encodeURIComponent(routineId)}` : ""}`),
   autopilotRun: (taskId: string) => request<RunView>("GET", `/autopilot/runs/${encodeURIComponent(taskId)}`),
+  /** Deploy what a standard run prepared: one website, or every website that is ready. */
+  autopilotDeploy: (taskId: string, siteId?: string) => request<BoardTask>("POST", `/autopilot/runs/${encodeURIComponent(taskId)}/deploy`, siteId ? { siteId } : {}),
+  /** Run websites again, a new attempt each: some, the failed ones, or all. */
+  autopilotRerun: (taskId: string, b: { siteIds?: string[]; failed?: boolean } = {}) => request<BoardTask>("POST", `/autopilot/runs/${encodeURIComponent(taskId)}/rerun`, b),
+  /** "Ask DORA": the website's chat for this failure (made once per attempt). */
+  autopilotAskDora: (taskId: string, siteId: string, model?: string) => request<{ jobId: string; reused: boolean }>("POST", `/autopilot/runs/${encodeURIComponent(taskId)}/ask`, { siteId, ...(model ? { model } : {}) }),
   /** Approve what one run (or one website of it) is waiting for. */
   autopilotApproveRun: (taskId: string, siteId?: string) =>
     request<{ approved: number; errors: string[] }>("POST", "/autopilot/approve-all", { taskId, ...(siteId ? { siteId } : {}) }),
