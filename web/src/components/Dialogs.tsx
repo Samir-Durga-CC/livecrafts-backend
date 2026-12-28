@@ -164,9 +164,10 @@ export function McpSection() {
   }, []);
 
   const [query, setQuery] = useState("");
+  const normalizeSearch = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "");
   const matches = (item: McpPreset | McpServerConfig) =>
     [item.id, item.name, item.description, item.transport, ...(testResult?.id === item.id ? testResult.tools?.map(t => t.name) ?? [] : [])]
-      .join(" ").toLowerCase().includes(query.toLowerCase().trim());
+      .some(field => normalizeSearch(field ?? "").includes(normalizeSearch(query)));
   const available = presets.filter(p => matches(p) && !servers.some(s => s.id === p.id));
   const configured = servers.filter(matches);
 

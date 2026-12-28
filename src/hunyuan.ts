@@ -26,8 +26,10 @@ async function request(route: string, signal: AbortSignal, init: RequestInit = {
   return Buffer.concat(chunks);
 }
 
-export async function checkSpace() {
-  const info = JSON.parse((await request("/info", AbortSignal.timeout(15000))).toString());
+export async function checkSpace(cancel?: AbortSignal) {
+  const timeout = AbortSignal.timeout(15000);
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
+  const info = JSON.parse((await request("/info", signal)).toString());
   const endpoint = info.named_endpoints?.["/shape_generation"];
   if (endpoint?.parameters?.map((p: {parameter_name: string}) => p.parameter_name).join(" ") !== parameters)
     throw Error("Hunyuan3D shape API unavailable or changed. Check the adapter before uploading.");
@@ -42,7 +44,7 @@ async function generate(scope: MeshScope | undefined, fileId: string, cancel: Ab
   if (!["jpeg","png","webp"].includes((await image.metadata()).format ?? "")) throw Error("Invalid image format");
   const png = await image.rotate().resize(2048,2048,{fit:"inside",withoutEnlargement:true}).png().toBuffer();
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(300000), ...(scope.signal ? [scope.signal] : [])]);
-  await checkSpace();
+  await checkSpace(signal);
   const form = new FormData();
   form.append("files", new Blob([new Uint8Array(png)], {type:"image/png"}), "input.png");
   const [uploaded] = JSON.parse((await request("/upload", signal, {method:"POST",body:form})).toString());
@@ -63,6 +65,14 @@ async function generate(scope: MeshScope | undefined, fileId: string, cancel: Ab
   const glb = await request("/file="+remote,signal,{},100_000_000);
   if (glb.length < 20 || glb.toString("ascii",0,4)!=="glTF" || glb.readUInt32LE(4)!==2 || glb.readUInt32LE(8)!==glb.length)
     throw Error("Invalid GLB output");
+  const jsonSize = glb.readUInt32LE(12);
+  if (glb.readUInt32LE(16) !== 0x4e4f534a || jsonSize > glb.length - 20 || jsonSize > 16_000_000)
+    throw Error("Invalid GLB manifest");
+  const manifest = JSON.parse(glb.toString("utf8", 20, 20 + jsonSize));
+  if (manifest.asset?.version !== "2.0" || !manifest.meshes?.some((m: {primitives?: unknown[]}) => m.primitives?.length))
+    throw Error("Space returned a GLB without a mesh");
+  if ([...(manifest.buffers ?? []), ...(manifest.images ?? [])].some(resource => resource.uri))
+    throw Error("Expected a self-contained GLB");
   const dir = path.join(config.dataDir,"meshes",scope.jobId);
   const name = randomUUID()+".glb";
   await mkdir(dir,{recursive:true});
