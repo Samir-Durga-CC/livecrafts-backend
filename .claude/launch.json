@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "livecrafts-preview",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--import", "tsx", "test/preview.ts"],
+      "port": 8799
+    }
+  ]
+}

@@ -14,10 +14,32 @@ export class ApiError extends Error {
 let widgetToken = "";
 export const setWidgetToken = (t: string) => { widgetToken = t; };
 
+/** The workspace the app shows (workspaces on the backend); every request says which, the backend checks it may. */
+const WS_KEY = "lc_workspace";
+export const getWorkspace = () => localStorage.getItem(WS_KEY) ?? "";
+/** Switch workspace: everything on screen belongs to the old one, so the page loads again. */
+export const switchWorkspace = (id: string) => { localStorage.setItem(WS_KEY, id); location.assign("/"); };
+
 const authHeaders = (extra: Record<string, string> = {}): Record<string, string> => {
   const t = getToken();
-  return { ...(widgetToken ? { "X-Livecrafts-Widget": widgetToken } : t ? { Authorization: `Bearer ${t}` } : {}), ...extra };
+  const ws = widgetToken ? "" : getWorkspace();
+  return { ...(widgetToken ? { "X-Livecrafts-Widget": widgetToken } : t ? { Authorization: `Bearer ${t}` } : {}), ...(ws ? { "X-Workspace": ws } : {}), ...extra };
 };
+
+export type WorkspaceRole = "admin" | "member";
+export interface WorkspaceRow { id: string; name: string; role: WorkspaceRole | null; sites: number; members: number; isDefault: boolean }
+export interface WorkspaceList { current: string; storage: "postgres" | "file"; canCreate: boolean; workspaces: WorkspaceRow[] }
+export interface WorkspaceDashboard { id: string; workspaceId: string; name: string; createdAt: string }
+export interface WorkspaceDetail {
+  workspace: { id: string; name: string; createdAt: string }; role: WorkspaceRole; isDefault: boolean; storage: "postgres" | "file";
+  members: { accountId: string; role: WorkspaceRole; email: string; name: string; addedAt: string }[];
+  dashboards: WorkspaceDashboard[];
+  sites: { siteId: string; workspaceId: string; dashboardId?: string; host: string; name: string }[];
+  credentials?: WorkspaceCredentials;
+  usage: { month: string; tokens: number; steps: number; byModel: Record<string, number> };
+}
+export interface WorkspaceCredentials { providers: Record<string, string>; claudeSubscription?: string; codexSubscription?: string; railway?: { token: string; kind?: string; environmentId?: string } }
+export interface WorkspaceCredentialPatch { providers?: Record<string, string>; claudeOauthToken?: string; codexAuthJson?: string; railwayToken?: string; railwayTokenKind?: string; railwayEnvironmentId?: string }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
@@ -47,6 +69,21 @@ export interface SendArgs { prompt: string; fileIds: string[]; /** The project a
 export interface PluginRelease { ok: boolean; version: string; channel: string; lastUpdated: string; requires: string; requiresPhp: string; fileName: string }
 
 export const api = {
+  // workspaces
+  workspaces: () => request<WorkspaceList>("GET", "/workspaces"),
+  createWorkspace: (name: string) => request<{ id: string; name: string }>("POST", "/workspaces", { name }),
+  workspace: (id: string) => request<WorkspaceDetail>("GET", `/workspaces/${id}`),
+  renameWorkspace: (id: string, name: string) => request("PATCH", `/workspaces/${id}`, { name }),
+  deleteWorkspace: (id: string) => request("DELETE", `/workspaces/${id}`),
+  setWorkspaceCredentials: (id: string, patch: WorkspaceCredentialPatch) => request<WorkspaceCredentials>("PUT", `/workspaces/${id}/credentials`, patch),
+  addWorkspaceMember: (id: string, email: string, role: WorkspaceRole) => request("POST", `/workspaces/${id}/members`, { email, role }),
+  setWorkspaceMember: (id: string, accountId: string, role: WorkspaceRole) => request("PATCH", `/workspaces/${id}/members/${accountId}`, { role }),
+  removeWorkspaceMember: (id: string, accountId: string) => request("DELETE", `/workspaces/${id}/members/${accountId}`),
+  createDashboard: (id: string, name: string) => request<WorkspaceDashboard>("POST", `/workspaces/${id}/dashboards`, { name }),
+  renameDashboard: (id: string, dashId: string, name: string) => request("PATCH", `/workspaces/${id}/dashboards/${dashId}`, { name }),
+  deleteDashboard: (id: string, dashId: string) => request("DELETE", `/workspaces/${id}/dashboards/${dashId}`),
+  assignSite: (id: string, siteId: string, dashboardId: string | null) => request("PUT", `/workspaces/${id}/sites/${siteId}`, { dashboardId }),
+  moveSite: (id: string, siteId: string, to: string) => request("POST", `/workspaces/${id}/sites/${siteId}/move`, { to }),
   /** A sandbox website's machine: wakes it / keeps it awake while the person has it open ({ sandbox: false } for other sites). */
   keepSiteAwake: (siteId: string) => request<{ sandbox: boolean; state?: string; sleepsInMinutes?: number }>("POST", `/sites/${siteId}/box`),
   /** A question while the chat is working: answered on the side; the running request is not interrupted. */

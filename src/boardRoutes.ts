@@ -1,6 +1,6 @@
 import { overLimit } from "./accounts.js";
 import { jiraOwner, type RouteContext } from "./adminRoutes.js";
-import { canUseSite, isStaff } from "./auth.js";
+import { canSeeWork, canUseSite, isStaff } from "./auth.js";
 import { board, BoardError, statusOf, type BoardTask, type TaskJira } from "./board.js";
 import { config } from "./config.js";
 import { JiraClient, KEY_RE } from "./jira.js";
@@ -41,7 +41,7 @@ export async function handleBoardRoutes(c: RouteContext): Promise<boolean> {
   const view = (archived = false) => {
     const conn = secrets.jira(owner);
     return {
-      tasks: board.list(archived).map(withStatus),
+      tasks: board.list(archived).filter((t) => canSeeWork(caller, t, t.runs.map((r) => r.siteId))).map(withStatus),
       sites: visible(),
       parallel: config.boardParallel,
       jira: { connected: !!conn, siteUrl: conn?.siteUrl },

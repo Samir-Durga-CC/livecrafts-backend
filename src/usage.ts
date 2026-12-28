@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
+import { wsContext } from "./workspaceContext.js";
 
 /**
  * Every model call (one agent step) with its token usage, and the backend's log lines - append-only JSON lines,
@@ -10,7 +11,7 @@ import { config } from "./config.js";
  *   data/logs/2026-10-07.jsonl {at, level, msg, site?, job?, ...}
  */
 export interface UsageRow {
-  at: string; site: string; job: string; request?: number; user?: string; /** The Livecrafts account that sent the request. */ account?: string; model: string; step: number;
+  at: string; site: string; job: string; request?: number; user?: string; /** The Livecrafts account that sent the request. */ account?: string; /** The workspace that paid (workspaces.ts); absent = the default. */ workspace?: string; model: string; step: number;
   input: number; output: number; cachedInput?: number; reasoning?: number; total: number; ms?: number; finish?: string;
 }
 
@@ -40,6 +41,8 @@ export function tokensOf(u: any): Pick<UsageRow, "input" | "output" | "cachedInp
 }
 
 export function recordUsage(row: UsageRow) {
+  const ws = row.workspace ?? wsContext.current();
+  if (ws && !row.workspace) row = { ...row, workspace: ws };
   append(path.join(dir("usage"), row.at.slice(0, 7) + ".jsonl"), row);
 }
 

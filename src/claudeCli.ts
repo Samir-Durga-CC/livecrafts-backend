@@ -1,3 +1,5 @@
+import { wsContext } from "./workspaceContext.js";
+import { workspaceCliDir } from "./workspaceCli.js";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -414,7 +416,20 @@ function baseArgs(model: string, systemFile: string, effort: string): string[] {
   ];
 }
 
-const childEnv = () => ({ ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
+/**
+ * In another workspace (workspaces.ts) Claude Code runs on that workspace's Claude subscription only, with a config
+ * folder of its own, never this machine's sign-in or the backend's Anthropic key.
+ */
+const childEnv = () => {
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+  if (!wsContext.isolated()) return env;
+  const token = wsContext.credentials().claudeOauthToken;
+  if (!token) throw new Error("This workspace has no Claude subscription. An admin can add one in Settings › Workspace (claude setup-token).");
+  delete env.ANTHROPIC_API_KEY;
+  env.CLAUDE_CODE_OAUTH_TOKEN = token;
+  env.CLAUDE_CONFIG_DIR = workspaceCliDir("claude");
+  return env;
+};
 
 export interface Run { stdout: string; stderr: string; code: number | null }
 export interface RunOpts { timeoutMs: number; abortSignal?: AbortSignal }
@@ -525,7 +540,7 @@ export function claudeCliModel(modelId: string, settings: ClaudeCliSettings = {}
   const bin = () => (settings.bin ? Promise.resolve(asBin(settings.bin)) : resolveBin());
   // The person's computer, when it is connected (a hosted backend has no CLI of its own); otherwise this machine.
   const exec = async (job: CliJob, o: RunOpts, onEvent?: (ev: any) => void) =>
-    !settings.bin && connector.connected() ? connector.run(job, o, onEvent) : runLocal(await bin(), job, o, onEvent);
+    !settings.bin && connector.connected() && !wsContext.isolated() ? connector.run(job, o, onEvent) : runLocal(await bin(), job, o, onEvent);
   const timeoutMs = settings.timeoutMs ?? DEFAULTS.timeoutMs();
   const maxTool = settings.maxToolResultChars ?? DEFAULTS.maxToolResultChars;
 
@@ -762,6 +777,10 @@ function envAuth(): string | null {
  */
 export async function claudeCliStatus(force = false): Promise<CliStatus> {
   // A connected computer answers instead of this machine (see exec in claudeCliModel), so its CLI is the one that counts.
+  if (wsContext.isolated()) {
+    const has = !!wsContext.credentials().claudeOauthToken;
+    return has ? { installed: true, loggedIn: true, ready: true } : { installed: true, loggedIn: false, ready: false, error: "This workspace has no Claude subscription.", fix: "Settings › Workspace › Claude subscription (paste a token from claude setup-token)." };
+  }
   const remote = connector.cliStatus();
   if (remote) return remote;
   if (!force && cached && Date.now() - cached.at < 30_000) return cached.status;

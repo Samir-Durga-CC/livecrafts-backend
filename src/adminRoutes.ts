@@ -1,3 +1,5 @@
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
+import { workspaces } from "./workspaces.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -87,6 +89,7 @@ export async function handleAccountRoutes(c: RouteContext): Promise<boolean> {
     if (!SKIP_ROOT_KEY_FOR_FIRST_OWNER && config.apiToken && !safeEqual(String(b.rootToken ?? ""), config.apiToken)) return send(res, 401, { error: "That is not this backend's root key (LC_API_TOKEN)." }), true;
     try {
       const acc = accounts.create({ email: b.email, name: b.name, password: b.password, role: "owner" });
+      workspaces.setMember(DEFAULT_WORKSPACE, acc.id, "admin");
       const { token } = accounts.login(acc.email, String(b.password), from(req), String(req.headers["user-agent"] ?? ""));
       log("info", "account: owner created", { account: acc.id });
       return send(res, 201, { token, account: publicAccount(acc) }), true;
@@ -176,6 +179,8 @@ export async function handleAccountRoutes(c: RouteContext): Promise<boolean> {
       if (route === "POST /admin/accounts") {
         const b = await readJson(req);
         const acc = accounts.create({ email: b.email, name: b.name, password: b.password, role: b.role, siteIds: b.siteIds, limits: b.limits }, callerName(caller));
+        // A new account starts in the workspace it was made from (workspaces.ts); more can be added in Settings › Workspace.
+        workspaces.setMember(wsContext.current() && workspaces.get(wsContext.current()!) ? wsContext.current()! : DEFAULT_WORKSPACE, acc.id, acc.role === "client" ? "member" : "admin");
         log("info", "account: created", { account: acc.id, role: acc.role, by: callerName(caller) });
         return send(res, 201, accountRow(acc)), true;
       }
@@ -188,7 +193,7 @@ export async function handleAccountRoutes(c: RouteContext): Promise<boolean> {
           log("info", "account: changed", { account: id, by: callerName(caller), fields: Object.keys(b).filter((k) => k !== "password").concat(b.password ? ["password"] : []) });
           return send(res, 200, accountRow(acc)), true;
         }
-        if (!m[2] && req.method === "DELETE") { accounts.delete(id); log("info", "account: deleted", { account: id, by: callerName(caller) }); return send(res, 200, { ok: true }), true; }
+        if (!m[2] && req.method === "DELETE") { accounts.delete(id); workspaces.forgetAccount(id); log("info", "account: deleted", { account: id, by: callerName(caller) }); return send(res, 200, { ok: true }), true; }
         if (m[2] === "/sessions" && req.method === "DELETE") { accounts.endSessions(id); return send(res, 200, { ok: true }), true; }
         if (m[2]?.startsWith("/instructions") && (req.method === "PUT" || req.method === "POST")) {
           const text = m[2] === "/instructions" ? String((await readJson(req)).text ?? "") : "";

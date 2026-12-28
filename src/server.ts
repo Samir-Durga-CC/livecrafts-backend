@@ -53,7 +53,10 @@ import { inputDetail } from "./runView.js";
 import { documents, extractText } from "./documents.js";
 import { defaultProjectId, projects } from "./projects.js";
 import { diffOf } from "./changes.js";
-import { callerName, canUseSite, isStaff, verifyWidgetToken, type Caller } from "./auth.js";
+import { callerName, canUseJob, canUseSite, isStaff, verifyWidgetToken, type Caller } from "./auth.js";
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
+import { workspaces } from "./workspaces.js";
+import { actorOf, handleWorkspaceRoutes } from "./workspaceRoutes.js";
 import { log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
@@ -104,6 +107,16 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   const webSites = webSiteStore();
   /** Every website, WordPress or not, for what works on both. `sites` alone = WordPress only. */
   const anySite = { get: (id: string) => findSite(sites, id), list: () => everySite(sites) };
+  // Workspaces (workspaces.ts): loaded once; every site saved joins the workspace it was made in, a deleted one leaves it.
+  const workspacesReady = workspaces.ensure({ accounts: accounts.list(), sites: everySite(sites) });
+  for (const st of [sites, webSites] as JsonStore<{ id: string; url: string }>[]) {
+    if ((st as any).__ws) continue;
+    (st as any).__ws = true;
+    const put = st.put.bind(st), putSoon = st.putSoon.bind(st), del = st.delete.bind(st);
+    st.put = (r) => { const out = put(r); workspaces.sawSite(out); return out; };
+    st.putSoon = (r) => { const out = putSoon(r); workspaces.sawSite(out); return out; };
+    st.delete = (id) => { del(id); workspaces.forgetSite(id); };
+  }
   configureWebBridge({ skipHostCheck: opts.web?.skipHostCheck, fetchImpl: opts.web?.fetchImpl, remoteFor: opts.web?.remoteFor });
   const publicWebSite = (s: WebSite) => ({ kind: "web" as const, id: s.id, name: s.name, url: s.url, username: "", createdAt: s.createdAt, hosting: s.hosting ? { provider: "hostinger" as const, domain: s.hosting.domain } : null });
   const publicSite = (s: Site) => ({ sandbox: !!s.build?.sandboxId?.startsWith("wprw:"), id: s.id, name: s.name, url: s.url, username: s.username, createdAt: s.createdAt, hosting: s.hosting ?? null }); // never expose the password
@@ -123,7 +136,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   const publicJob = (j: Job) => ({ id: j.id, siteId: j.siteId, projectId: j.projectId ?? (j.siteId ? defaultProjectId(j.siteId) : ""), prompt: j.prompt, title: j.origin?.title ?? board.originForJob(j.id)?.title ?? j.title, origin: j.origin ?? board.originForJob(j.id) ?? null, status: j.status, pending: j.pending, result: j.result, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, lastEventSeq: j.events.at(-1)?.seq ?? 0, changes: j.changes ?? [],
     approvalMode: j.approvalMode ?? "every", model: j.model ?? null, layoutPicker: j.layoutPicker !== false, requestSeq: j.requestSeq ?? 1, pageUrl: j.pageUrl ?? null, actor: j.actor ?? null, usage: j.usage ?? null,
     plan: j.plan && j.plan.requestId === (j.requestSeq ?? 1) ? j.plan : null, runStartedAt: j.runStartedAt ?? null, activity: activityOf(j),
-    scope: j.scope ?? null, parentJobId: j.parentJobId ?? null, waitingFor: j.waitingFor ?? null });
+    scope: j.scope ?? null, parentJobId: j.parentJobId ?? null, waitingFor: j.waitingFor ?? null, workspaceId: j.workspaceId });
   /** What a busy chat is doing this moment (the newest tool still running), for the background list. */
   const activityOf = (j: Job): { tool: string; detail?: string; since: string } | null => {
     if (j.status !== "running") return null;
@@ -295,6 +308,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
     const url = new URL(req.url ?? "/", "http://x");
     const route = `${req.method} ${url.pathname}`;
     try {
+      await workspacesReady;
       // The model relay for OpenCode in a sandbox: its own pass check, nothing else of the API.
       if (url.pathname.startsWith(LLM_RELAY_PREFIX)) { await handleLlmRelay(req, res, url); return; }
       // The site router asks where a sandbox website runs now (its own secret, nothing else of the API).
@@ -303,7 +317,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       // An HTML website with its drafts: its own pass, its own origin (webPreview.ts).
       if (await handleWebPreview(req, res, url)) return;
       const wantsHtml = req.method === "GET" && String(req.headers.accept ?? "").includes("text/html");
-      const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design|wpbox|skills|web-sites)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
+      const isApi = (!wantsHtml || url.pathname !== "/autopilot") && (/^\/(health|sites|sections|jobs|files|integrations|screens|models|voice|projects|documents|mcp|background-tasks|board|autopilot|design|wpbox|skills|web-sites|workspaces)(\/|$)/.test(url.pathname) || /^\/(auth|admin)\//.test(url.pathname) || url.pathname === "/connector.mjs"); // "/admin" and browser "/autopilot" serve the page
       if (!isApi && req.method === "GET" && serveStatic(url.pathname, res)) return; // UI files are public; the API below is protected
       // Who is calling: the chat in the WordPress widget (signed per-person token, only its own site) or the app / admin.
       let caller: Caller = { via: "admin" };
@@ -333,7 +347,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           if (!w.user.edit) return send(res, 403, { error: "Your WordPress account may not edit with Livecrafts." });
           caller = { via: "widget", site: w.site, user: w.user, token: widgetToken };
           const jm = url.pathname.match(/^\/jobs\/([\w-]+)/);
-          if (jm) { const j = runner.get(jm[1]); if (j && !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" }); }
+          if (jm) { const j = runner.get(jm[1]); if (j && !canUseJob(caller, j)) return send(res, 404, { error: "Unknown job" }); }
           const sm = url.pathname.match(/^\/sites\/([\w-]+)/);
           if (sm && !canUseSite(caller, sm[1])) return send(res, 404, { error: "Unknown site" });
         }
@@ -349,7 +363,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
             // A client gets what the widget gets - the chat on their own sites - plus their own account.
             if (!WIDGET_ROUTES.test(route) && !CLIENT_EXTRA_ROUTES.test(route)) return send(res, 403, { error: "Not available to client accounts." });
             const jm = url.pathname.match(/^\/jobs\/([\w-]+)/);
-            if (jm) { const j = runner.get(jm[1]); if (j && !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" }); }
+            if (jm) { const j = runner.get(jm[1]); if (j && !canUseJob(caller, j)) return send(res, 404, { error: "Unknown job" }); }
             const sm = url.pathname.match(/^\/sites\/([\w-]+)/);
             if (sm && !canUseSite(caller, sm[1])) return send(res, 404, { error: "Unknown site" });
           }
@@ -357,6 +371,23 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
           caller = { via: "admin" };
         } else if ((config.apiToken || !accounts.isEmpty()) && !PUBLIC_ROUTES.has(route)) {
           return send(res, 401, { error: "Sign in to continue.", signIn: true });
+        }
+      }
+
+      // The workspace this request runs in (workspaces.ts): the one the app shows (X-Workspace) when the caller may open it.
+      {
+        const asked = String(req.headers["x-workspace"] ?? "").trim() || undefined;
+        if (caller.via === "account") caller.workspaceId = workspaces.resolve(actorOf(caller), asked) ?? "ws_none";
+        else if (caller.via === "admin" && asked && workspaces.get(asked)) caller.workspaceId = asked;
+        const pathSite = url.pathname.match(/^\/(?:mcp|sites|web-sites)\/([\w-]+)/)?.[1];
+        const pathJob = url.pathname.match(/^\/jobs\/([\w-]+)/)?.[1];
+        const job = pathJob ? runner.get(pathJob) : undefined;
+        const fromPath = job ? (job.siteId ? wsContext.siteWorkspace(job.siteId) : job.workspaceId) : pathSite ? wsContext.siteWorkspace(pathSite) : undefined;
+        wsContext.enter(caller.via === "widget" ? wsContext.siteWorkspace(caller.site.id) : caller.workspaceId ?? fromPath ?? DEFAULT_WORKSPACE);
+        // One guard for every address that names a website or a chat: another workspace's do not exist here.
+        if (caller.via !== "widget" && caller.workspaceId) {
+          if (job && !canUseJob(caller, job)) return send(res, 404, { error: "Unknown job" });
+          if (!job && pathSite && anySite.get(pathSite) && !canUseSite(caller, pathSite)) return send(res, 404, { error: "Unknown site" });
         }
       }
 
@@ -419,6 +450,7 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
       if (await handleAutopilotRoutes(rcAll)) return;
       if (await handleWpboxRoutes(rc)) return;
       if (await handleSkillRoutes(rc)) return;
+      if (await handleWorkspaceRoutes(rc, { siteName: (id) => anySite.get(id)?.name })) return;
 
       // ---- sites
       // ---- the workspace's Comment mode: a full-page picture of a page and where its elements are on it
@@ -698,11 +730,12 @@ window.addEventListener('message',function(e){
         }
       }
       // ---- websites that are not WordPress (staff only: neither route is open to the widget or client accounts)
-      if (route === "GET /web-sites") return send(res, 200, webSites.list().map(publicWebSite));
+      if (route === "GET /web-sites") return send(res, 200, webSites.list().filter((x) => canUseSite(caller, x.id)).map(publicWebSite));
       if (route === "POST /web-sites") {
         const b = await readJson(req);
         let address: string;
         try { address = webAddress(String(b.url ?? "")); } catch (e) { return send(res, 400, { error: (e as Error).message }); }
+        try { workspaces.assertAddressFree(address, wsContext.current() ?? DEFAULT_WORKSPACE); } catch (e) { return send(res, 409, { error: (e as Error).message }); }
         if ([...sites.list(), ...webSites.list()].some((x) => sameSite(x.url, address))) return send(res, 409, { error: "This website is already in DORA." });
         const up = await checkWebSite(address, opts.web);
         if (!up.ok) return send(res, 400, { error: up.error });
@@ -726,6 +759,9 @@ window.addEventListener('message',function(e){
         if (!/^https?:\/\//.test(siteUrl) || !b.username || !b.appPassword) return send(res, 400, { error: "url (http/https), username and appPassword are required." });
         // The same site added again = reconnect it (new login) instead of creating a duplicate.
         const existing = sites.list().find((x) => sameSite(x.url, siteUrl));
+        // One address, one workspace: a website another workspace has is refused here (no name of that workspace given).
+        try { workspaces.assertAddressFree(siteUrl, wsContext.current() ?? DEFAULT_WORKSPACE); } catch (e) { return send(res, 409, { error: (e as Error).message }); }
+        if (existing && !canUseSite(caller, existing.id)) return send(res, 409, { error: "This website is already connected in another workspace. Ask that workspace's admin to remove it first." });
         const site: Site = existing
           ? { ...existing, url: siteUrl, username: String(b.username), appPassword: String(b.appPassword), name: String(b.name || existing.name) }
           : { id: newId("site"), name: String(b.name || new URL(siteUrl).host), url: siteUrl, username: String(b.username), appPassword: String(b.appPassword), createdAt: new Date().toISOString() };
@@ -1310,7 +1346,7 @@ window.addEventListener('message',function(e){
       if (route === "GET /background-tasks") {
         const visibleSites = anySite.list().filter((s) => canUseSite(caller, s.id));
         const activeJobs = runner.summaries("public", publicJob)
-          .filter((j) => canUseSite(caller, j.siteId) && (j.status === "running" || j.status === "queued" || j.status === "waiting_approval"));
+          .filter((j) => canUseJob(caller, j) && (j.status === "running" || j.status === "queued" || j.status === "waiting_approval"));
         const speedRuns = visibleSites.flatMap((s) => speed.history(s.id, undefined, 5).filter((r) => r.status === "running").map(runSummary));
         return send(res, 200, { jobs: activeJobs, speedRuns });
       }
@@ -1452,7 +1488,7 @@ window.addEventListener('message',function(e){
       }
 
       // ---- jobs
-      if (route === "GET /jobs") return send(res, 200, runner.summaries("public", publicJob).filter((j) => canUseSite(caller, j.siteId)));
+      if (route === "GET /jobs") return send(res, 200, runner.summaries("public", publicJob).filter((j) => canUseJob(caller, j)));
       if (route === "POST /jobs") {
         const b = await readJson(req);
         const siteId = typeof b.siteId === "string" ? b.siteId : "";
@@ -1493,7 +1529,7 @@ window.addEventListener('message',function(e){
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/steer$/);
       if (m && req.method === "POST") { // "Stop and do this now": stop the running work, then send this as the corrected request
         const j = runner.get(m[1]);
-        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        if (!j || !canUseJob(caller, j)) return send(res, 404, { error: "Unknown job" });
         const b = await readJson(req);
         const prompt = String(b.prompt ?? "").trim();
         if (!prompt) return send(res, 400, { error: "prompt is required." });
@@ -1505,7 +1541,7 @@ window.addEventListener('message',function(e){
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/queue$/);
       if (m && req.method === "POST") {
         const j = runner.get(m[1]);
-        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        if (!j || !canUseJob(caller, j)) return send(res, 404, { error: "Unknown job" });
         const b = await readJson(req);
         const prompt = String(b.prompt ?? "").trim();
         const fileIds = fileIdsOf(b);
@@ -1515,7 +1551,7 @@ window.addEventListener('message',function(e){
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/queue\/([\w-]+)$/);
       if (m && req.method === "DELETE") {
         const j = runner.get(m[1]);
-        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        if (!j || !canUseJob(caller, j)) return send(res, 404, { error: "Unknown job" });
         return send(res, 200, runner.unqueue(m[1], m[2]));
       }
       m = url.pathname.match(/^\/jobs\/([\w-]+)$/);
@@ -1563,7 +1599,7 @@ window.addEventListener('message',function(e){
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/inspect$/);
       if (m && req.method === "POST") {
         const j = runner.get(m[1]);
-        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        if (!j || !canUseJob(caller, j)) return send(res, 404, { error: "Unknown job" });
         const b = await readJson(req).catch(() => ({}));
         const el = await wpAdmin.inspectAt(j.id, Number(b.x) || 0, Number(b.y) || 0).catch(() => null);
         return send(res, 200, { element: el });
@@ -1571,7 +1607,7 @@ window.addEventListener('message',function(e){
       m = url.pathname.match(/^\/jobs\/([\w-]+)\/browser\/ticket$/);
       if (m && req.method === "POST") {
         const j = runner.get(m[1]);
-        if (!j || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        if (!j || !canUseJob(caller, j)) return send(res, 404, { error: "Unknown job" });
         const b = await readJson(req).catch(() => ({}));
         if (typeof b.width === "number" && typeof b.height === "number") wpAdmin.setPreferredView(j.id, b.width, b.height);
         // Taking over = acting in wp-admin as the site's Livecrafts administrator: the same people who get the tools.
@@ -1585,7 +1621,7 @@ window.addEventListener('message',function(e){
         const j = runner.get(m[1]);
         const s = j ? anySite.get(j.siteId) : undefined;
         if (isWeb(s)) return send(res, 400, { error: "This is an HTML website: it has no wp-admin." });
-        if (!j || !s || !canUseSite(caller, j.siteId)) return send(res, 404, { error: "Unknown job" });
+        if (!j || !s || !canUseJob(caller, j)) return send(res, 404, { error: "Unknown job" });
         if (caller.via === "widget" && caller.user.deploy !== true) return send(res, 403, { error: "Only people who can deploy changes may use the assistant's browser." });
         if (browserState() === false) return send(res, 503, { error: "This server has no browser (Chrome or Edge), so the assistant cannot work in wp-admin here." });
         const b = await readJson(req).catch(() => ({}));

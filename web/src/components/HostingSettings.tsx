@@ -5,8 +5,8 @@ import type { HostingerHealth, Site, SteelHealth } from "../types";
 import { SiteGlyph } from "./shell/Shell";
 import { Badge, Skeleton, Switch, confirmAction, toast } from "./ui";
 
-type KeySource = "env" | "saved" | "none";
-type Tone = "default" | "success" | "warning" | "danger";
+export type KeySource = "env" | "saved" | "none";
+export type Tone = "default" | "success" | "warning" | "danger";
 const message = (e: unknown) => (e as Error).message;
 const host = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 
@@ -25,7 +25,7 @@ export function BrowserHostingSection({ sites, onSites }: { sites: Site[]; onSit
 }
 
 /* ------------------------------------------------------------------ shared parts */
-function ServiceCard({ icon, title, text, tone, state, children }: { icon: ReactNode; title: string; text: string; tone: Tone; state: string | null; children: ReactNode }) {
+export function ServiceCard({ icon, title, text, tone, state, children }: { icon: ReactNode; title: string; text: string; tone: Tone; state: string | null; children: ReactNode }) {
   const id = useId();
   return (
     <section className="st-sec svc" aria-labelledby={id}>
@@ -48,7 +48,7 @@ function SecretInput({ value, onChange, placeholder, id, focus }: { value: strin
 }
 
 /** One saved key: a "saved" line with Replace and Remove, or the box to paste one. */
-function SecretField({ label, what, source, placeholder, hint, busy, saveLabel, busyLabel, onSave, onRemove, extra }: {
+export function SecretField({ label, what, source, placeholder, hint, busy, saveLabel, busyLabel, onSave, onRemove, extra }: {
   label: string; what: string; source: KeySource; placeholder: string; hint?: ReactNode; busy: string; saveLabel: string; busyLabel: string;
   onSave: (v: string) => Promise<boolean>; onRemove: () => void; extra?: ReactNode;
 }) {

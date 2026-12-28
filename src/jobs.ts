@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
 import { friendlyAiError } from "./aiErrors.js";
 import { bridgeFor, WebBridge } from "./webBridge.js";
 import { findSite } from "./webSites.js";
@@ -201,7 +202,8 @@ export class JobRunner {
       actorToken: opts.actor?.token, actor: opts.actor ? { name: opts.actor.name, login: opts.actor.login } : undefined,
       accountId: opts.account?.id, accountName: opts.account?.name, projectId: opts.projectId || undefined, wpAdmin: opts.wpAdmin || undefined,
       origin: opts.origin, title: opts.origin?.title, ...(opts.pipeline ? { pipeline: opts.pipeline } : {}),
-      ...(opts.scope === "workspace" && !siteId ? { scope: "workspace" as const } : {}), ...(opts.parentJobId ? { parentJobId: opts.parentJobId } : {}) };
+      ...(opts.scope === "workspace" && !siteId ? { scope: "workspace" as const } : {}), ...(opts.parentJobId ? { parentJobId: opts.parentJobId } : {}),
+      workspaceId: siteId ? wsContext.siteWorkspace(siteId) : wsContext.current() ?? DEFAULT_WORKSPACE };
     job.title = this.deriveTitle(job);
     const blocker = opts.after ? this.jobs.get(opts.after) : opts.waitIfBusy && siteId ? this.busyOn(siteId) : undefined;
     const waits = !!blocker && blocker.siteId === siteId && (blocker.status === "running" || blocker.status === "queued");
@@ -1020,7 +1022,10 @@ export class JobRunner {
   private kick(jobId: string) {
     if (this.active.has(jobId)) { this.again.add(jobId); return; }
     this.active.add(jobId);
-    setImmediate(() => {
+    // A chat runs in its own workspace (workspaces.ts): its keys, its sandboxes, its usage rows.
+    const kicked = this.jobs.get(jobId);
+    const ws = kicked?.siteId ? wsContext.siteWorkspace(kicked.siteId) : kicked?.workspaceId ?? DEFAULT_WORKSPACE;
+    setImmediate(() => wsContext.run(ws, () => {
       this.run(jobId)
         .catch(() => { /* handled inside run */ })
         .finally(() => {
@@ -1036,7 +1041,7 @@ export class JobRunner {
             try { this.continue(jobId, next.prompt, next.context, next.fileIds, next.opts); } catch { /* ignore */ }
           }
         });
-    });
+    }));
   }
 
   /** The central agent's tools, instructions and the model it runs on (see `central`). */

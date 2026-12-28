@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
+import { wsContext } from "./workspaceContext.js";
 
 /**
  * Integration secrets (DEV storage): data/secrets.json, never committed (data/ is git-ignored).
@@ -216,6 +217,20 @@ export const secrets = {
   shellSandboxSettings(): ShellSandboxSettings {
     const saved = read().shellSandbox ?? {};
     const kind = process.env.LC_RAILWAY_TOKEN_KIND;
+    // Another workspace: its own Railway account and Claude subscription; the backend's address, router and agent stay shared.
+    if (wsContext.isolated()) {
+      const c = wsContext.credentials();
+      return {
+        railwayToken: c.railwayToken, railwayTokenKind: c.railwayTokenKind, railwayEnvironmentId: c.railwayEnvironmentId,
+        publicUrl: process.env.LC_PUBLIC_URL || saved.publicUrl,
+        siteRouterUrl: process.env.LC_SITE_ROUTER_URL || saved.siteRouterUrl,
+        siteRouterSecret: process.env.LC_SITE_ROUTER_SECRET || saved.siteRouterSecret,
+        sandboxAgent: (process.env.LC_SANDBOX_AGENT as ShellSandboxSettings["sandboxAgent"]) || saved.sandboxAgent,
+        claudeOauthToken: c.claudeOauthToken,
+        claudeModel: process.env.LC_CLAUDE_MODEL || saved.claudeModel,
+        sandboxPool: 0, // warm boxes are paid by the backend's Railway account: not for other workspaces
+      };
+    }
     return {
       railwayToken: process.env.LC_RAILWAY_TOKEN || saved.railwayToken,
       railwayTokenKind: kind === "project" || kind === "account" ? kind : saved.railwayTokenKind,
@@ -265,10 +280,17 @@ export const secrets = {
     write(s);
   },
 
-  providerKey(p: ProviderId): string { return process.env[PROVIDER_ENV[p]] || read().providers?.[p]?.apiKey || ""; },
-  providerSource(p: ProviderId): "env" | "saved" | "none" { return process.env[PROVIDER_ENV[p]] ? "env" : read().providers?.[p]?.apiKey ? "saved" : "none"; },
+  /** In another workspace only its own keys count (workspaces.ts): never the backend's environment or secrets.json. */
+  providerKey(p: ProviderId): string {
+    if (wsContext.isolated()) return wsContext.credentials().providers?.[p] || "";
+    return process.env[PROVIDER_ENV[p]] || read().providers?.[p]?.apiKey || "";
+  },
+  providerSource(p: ProviderId): "env" | "saved" | "workspace" | "none" {
+    if (wsContext.isolated()) return wsContext.credentials().providers?.[p] ? "workspace" : "none";
+    return process.env[PROVIDER_ENV[p]] ? "env" : read().providers?.[p]?.apiKey ? "saved" : "none";
+  },
   /** Only the custom (any OpenAI-compatible) provider needs an address. */
-  providerBaseUrl(p: ProviderId): string { return (p === "custom" ? process.env.LC_CUSTOM_BASE_URL : "") || read().providers?.[p]?.baseUrl || ""; },
+  providerBaseUrl(p: ProviderId): string { if (wsContext.isolated()) return ""; return (p === "custom" ? process.env.LC_CUSTOM_BASE_URL : "") || read().providers?.[p]?.baseUrl || ""; },
   /**
    * Model names the person added by hand for this provider. The built-in examples are only a starting point: a key
    * works with whatever its provider offers, including models that did not exist when this was written.

@@ -6,6 +6,7 @@ import ChatsPage from "./ChatsPage";
 import LibraryPage from "./LibraryPage";
 import ComponentsPage from "./ComponentsPage";
 import UsagePage from "./UsagePage";
+import WorkspacePage from "./WorkspacePage";
 import AdminPage from "./AdminPage";
 import TasksPage from "./TasksPage";
 import AutopilotPage from "./AutopilotPage";
@@ -33,6 +34,7 @@ import "./look.css";
 import "./websites.css";
 import "./central.css";
 import "./automation/flow.css";
+import "./workspaces.css";
 
 // The saved light/dark choice, before the first paint.
 applyTheme();
@@ -54,6 +56,7 @@ function page(route: Route): ReactNode {
     case "tasks": return <TasksPage />;
     case "admin": return <AdminPage />;
     case "usage": return <UsagePage />;
+    case "workspace": return <WorkspacePage />;
     case "library": return <LibraryPage />;
     default: return (
       <AppShell active="dashboard">

@@ -131,6 +131,8 @@ export interface Job {
    * site; it reads (websites, sessions, Automation, tickets) and hands work to site sessions it starts (`parentJobId` on them).
    */
   scope?: "workspace";
+  /** The tenant workspace this chat belongs to (workspaces.ts); absent = its website's, or the default. */
+  workspaceId?: string;
   /** The central agent session that started this site session for the person. */
   parentJobId?: string;
   /** Queued behind another session busy on the same site; starts when that one settles (one writer per site). */

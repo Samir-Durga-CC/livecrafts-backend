@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { secrets } from "./secrets.js";
 import type { Account } from "./accounts.js";
 import type { Site } from "./types.js";
+import { wsContext } from "./workspaceContext.js";
 
 /**
  * Who is calling the backend.
@@ -15,8 +16,8 @@ import type { Site } from "./types.js";
  */
 export interface WidgetUser { id: number; login: string; name: string; edit: boolean; deploy: boolean }
 export type Caller =
-  | { via: "admin" }
-  | { via: "account"; account: Account }
+  | { via: "admin"; workspaceId?: string }
+  | { via: "account"; account: Account; workspaceId?: string }
   | { via: "widget"; site: Site; user: WidgetUser; token: string };
 
 const b64url = (s: string) => Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64");
@@ -40,6 +41,8 @@ export function verifyWidgetToken(token: string, sites: Site[], now = Date.now()
 
 /** A widget caller may only touch its own site. */
 export function canUseSite(caller: Caller, siteId: string) {
+  // A website of another workspace does not exist for this caller (workspaces.ts).
+  if (caller.via !== "widget" && caller.workspaceId && wsContext.siteWorkspace(siteId) !== caller.workspaceId) return false;
   if (caller.via === "admin") return true;
   if (caller.via === "account") return caller.account.role !== "client" || (caller.account.siteIds ?? []).includes(siteId);
   return caller.site.id === siteId;
@@ -51,3 +54,17 @@ export const isStaff = (c: Caller) => c.via === "admin" || (c.via === "account" 
 export const isOwner = (c: Caller) => c.via === "admin" || (c.via === "account" && c.account.role === "owner");
 /** For the history and the logs: who did it. */
 export const callerName = (c: Caller) => c.via === "account" ? c.account.email : c.via === "widget" ? `widget:${c.user.login}` : "root";
+
+/** A chat: its website's rule, and a chat over every website (no site) belongs to the workspace it was started in. */
+export function canUseJob(caller: Caller, job: { siteId: string; workspaceId?: string }) {
+  if (job.siteId) return canUseSite(caller, job.siteId);
+  if (caller.via === "widget") return false;
+  return !caller.workspaceId || (job.workspaceId ?? "ws_default") === caller.workspaceId;
+}
+
+/** A board task or routine: visible through any of its websites, else through the workspace it was made in. */
+export function canSeeWork(caller: Caller, work: { workspaceId?: string }, siteIds: string[]) {
+  if (siteIds.length) return siteIds.some((id) => canUseSite(caller, id));
+  if (caller.via === "widget") return false;
+  return !caller.workspaceId || (work.workspaceId ?? "ws_default") === caller.workspaceId;
+}

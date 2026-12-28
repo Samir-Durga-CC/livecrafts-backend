@@ -14,6 +14,7 @@
  * Wired by server.ts as JobRunner.central: the runner asks for the tools and instructions at the start of every run of a
  * central session (Job.scope "workspace").
  */
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
 import { tool } from "ai";
 import { z } from "zod";
 import { autopilot, routineKindsOf, type Routine, type RoutineKind } from "./autopilot.js";
@@ -87,7 +88,8 @@ export function centralKit(deps: CentralDeps) {
   const checks = new Map<string, Promise<Connection>>();
   const checkedAt = new Map<string, number>();
 
-  const allSites = () => everySite(deps.sites);
+  // Only the websites of the workspace this DORA chat runs in (workspaces.ts).
+  const allSites = () => { const ws = wsContext.current() ?? DEFAULT_WORKSPACE; return everySite(deps.sites).filter((s) => wsContext.siteWorkspace(s.id) === ws); };
   const siteName = (id: string) => allSites().find((s) => s.id === id)?.name ?? id;
 
   const defaultCheck = async (site: Site): Promise<Connection> => {

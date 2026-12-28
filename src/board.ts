@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
 import path from "node:path";
 import { accounts, overLimit } from "./accounts.js";
 import { config } from "./config.js";
@@ -119,6 +120,8 @@ export interface BoardTask {
   preflight?: PreflightResult;
   /** An Automation run of fixed steps (src/pipeline.ts): each site's session runs these in code, the AI only for fixes. */
   pipeline?: Job["pipeline"];
+  /** The tenant workspace it was made in (workspaces.ts), for a task with no website yet. */
+  workspaceId?: string;
   createdAt: string; updatedAt: string;
 }
 
@@ -223,7 +226,7 @@ export class Board {
       approvalMode: MODES.includes(b.approvalMode as ApprovalMode) ? (b.approvalMode as ApprovalMode) : "request",
       model: typeof b.model === "string" && b.model.trim() ? b.model.trim() : undefined,
       runs: this.siteIdsOf(b.siteIds).map((siteId) => ({ siteId, state: "todo" as RunState, attempts: 0 })),
-      jira, createdBy: who, createdAt: now, updatedAt: now,
+      jira, createdBy: who, createdAt: now, updatedAt: now, workspaceId: wsContext.current() ?? DEFAULT_WORKSPACE,
     };
     this.store.put(t);
     log("info", "board task created", { task: t.key, sites: t.runs.length, jira: jira?.key, by: who.name });

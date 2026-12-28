@@ -2,7 +2,8 @@ import { ProjectDialog } from "../ProjectDialog";
 import { HistorySearch } from "../HistorySearch";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
-import { api, setToken } from "../../api";
+import { api, getWorkspace, setToken, switchWorkspace, type WorkspaceList } from "../../api";
+import { NameModal } from "../NameModal";
 import { Icon, Lu } from "../../icons";
 import { markRead, registerServiceWorker } from "../../notify";
 import { navigate, catchLinks, runHref, type Route, type RouteKey } from "../../router";
@@ -24,7 +25,7 @@ import { Mark, Wordmark } from "./DoraMark";
 
 const LABEL: Record<RouteKey, string> = {
   dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", run: "Automation run", support: "Support", tasks: "Tasks",
-  admin: "Admin", usage: "Usage", library: "Library",
+  admin: "Admin", usage: "Usage", library: "Library", workspace: "Workspace",
 };
 
 const busy = (j: JobSummary) => j.status === "running" || j.status === "queued";
@@ -260,38 +261,70 @@ function Sidebar({ route }: { route: Route }) {
 }
 
 /**
- * The workspace this account works in, and its sites. One workspace for now; the switcher grows here when
- * workspaces arrive on the backend.
+ * The workspace the app shows (backend: src/workspaces.ts) and its websites: switch workspace, make a new one, open
+ * its settings (/workspace). Switching reloads the page, since everything on screen belongs to one workspace.
  */
 function Workspace() {
   const shell = useShell();
   const n = shell.allSites.length;
+  const [list, setList] = useState<WorkspaceList | null>(null);
+  const [creating, setCreating] = useState(false);
+  useEffect(() => {
+    if (!shell.me || shell.client) return;
+    api.workspaces().then((l) => {
+      setList(l);
+      // Keep the address of the workspace shown, so every request names it (a removed one falls back on the server).
+      if (getWorkspace() !== l.current) localStorage.setItem("lc_workspace", l.current);
+    }).catch(() => {});
+  }, [shell.me, shell.client]);
+  const current = list?.workspaces.find((w) => w.id === list.current);
   return (
-    <Menu>
-      <MenuTrigger className="sb-ws" aria-label="Workspace and sites">
-        <span className="sb-ws-ico" aria-hidden="true">{(shell.me?.account?.name ?? "L").slice(0, 1).toUpperCase()}</span>
-        <span className="sb-ws-meta">
-          <strong>Workspace</strong>
-          <small className="num">{shell.loaded ? `${n} website${n === 1 ? "" : "s"}` : "Loading"}</small>
-        </span>
-        <Icon.ChevronDown size={14} />
-      </MenuTrigger>
-      <MenuContent side="bottom" align="start" sideOffset={6} className="sb-ws-menu">
-        <MenuGroup>
-          <MenuGroupLabel>Websites</MenuGroupLabel>
-          {shell.allSites.slice(0, 8).map((s) => (
-            <MenuItem key={s.id} onSelect={() => shell.openChat({ siteId: s.id })}><Icon.Globe size={15} /><span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</small></span></MenuItem>
-          ))}
-          {n > 8 && <MenuItem onSelect={() => navigate("/")}><Icon.Grid size={15} />All {n} websites</MenuItem>}
-        </MenuGroup>
-        {!shell.client && <>
-          <MenuSeparator />
-          <MenuItem onSelect={() => shell.openDialog("site")}><Icon.Plus size={15} />Connect a WordPress site</MenuItem>
-          <MenuItem onSelect={() => shell.openChat({})}><Icon.Sparkle size={15} />Build a new site</MenuItem>
-          <MenuItem onSelect={() => shell.openDialog("sites")}><Icon.Settings size={15} />Manage sites</MenuItem>
-        </>}
-      </MenuContent>
-    </Menu>
+    <>
+      <Menu>
+        <MenuTrigger className="sb-ws" aria-label="Workspace and sites">
+          <span className="sb-ws-ico" aria-hidden="true">{(current?.name ?? shell.me?.account?.name ?? "L").slice(0, 1).toUpperCase()}</span>
+          <span className="sb-ws-meta">
+            <strong>{current?.name ?? "Workspace"}</strong>
+            <small className="num">{shell.loaded ? `${n} website${n === 1 ? "" : "s"}` : "Loading"}</small>
+          </span>
+          <Icon.ChevronDown size={14} />
+        </MenuTrigger>
+        <MenuContent side="bottom" align="start" sideOffset={6} className="sb-ws-menu">
+          {list && list.workspaces.length > 0 && <>
+            <MenuGroup>
+              <MenuGroupLabel>Workspaces</MenuGroupLabel>
+              {list.workspaces.map((w) => (
+                <MenuItem key={w.id} onSelect={() => { if (w.id !== list.current) switchWorkspace(w.id); }}>
+                  <span className="sb-ws-dot" aria-hidden="true">{w.name.slice(0, 1).toUpperCase()}</span>
+                  <span className="grow"><b>{w.name}</b><small className="num">{w.sites} website{w.sites === 1 ? "" : "s"} · {w.role === "admin" ? "admin" : "member"}</small></span>
+                  {w.id === list.current && <Icon.Check size={15} aria-label="Current workspace" />}
+                </MenuItem>
+              ))}
+              <MenuItem onSelect={() => navigate("/workspace")}><Icon.Settings size={15} />Workspace settings</MenuItem>
+              {list.canCreate && <MenuItem onSelect={() => setCreating(true)}><Icon.Plus size={15} />New workspace</MenuItem>}
+            </MenuGroup>
+            <MenuSeparator />
+          </>}
+          <MenuGroup>
+            <MenuGroupLabel>Websites</MenuGroupLabel>
+            {shell.allSites.slice(0, 8).map((s) => (
+              <MenuItem key={s.id} onSelect={() => shell.openChat({ siteId: s.id })}><Icon.Globe size={15} /><span className="grow"><b>{s.name}</b><small className="mono">{s.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}</small></span></MenuItem>
+            ))}
+            {n > 8 && <MenuItem onSelect={() => navigate("/")}><Icon.Grid size={15} />All {n} websites</MenuItem>}
+          </MenuGroup>
+          {!shell.client && <>
+            <MenuSeparator />
+            <MenuItem onSelect={() => shell.openDialog("site")}><Icon.Plus size={15} />Connect a WordPress site</MenuItem>
+            <MenuItem onSelect={() => shell.openChat({})}><Icon.Sparkle size={15} />Build a new site</MenuItem>
+            <MenuItem onSelect={() => shell.openDialog("sites")}><Icon.Settings size={15} />Manage sites</MenuItem>
+          </>}
+        </MenuContent>
+      </Menu>
+      {creating && <NameModal title="New workspace" label="Workspace name" saveLabel="Create workspace"
+        description="A workspace has its own websites, members and credentials, so its own credits. You become its admin."
+        onClose={() => setCreating(false)}
+        onSave={async (name) => { const w = await api.createWorkspace(name); switchWorkspace(w.id); }} />}
+    </>
   );
 }
 

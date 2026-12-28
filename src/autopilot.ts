@@ -15,6 +15,7 @@
  * A run that fails is a failure record (what, where, what was tried) shown on Automation, where the person chooses
  * Ask DORA or Re-run. Nothing goes to Support by itself: a person hands it over.
  */
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
 import fs from "node:fs";
 import path from "node:path";
 import { board, statusOf, type BoardTask } from "./board.js";
@@ -30,6 +31,8 @@ export type RoutineKind = "health-fix" | "plugin-updates" | "speed" | "vuln-scan
 
 export interface Routine {
   id: string;
+  /** The tenant workspace it was made in (workspaces.ts): its runs use that workspace's keys. */
+  workspaceId?: string;
   name: string;
   /** Primary task kind (kept for backward compatibility; equals kinds[0]). */
   kind: RoutineKind;
@@ -253,7 +256,7 @@ export class Autopilot {
   create(b: unknown): Routine {
     const c = this.clean(b ?? {});
     const now = iso();
-    return this.store.put({ id: newId("rtn"), ...c, nextRunAt: nextRun(c).toISOString(), createdAt: now, updatedAt: now });
+    return this.store.put({ id: newId("rtn"), ...c, workspaceId: wsContext.current() ?? DEFAULT_WORKSPACE, nextRunAt: nextRun(c).toISOString(), createdAt: now, updatedAt: now });
   }
   update(id: string, b: unknown): Routine {
     const r = this.get(id);
@@ -268,7 +271,13 @@ export class Autopilot {
    * agent and the browser (in the background; the task shows "checking"). All there: the sites are queued. Something
    * missing: every site is marked skipped with the reason, and no session starts.
    */
+  /** A routine's run (and its preflight, which reads keys) happens in the routine's own workspace. */
   run(id: string, who = { id: "_root", name: "Autopilot" }): BoardTask {
+    const r = this.get(id);
+    const ws = r?.workspaceId ?? (r?.siteIds[0] ? wsContext.siteWorkspace(r.siteIds[0]) : DEFAULT_WORKSPACE);
+    return wsContext.run(ws, () => this.runHere(id, who));
+  }
+  private runHere(id: string, who = { id: "_root", name: "Autopilot" }): BoardTask {
     const r = this.get(id);
     if (!r) throw new AutopilotError(404, "No such routine.");
     const kinds = routineKindsOf(r);

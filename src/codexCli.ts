@@ -1,3 +1,6 @@
+import { writeFileSync } from "node:fs";
+import { wsContext } from "./workspaceContext.js";
+import { workspaceCliDir } from "./workspaceCli.js";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import os from "node:os";
@@ -88,7 +91,7 @@ export function codexPrompt(job: Pick<CliJob, "system" | "stdin">): string {
 function runLocalCodex(bin: string, job: CliJob, o: RunOpts, onEvent?: (ev: any) => void): Promise<Run> {
   return new Promise((resolve, reject) => {
     let stdout = "", stderr = "", lineBuf = "", settled = false;
-    const child = spawn(bin, codexArgs(job.model), { cwd: os.tmpdir(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(bin, codexArgs(job.model), { cwd: os.tmpdir(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: codexEnv() });
     const done = (fn: () => void) => {
       if (settled) return;
       settled = true;
@@ -168,7 +171,25 @@ function parseCodexStdout(stdout: string, stderr: string, code: number | null) {
 
 let cachedStatus: { at: number; s: CliStatus } | null = null;
 
+/**
+ * In another workspace (workspaces.ts) Codex runs with that workspace's ChatGPT sign-in (its auth.json in a CODEX_HOME
+ * of its own), never this machine's.
+ */
+function codexEnv(): NodeJS.ProcessEnv | undefined {
+  if (!wsContext.isolated()) return undefined;
+  const auth = wsContext.credentials().codexAuthJson;
+  if (!auth) throw new Error("This workspace has no Codex subscription. An admin can add one in Settings › Workspace (the contents of ~/.codex/auth.json).");
+  const home = workspaceCliDir("codex");
+  writeFileSync(path.join(home, "auth.json"), auth, { mode: 0o600 });
+  const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home };
+  delete env.OPENAI_API_KEY;
+  return env;
+}
+
 export async function codexCliStatus(force = false): Promise<CliStatus> {
+  if (wsContext.isolated()) {
+    return wsContext.credentials().codexAuthJson ? { installed: true, loggedIn: true, ready: true, models: [] } : { installed: true, loggedIn: false, ready: false, error: "This workspace has no Codex subscription.", fix: "Settings › Workspace › Codex subscription (paste ~/.codex/auth.json)." };
+  }
   const remote = connector.codexStatus();
   if (remote) return remote;
   if (!force && cachedStatus && Date.now() - cachedStatus.at < 15_000) return cachedStatus.s;
@@ -206,7 +227,7 @@ export function codexCliModel(modelId: string, settings: { bin?: string; timeout
   const timeoutMs = settings.timeoutMs ?? 240_000;
   const maxTool = settings.maxToolResultChars ?? 30_000;
   const exec = (job: CliJob, o: RunOpts, onEvent?: (ev: any) => void) =>
-    !settings.bin && connector.connected() ? connector.run(job, o, onEvent) : runLocalCodex(bin, job, o, onEvent);
+    !settings.bin && connector.connected() && !wsContext.isolated() ? connector.run(job, o, onEvent) : runLocalCodex(bin, job, o, onEvent);
 
   const prepare = (o: LanguageModelV4CallOptions) => {
     const r = render(o, maxTool);

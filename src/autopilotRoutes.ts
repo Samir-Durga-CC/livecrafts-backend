@@ -1,6 +1,6 @@
 import type { RouteContext } from "./adminRoutes.js";
 import { jiraOwner } from "./adminRoutes.js";
-import { isStaff } from "./auth.js";
+import { canSeeWork, isStaff } from "./auth.js";
 import { autopilot, AutopilotError, buildDigest, buildRoutineReport, KINDS, needsYou } from "./autopilot.js";
 import { board, type BoardTask } from "./board.js";
 import { buildRunView, type RunSite } from "./runView.js";
@@ -66,8 +66,8 @@ export async function handleAutopilotRoutes(c: RouteContext): Promise<boolean> {
   const m = /^\/autopilot\/routines\/([A-Za-z0-9_-]+)(\/run)?$/.exec(url.pathname);
   try {
     if (route === "GET /autopilot") {
-      const tasks = board.list().filter((t) => t.labels.includes("autopilot"));
-      return send(res, 200, { routines: autopilot.list(), kinds: KINDS, ...needsYou(tasks), digest: buildDigest(tasks, siteName), recent: tasks.slice(-60).reverse() }), true;
+      const tasks = board.list().filter((t) => t.labels.includes("autopilot") && canSeeWork(caller, t, t.runs.map((r) => r.siteId)));
+      return send(res, 200, { routines: autopilot.list().filter((r) => canSeeWork(caller, r, r.siteIds)), kinds: KINDS, ...needsYou(tasks), digest: buildDigest(tasks, siteName), recent: tasks.slice(-60).reverse() }), true;
     }
     if (req.method === "GET" && /^\/autopilot\/runs\/[\w-]+$/.test(url.pathname)) {
       const t = board.get(url.pathname.split("/").pop()!);
