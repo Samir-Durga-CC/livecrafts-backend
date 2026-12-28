@@ -1,3 +1,4 @@
+import { suggestHero } from "./heroMotion.js";
 /**
  * A page plan: the only thing the model writes for a new page. A small JSON object (sections + slot values + motion
  * preset ids), validated here against the catalog and against design rules that keep pages calm (density, rhythm,
@@ -53,6 +54,10 @@ export function validatePlan(input: unknown, opts: { motionLevel?: MotionLevel }
     else if (!def.motions.includes(m)) errors.push({ at, rule: "motion", message: `${s.type} does not support "${m}" (${def.motions.join(", ")}).`, severity: "error" });
     else if (m !== "none") {
       moments++;
+      if (s.type === "hero" && preset.on === "media" && !s.slots.media) {
+        const fallback = suggestHero(String(s.slots.title ?? ""), false, level);
+        errors.push({ at, rule: "motion-target", message: `"${m}" needs hero media. Supply slots.media or use ${fallback.variant} with ${fallback.motion}.`, severity: "error" });
+      }
       if (preset.level === "expressive") expressive++;
       if (level === "off") errors.push({ at, rule: "motion-level", message: "Motion is off for this site.", severity: "error" });
       else if (LEVELS.indexOf(preset.level) > LEVELS.indexOf(level)) errors.push({ at, rule: "motion-level", message: `"${m}" is ${preset.level}; this site allows up to ${level}.`, severity: "error" });

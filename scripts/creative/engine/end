@@ -1,0 +1,8 @@
+for frame in range(1,s.frame_end+1):
+ t=(frame-1)/(s.frame_end-1);animate(t*t*(3-2*t))
+s.frame_set(1)
+if stage!='preview':b.ops.wm.save_as_mainfile(filepath=str(out/'scene'/(k+'.blend')),compress=True)
+else:s.render.resolution_percentage=60;s.cycles.samples=3
+for frame in ([1,25,49] if stage=='preview' else range(1,s.frame_end+1)):
+ f=out/('evidence' if stage=='preview' else 'work')/f'{k}{frame:03}.png'
+ s.frame_set(frame);s.render.filepath=str(f);b.ops.render.render(write_still=True)

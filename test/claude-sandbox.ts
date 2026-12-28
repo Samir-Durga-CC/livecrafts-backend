@@ -82,6 +82,18 @@ console.log("\n2) sign-in: subscription for testing, API key through the relay o
   ok("browser = Playwright MCP on Steel through the relay; Livecraft tools through the gate");
   assert.match(claudeCodeSystem("TOOLS: `livecraft_<name>` (for example livecraft_make_change). todowrite"), /mcp__livecraft__make_change[\s\S]*TodoWrite[\s\S]*mcp__steel__browser_/);
   ok("the prompt names the tools the way Claude Code sees them");
+  {
+    // The design skills: every agent in a box is told the Livecraft tool that loads them, under its own name.
+    const { WP_SANDBOX_NOTE, NO_WEBSITE_YET_NOTE } = await import("../src/wpbox/sandboxSite.js");
+    for (const note of [WP_SANDBOX_NOTE, NO_WEBSITE_YET_NOTE]) {
+      assert.match(note, /livecraft_load_skill\(\{"name": \["frontend-design", "anti-slop"\]\}\)/);
+      const cc = claudeCodeSystem(note);
+      assert.match(cc, /mcp__livecraft__load_skill\(\{"name": \["frontend-design", "anti-slop"\]\}\)/);
+      assert.match(cc, /mcp__steel__browser_navigate/);
+      assert.doesNotMatch(cc, /(?<![_\w])(livecraft_[a-z<*]|steel_browser_)/, "no tool left under another program's name");
+    }
+  }
+  ok("the design skills (frontend-design, anti-slop) are loaded with the Livecraft tool, named for each program");
 }
 
 console.log("\n3) Claude Code's events become the chat's steps");

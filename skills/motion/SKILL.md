@@ -4,6 +4,7 @@ description: "Use when adding scroll animation or motion to a page or a new site
 ---
 
 # Motion that feels designed
+For premium sites or visual references, load `motion-director` before selecting presets.
 
 Livecrafts motion (plugin 1.5+, `set_motion`) animates by CSS class. It works in block markup (`className`), Elementor ("CSS Classes"), Divi and theme templates. About 4 KB; transform and opacity only; visitors who ask for reduced motion see everything in place; nothing is hidden if JavaScript fails.
 

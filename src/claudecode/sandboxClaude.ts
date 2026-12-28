@@ -63,8 +63,10 @@ export function claudeMcpConfig(o: { publicUrl: string; siteId: string; jobId: s
 /** The chat's system prompt, said the way Claude Code names its tools, plus what its machine and browser are. */
 export function claudeCodeSystem(sys: string): string {
   return sys
-    .replace(/`livecraft_<name>` \(for example livecraft_make_change\)/g, "`mcp__livecraft__<name>` (for example mcp__livecraft__make_change)")
-    .replace(/livecraft_update_plan/g, "mcp__livecraft__update_plan")
+    // Every Livecraft and browser tool under the name Claude Code gives it (livecraft_load_skill -> mcp__livecraft__load_skill):
+    // a name it does not recognise sends it to a built-in tool of its own instead (its Skill command for load_skill).
+    .replace(/\blivecraft_(<name>|\*|[a-z][a-z0-9_]*)/g, "mcp__livecraft__$1")
+    .replace(/\bsteel_browser_(\*|[a-z][a-z0-9_]*)/g, "mcp__steel__browser_$1")
     .replace(/todowrite/g, "TodoWrite")
     + "\n\nYOUR MACHINE: you are Claude Code on a Linux machine of your own (folder /work; PHP, WP-CLI, ImageMagick, ffmpeg, node, git; internet), the same machine the website's WordPress runs on. "
     + "Use your own tools there: Bash, Read/Edit/Write, WebFetch, and the Task tool for independent pieces of work (subagents run in parallel). "
