@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { CliJob, CliStatus, Run, RunOpts } from "./claudeCli.js";
 import { secrets } from "./secrets.js";
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
 
 /**
  * "Your computer": the person's own machine answers for the Claude CLI provider.
@@ -84,8 +85,8 @@ function cleanHello(h: any): ConnectorHello {
   };
 }
 
-class Connector {
-  private wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+/** One computer connected for one workspace. */
+class Link {
   private ws: WebSocket | null = null;
   private hello: ConnectorHello | null = null;
   private since = 0;
@@ -93,54 +94,33 @@ class Connector {
   private browserPending = new Map<string, { res: (r: any) => void; rej: (e: Error) => void; timer: NodeJS.Timeout }>();
   private ping: NodeJS.Timeout | null = null;
 
-  /** Called by the server for an upgrade to /connector. */
-  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws));
-  }
-
-  private accept(ws: WebSocket) {
+  attach(ws: WebSocket, hello: unknown) {
     const say = (o: Record<string, unknown>) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o)); };
-    const late = setTimeout(() => ws.close(4001, "no sign-in"), 10_000);
-    ws.once("message", (raw) => {
-      clearTimeout(late);
-      let m: any;
-      try { m = JSON.parse(String(raw)); } catch { return ws.close(4002, "bad message"); }
-      if (m?.type !== "hello" || !this.tokenMatches(String(m.token ?? ""))) {
-        say({ type: "rejected", reason: "This connector token is not valid any more. Make a new one in Livecrafts: Integrations → AI models → Your computer." });
-        return ws.close(4003, "wrong token");
+    if (this.ws && this.ws !== ws) this.ws.close(4000, "Replaced by a newer connection.");
+    this.ws = ws;
+    this.hello = cleanHello(hello);
+    this.since = Date.now();
+    say({ type: "welcome" });
+    console.log(`Connector: ${this.hello.machine} connected for ${this.workspaceId} (Claude CLI ${this.hello.agents.claude?.version ?? "not found"}).`);
+    // Proxies drop a connection that says nothing for a minute or two.
+    if (this.ping) clearInterval(this.ping);
+    this.ping = setInterval(() => { if (this.ws?.readyState === WebSocket.OPEN) this.ws.ping(); }, 25_000);
+    ws.on("message", (data) => this.onMessage(data));
+    ws.on("close", () => {
+      if (this.ws !== ws) return;
+      console.log(`Connector: ${this.hello?.machine ?? "computer"} disconnected from ${this.workspaceId}.`);
+      this.ws = null; this.hello = null;
+      if (this.ping) { clearInterval(this.ping); this.ping = null; }
+      for (const [id, p] of this.pending) this.settle(id, p, () => p.reject(new Error("Your computer disconnected from Livecrafts in the middle of this step. Start the connector again and retry.")));
+      for (const [bid, bp] of this.browserPending) {
+        this.browserPending.delete(bid);
+        clearTimeout(bp.timer);
+        bp.rej(new Error("Your computer disconnected during the browser action."));
       }
-      if (this.ws && this.ws !== ws) this.ws.close(4000, "Replaced by a newer connection.");
-      this.ws = ws;
-      this.hello = cleanHello(m.hello);
-      this.since = Date.now();
-      say({ type: "welcome" });
-      console.log(`Connector: ${this.hello.machine} connected (Claude CLI ${this.hello.agents.claude?.version ?? "not found"}).`);
-      // Proxies drop a connection that says nothing for a minute or two.
-      if (this.ping) clearInterval(this.ping);
-      this.ping = setInterval(() => { if (this.ws?.readyState === WebSocket.OPEN) this.ws.ping(); }, 25_000);
-      ws.on("message", (data) => this.onMessage(data));
-      ws.on("close", () => {
-        if (this.ws !== ws) return;
-        console.log(`Connector: ${this.hello?.machine ?? "computer"} disconnected.`);
-        this.ws = null; this.hello = null;
-        if (this.ping) { clearInterval(this.ping); this.ping = null; }
-        for (const [id, p] of this.pending) this.settle(id, p, () => p.reject(new Error("Your computer disconnected from Livecrafts in the middle of this step. Start the connector again and retry.")));
-        for (const [bid, bp] of this.browserPending) {
-          this.browserPending.delete(bid);
-          clearTimeout(bp.timer);
-          bp.rej(new Error("Your computer disconnected during the browser action."));
-        }
-      });
     });
-    ws.on("error", () => { /* a close follows */ });
   }
-
-  private tokenMatches(given: string) {
-    const want = secrets.connectorTokenHash();
-    if (!want || !given) return false;
-    const a = hash(given), b = Buffer.from(want, "hex");
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  }
+  drop(reason: string) { this.ws?.close(4003, reason); }
+  constructor(readonly workspaceId: string) {}
 
   private onMessage(data: RawData) {
     let m: any;
@@ -254,7 +234,6 @@ class Connector {
   /** For the Integrations screen. */
   info() {
     return {
-      hasToken: !!secrets.connectorTokenHash(),
       connected: this.connected(),
       since: this.connected() ? new Date(this.since).toISOString() : undefined,
       machine: this.hello?.machine, platform: this.hello?.platform, version: this.hello?.version,
@@ -263,18 +242,68 @@ class Connector {
       running: this.pending.size,
     };
   }
+}
 
-  /** A new token: shown once, only its hash is kept. Whoever was connected with the old one is dropped. */
+/**
+ * "Your computer", per workspace (workspaces.ts): each workspace makes its own connector token, and the computer started
+ * with it answers only that workspace's chats, with its own Claude / Codex sign-in and Chrome. The default workspace's
+ * token is the one in secrets.json, as before. Every method follows the workspace the code runs in (workspaceContext.ts).
+ */
+class Connector {
+  private wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+  private links = new Map<string, Link>();
+  private link(ws = wsContext.current() ?? DEFAULT_WORKSPACE) { let l = this.links.get(ws); if (!l) this.links.set(ws, (l = new Link(ws))); return l; }
+
+  /** Called by the server for an upgrade to /connector. */
+  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
+    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws));
+  }
+  private accept(ws: WebSocket) {
+    const late = setTimeout(() => ws.close(4001, "no sign-in"), 10_000);
+    ws.once("message", (raw) => {
+      clearTimeout(late);
+      let m: any;
+      try { m = JSON.parse(String(raw)); } catch { return ws.close(4002, "bad message"); }
+      const owner = m?.type === "hello" ? this.workspaceOfToken(String(m.token ?? "")) : null;
+      if (!owner) {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "rejected", reason: "This connector token is not valid any more. Make a new one in DORA: Settings › AI connections › Your computer." }));
+        return ws.close(4003, "wrong token");
+      }
+      this.link(owner).attach(ws, m.hello);
+    });
+    ws.on("error", () => { /* a close follows */ });
+  }
+  private workspaceOfToken(given: string): string | null {
+    if (!given) return null;
+    const a = hash(given);
+    const same = (want?: string) => { if (!want) return false; const b = Buffer.from(want, "hex"); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+    if (same(secrets.connectorTokenHash())) return DEFAULT_WORKSPACE;
+    for (const { workspaceId, hash: h } of wsContext.connectorHashes()) if (same(h)) return workspaceId;
+    return null;
+  }
+  private hashFor(ws: string) { return ws === DEFAULT_WORKSPACE ? secrets.connectorTokenHash() : wsContext.connectorHashes().find((x) => x.workspaceId === ws)?.hash ?? ""; }
+
+  connected() { return this.link().connected(); }
+  hasBrowser() { return this.link().hasBrowser(); }
+  browserCmd<T = any>(action: string, params: Record<string, unknown> = {}, timeoutMs = 45_000): Promise<T> { return this.link().browserCmd<T>(action, params, timeoutMs); }
+  run(job: CliJob, o: RunOpts, onEvent?: (ev: any) => void): Promise<Run> { return this.link().run(job, o, onEvent); }
+  cliStatus(): CliStatus | null { return this.link().cliStatus(); }
+  codexStatus(): CliStatus | null { return this.link().codexStatus(); }
+  info() { const ws = wsContext.current() ?? DEFAULT_WORKSPACE; return { hasToken: !!this.hashFor(ws), ...this.link(ws).info() }; }
+
+  /** A new token for the workspace the code runs in: shown once, only its hash is kept. Its old computer is dropped. */
   newToken(): string {
+    const ws = wsContext.current() ?? DEFAULT_WORKSPACE;
     const token = "lcc_" + crypto.randomBytes(24).toString("hex");
-    secrets.setConnectorTokenHash(hash(token).toString("hex"));
-    this.ws?.close(4003, "The connector token was replaced.");
+    const h = hash(token).toString("hex");
+    if (ws === DEFAULT_WORKSPACE) secrets.setConnectorTokenHash(h); else wsContext.setConnectorHash(ws, h);
+    this.link(ws).drop("The connector token was replaced.");
     return token;
   }
-
   revoke() {
-    secrets.setConnectorTokenHash("");
-    this.ws?.close(4003, "The connector token was revoked.");
+    const ws = wsContext.current() ?? DEFAULT_WORKSPACE;
+    if (ws === DEFAULT_WORKSPACE) secrets.setConnectorTokenHash(""); else wsContext.setConnectorHash(ws, "");
+    this.link(ws).drop("The connector token was revoked.");
   }
 }
 

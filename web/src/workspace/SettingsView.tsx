@@ -7,7 +7,7 @@ import { SiteGlyph } from "../components/shell/Shell";
 import { useChecks } from "../siteChecks";
 import { Segmented, Switch, Tip, confirmAction, toast, useMediaQuery, useTheme, type ThemePref } from "../components/ui";
 import { api, type PluginRelease } from "../api";
-import { ConnectionsSection } from "../components/Connections";
+import { AiConnectionsPanel } from "../WorkspacePage";
 import { BoxMcpCard, SkillsSection } from "../components/SkillsSection";
 import { BrowserHostingSection } from "../components/HostingSettings";
 import { DesignSection, FullAccessBanner, McpSection, VoiceSection } from "../components/Dialogs";
@@ -193,7 +193,7 @@ export function SettingsView({ initial = "general", sites, allSites, me, model, 
           </Section>
         </TabsPanel>
 
-        <TabsPanel value="models" className="st-panel"><ConnectionsSection /></TabsPanel>
+        <TabsPanel value="models" className="st-panel"><AiConnectionsPanel /></TabsPanel>
         <TabsPanel value="mcp" className="st-panel"><BoxMcpCard /><McpSection /></TabsPanel>
         <TabsPanel value="skills" className="st-panel"><SkillsSection canEdit={!client} /></TabsPanel>
         <TabsPanel value="voice" className="st-panel"><VoiceSection /></TabsPanel>

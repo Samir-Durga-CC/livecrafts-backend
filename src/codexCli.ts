@@ -188,7 +188,9 @@ function codexEnv(): NodeJS.ProcessEnv | undefined {
 
 export async function codexCliStatus(force = false): Promise<CliStatus> {
   if (wsContext.isolated()) {
-    return wsContext.credentials().codexAuthJson ? { installed: true, loggedIn: true, ready: true, models: [] } : { installed: true, loggedIn: false, ready: false, error: "This workspace has no Codex subscription.", fix: "Settings › Workspace › Codex subscription (paste ~/.codex/auth.json)." };
+    const viaComputer = connector.codexStatus();
+    if (viaComputer) return viaComputer;
+    return wsContext.credentials().codexAuthJson ? { installed: true, loggedIn: true, ready: true, models: [] } : { installed: true, loggedIn: false, ready: false, error: "This workspace has no Codex subscription.", fix: "Settings › AI connections: connect Your computer, or paste ~/.codex/auth.json." };
   }
   const remote = connector.codexStatus();
   if (remote) return remote;
@@ -227,7 +229,7 @@ export function codexCliModel(modelId: string, settings: { bin?: string; timeout
   const timeoutMs = settings.timeoutMs ?? 240_000;
   const maxTool = settings.maxToolResultChars ?? 30_000;
   const exec = (job: CliJob, o: RunOpts, onEvent?: (ev: any) => void) =>
-    !settings.bin && connector.connected() && !wsContext.isolated() ? connector.run(job, o, onEvent) : runLocalCodex(bin, job, o, onEvent);
+    !settings.bin && connector.connected() ? connector.run(job, o, onEvent) : runLocalCodex(bin, job, o, onEvent);
 
   const prepare = (o: LanguageModelV4CallOptions) => {
     const r = render(o, maxTool);

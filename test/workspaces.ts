@@ -150,6 +150,20 @@ assert.equal(secrets.shellSandboxSettings().railwayToken, "railway-global");
 assert.equal(await wsContext.run(b.id, async () => { await new Promise((r) => setTimeout(r, 5)); return secrets.providerKey("openai"); }), "sk-bharat");
 ok("keys: Bharat spends Bharat's, Chitra (no keys) spends nothing, the default keeps the backend's; it holds across awaits");
 
+// Your computer: one connector token per workspace; a token answers only the workspace that made it
+{
+  const { connector } = await import("../src/connector.js");
+  const tb = wsContext.run(b.id, () => connector.newToken());
+  const tc = wsContext.run(c.id, () => connector.newToken());
+  const owner = (t: string) => (connector as any).workspaceOfToken(t);
+  assert.equal(owner(tb), b.id); assert.equal(owner(tc), c.id); assert.equal(owner("lcc_wrong"), null);
+  assert.equal(wsContext.run(b.id, () => connector.info().hasToken), true);
+  assert.equal(wsContext.run(b.id, () => connector.connected()), false, "nothing connected for Bharat yet");
+  wsContext.run(b.id, () => connector.revoke());
+  assert.equal(owner(tb), null); assert.equal(owner(tc), c.id, "revoking Bharat's token leaves Chitra's");
+  ok("Your computer: each workspace has its own connector token; revoking one leaves the others");
+}
+
 // usage rows carry the workspace that paid
 wsContext.run(b.id, () => recordUsage({ at: new Date().toISOString(), site: "s", job: "j", model: "openai:gpt-5.5", step: 1, input: 10, output: 5, total: 15 }));
 recordUsage({ at: new Date().toISOString(), site: "s", job: "j", model: "openai:gpt-5.5", step: 1, input: 1, output: 1, total: 2 });

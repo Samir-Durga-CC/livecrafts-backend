@@ -540,7 +540,7 @@ export function claudeCliModel(modelId: string, settings: ClaudeCliSettings = {}
   const bin = () => (settings.bin ? Promise.resolve(asBin(settings.bin)) : resolveBin());
   // The person's computer, when it is connected (a hosted backend has no CLI of its own); otherwise this machine.
   const exec = async (job: CliJob, o: RunOpts, onEvent?: (ev: any) => void) =>
-    !settings.bin && connector.connected() && !wsContext.isolated() ? connector.run(job, o, onEvent) : runLocal(await bin(), job, o, onEvent);
+    !settings.bin && connector.connected() ? connector.run(job, o, onEvent) : runLocal(await bin(), job, o, onEvent);
   const timeoutMs = settings.timeoutMs ?? DEFAULTS.timeoutMs();
   const maxTool = settings.maxToolResultChars ?? DEFAULTS.maxToolResultChars;
 
@@ -778,8 +778,10 @@ function envAuth(): string | null {
 export async function claudeCliStatus(force = false): Promise<CliStatus> {
   // A connected computer answers instead of this machine (see exec in claudeCliModel), so its CLI is the one that counts.
   if (wsContext.isolated()) {
+    const viaComputer = connector.cliStatus();
+    if (viaComputer) return viaComputer;
     const has = !!wsContext.credentials().claudeOauthToken;
-    return has ? { installed: true, loggedIn: true, ready: true } : { installed: true, loggedIn: false, ready: false, error: "This workspace has no Claude subscription.", fix: "Settings › Workspace › Claude subscription (paste a token from claude setup-token)." };
+    return has ? { installed: true, loggedIn: true, ready: true } : { installed: true, loggedIn: false, ready: false, error: "This workspace has no Claude subscription.", fix: "Settings › AI connections: connect Your computer, or paste a token from claude setup-token." };
   }
   const remote = connector.cliStatus();
   if (remote) return remote;

@@ -28,11 +28,15 @@ export interface WorkspaceCredentials {
   railwayToken?: string;
   railwayTokenKind?: "project" | "account";
   railwayEnvironmentId?: string;
+  /** sha256 of this workspace's "Your computer" connector token (connector.ts). */
+  connectorTokenHash?: string;
 }
 
 interface Hooks {
   credentials(workspaceId: string): WorkspaceCredentials;
   siteWorkspace(siteId: string): string;
+  connectorHashes(): { workspaceId: string; hash: string }[];
+  setConnectorHash(workspaceId: string, hash: string): void;
 }
 let hooks: Hooks | null = null;
 
@@ -49,5 +53,8 @@ export const wsContext = {
   credentials(): WorkspaceCredentials { const w = als.getStore(); return w && w !== DEFAULT_WORKSPACE && hooks ? hooks.credentials(w) : {}; },
   /** The workspace a site belongs to (the default when it was never claimed). */
   siteWorkspace(siteId: string): string { return siteId && hooks ? hooks.siteWorkspace(siteId) : DEFAULT_WORKSPACE; },
+  /** Every workspace's connector token hash (not the default's, which is in secrets.json). */
+  connectorHashes(): { workspaceId: string; hash: string }[] { return hooks ? hooks.connectorHashes() : []; },
+  setConnectorHash(workspaceId: string, hash: string) { if (!hooks) throw new Error("Workspaces are not loaded."); hooks.setConnectorHash(workspaceId, hash); },
   install(h: Hooks) { hooks = h; },
 };

@@ -992,6 +992,39 @@ window.addEventListener('message',function(e){
           steel: { ...(await steelHealth()), options: steelOptions() },
         });
       }
+      // Outside the default workspace the global settings are not this workspace's: keys and the sandbox token it saves
+      // go to its own credentials (workspaces.ts), everything else stays as Samir's workspace set it.
+      if (wsContext.isolated() && req.method !== "GET" && url.pathname.startsWith("/integrations/")) {
+        const ws = wsContext.current()!;
+        const pm = url.pathname.match(PROVIDER_RE);
+        if (pm && (req.method === "PUT" || req.method === "DELETE")) {
+          const b = req.method === "PUT" ? await readJson(req) : {};
+          const apiKey = typeof b.apiKey === "string" ? b.apiKey.trim() : "";
+          if (req.method === "PUT" && !apiKey) return send(res, 400, { error: "Paste this workspace's own key." });
+          const before = workspaces.credentials(ws).providers?.[pm[1]] ?? "";
+          workspaces.setCredentials(ws, { providers: { [pm[1]]: req.method === "PUT" ? apiKey : "" } });
+          const testWith = typeof b.testModel === "string" && b.testModel.trim() ? `${pm[1]}:${b.testModel.trim()}` : null;
+          if (testWith) {
+            const t = await testModel(testWith);
+            if (!t.ok) { workspaces.setCredentials(ws, { providers: { [pm[1]]: before } }); return send(res, 400, { error: t.error, test: t }); }
+            return send(res, 200, { ok: true, test: t, models: await providerStatus() });
+          }
+          return send(res, 200, { ok: true, models: await providerStatus() });
+        }
+        if (route === "PUT /integrations/shell-sandbox") {
+          const b = await readJson(req);
+          const str = (v: unknown) => (v === undefined ? undefined : String(v).trim());
+          workspaces.setCredentials(ws, {
+            ...(b.railwayToken !== undefined ? { railwayToken: str(b.railwayToken) } : {}),
+            ...(b.railwayTokenKind === "project" || b.railwayTokenKind === "account" ? { railwayTokenKind: b.railwayTokenKind } : {}),
+            ...(b.railwayEnvironmentId !== undefined ? { railwayEnvironmentId: str(b.railwayEnvironmentId) } : {}),
+            ...(b.claudeOauthToken !== undefined ? { claudeOauthToken: str(b.claudeOauthToken) } : {}),
+          });
+          return send(res, 200, { ok: true, workspace: true, configured: !!shellSandboxProvider() });
+        }
+        const ok = new Set(["POST /integrations/connector/token", "DELETE /integrations/connector/token", "POST /integrations/models/recheck", "POST /integrations/models/test", "POST /integrations/steel/test", "POST /integrations/hostinger/test"]);
+        if (!ok.has(route)) return send(res, 403, { error: "This setting is shared by the whole platform and only changes in the owner's workspace. This workspace's own keys are in Settings › AI connections." });
+      }
       if (route === "PUT /integrations/default-model") {
         const b = await readJson(req);
         const model = typeof b.model === "string" ? b.model.trim() : "";

@@ -7,6 +7,8 @@ import { AppShell } from "./components/shell/AppShell";
 import { useShell } from "./components/shell/ShellContext";
 import { SecretField, ServiceCard } from "./components/HostingSettings";
 import { NameModal } from "./components/NameModal";
+import { YourComputer } from "./components/YourComputer";
+import { ConnectionsSection } from "./components/Connections";
 import { Badge, Card, EmptyState, PageHeader, Segmented, ShareBar, Skeleton, StatTile, confirmAction, toast } from "./components/ui";
 
 /**
@@ -250,6 +252,10 @@ function Credentials({ d, admin, reload }: { d: WorkspaceDetail; admin: boolean;
         ))}
       </ServiceCard>
 
+      <ServiceCard icon={<Lu.Monitor size={18} />} title="Your computer" text="Claude Code and Codex on a computer signed in with this workspace's own subscription. Start the connector there with this workspace's token; it answers only this workspace." tone="default" state={null}>
+        <YourComputer onChange={() => void reload()} />
+      </ServiceCard>
+
       <ServiceCard icon={<Lu.Bot size={18} />} title="Claude subscription" text="Claude Code on your own Claude plan (staging and testing only)." tone={c.claudeSubscription ? "success" : "default"} state={c.claudeSubscription ? "Connected" : "Not connected"}>
         <SecretField label="Claude Code token" what="Claude Code token" source={c.claudeSubscription ? "saved" : "none"} placeholder="sk-ant-oat01-…"
           hint={<>Run <code>claude setup-token</code> on your computer and paste the token.</>}
@@ -355,5 +361,33 @@ function Usage({ d }: { d: WorkspaceDetail }) {
         ? <EmptyState compact icon={<Lu.BarChart size={22} />} title="Nothing used this month yet" description="Every model call made in this workspace is counted here." />
         : <Card className="ws-usage">{models.map(([m, t], i) => <ShareBar key={m} i={i} label={<span className="mono">{m}</span>} value={t} total={d.usage.tokens} suffix={<span className="num">{short(t)}</span>} />)}</Card>}
     </div>
+  );
+}
+
+/**
+ * Settings › AI connections: the owner's workspace keeps DORA's own connections page; any other workspace sees only
+ * its own credentials (API keys, Your computer, Claude / Codex subscription, Railway sandboxes).
+ */
+export function AiConnectionsPanel() {
+  const [d, setD] = useState<WorkspaceDetail | null>(null);
+  const [err, setErr] = useState("");
+  const load = useCallback(async () => {
+    try { const l = await api.workspaces(); setD(await api.workspace(l.current)); setErr(""); } catch (e) { setErr(msg(e)); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  if (err) return <div className="banner error" role="alert">{err}</div>;
+  if (!d) return <Skeleton style={{ width: "100%", height: 220 }} />;
+  if (d.isDefault) return <ConnectionsSection />;
+  return (
+    <>
+      <div className="int-head">
+        <span className="int-logo"><Lu.KeyRound size={18} /></span>
+        <div className="grow">
+          <h2>AI connections · {d.workspace.name}</h2>
+          <p className="muted small">This workspace's own credits. Chats, Automation, DORA and sandboxes here use only these, never another workspace's keys.</p>
+        </div>
+      </div>
+      <Credentials d={d} admin={d.role === "admin"} reload={load} />
+    </>
   );
 }

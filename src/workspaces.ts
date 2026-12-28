@@ -181,7 +181,11 @@ export class Workspaces {
     const now = new Date().toISOString();
     for (const a of seed.accounts ?? []) if (!this.s.members.some((m) => m.accountId === a.id)) this.put("members", { workspaceId: DEFAULT_WORKSPACE, accountId: a.id, role: a.role === "client" ? "member" : "admin", addedAt: now });
     for (const site of seed.sites ?? []) if (!this.link(site.id)) this.put("sites", { siteId: site.id, workspaceId: DEFAULT_WORKSPACE, host: this.hostFree(siteHost(site.url), site.id) ? siteHost(site.url) : "" });
-    wsContext.install({ credentials: (id) => this.credentials(id), siteWorkspace: (id) => this.siteWorkspace(id) });
+    wsContext.install({
+      credentials: (id) => this.credentials(id), siteWorkspace: (id) => this.siteWorkspace(id),
+      connectorHashes: () => this.s.workspaces.filter((w) => w.id !== DEFAULT_WORKSPACE).map((w) => ({ workspaceId: w.id, hash: this.credentials(w.id).connectorTokenHash ?? "" })).filter((x) => x.hash),
+      setConnectorHash: (id, hash) => this.setCredentials(id, { connectorTokenHash: hash }),
+    });
     await this.flush();
     return this;
   }
@@ -347,7 +351,7 @@ export class Workspaces {
     return v;
   }
   /** Patch: a value sets, "" removes, undefined keeps. */
-  setCredentials(id: string, patch: { providers?: Record<string, string>; claudeOauthToken?: string; codexAuthJson?: string; railwayToken?: string; railwayTokenKind?: string; railwayEnvironmentId?: string }) {
+  setCredentials(id: string, patch: { providers?: Record<string, string>; claudeOauthToken?: string; codexAuthJson?: string; railwayToken?: string; railwayTokenKind?: string; railwayEnvironmentId?: string; connectorTokenHash?: string }) {
     this.mustGet(id);
     if (id === DEFAULT_WORKSPACE) throw new WorkspaceError(400, "The default workspace uses the backend's own keys (Settings › Integrations).");
     const cur = structuredClone(this.credentials(id));
@@ -355,7 +359,7 @@ export class Workspaces {
     for (const [p, v] of Object.entries(patch.providers ?? {})) { if (!/^[a-z]{2,20}$/.test(p)) continue; if (v) next.providers![p] = String(v).trim(); else delete next.providers![p]; }
     if (patch.codexAuthJson) { try { JSON.parse(patch.codexAuthJson); } catch { throw new WorkspaceError(400, "The Codex sign-in must be the contents of ~/.codex/auth.json (JSON)."); } }
     if (patch.railwayTokenKind && patch.railwayTokenKind !== "project" && patch.railwayTokenKind !== "account") throw new WorkspaceError(400, "Railway token kind must be project or account.");
-    for (const k of ["claudeOauthToken", "codexAuthJson", "railwayToken", "railwayTokenKind", "railwayEnvironmentId"] as const) {
+    for (const k of ["claudeOauthToken", "codexAuthJson", "railwayToken", "railwayTokenKind", "railwayEnvironmentId", "connectorTokenHash"] as const) {
       const v = patch[k];
       if (v === undefined) continue;
       if (v) (next as any)[k] = String(v).trim(); else delete next[k];
