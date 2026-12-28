@@ -62,6 +62,8 @@ export interface SteelSettings {
 
 /** Where shell sandboxes run (docs/architecture.md §4.C2). Railway today. */
 export interface ShellSandboxSettings {
+  /** Another workspace on the platform's Railway (it saved none of its own). */
+  railwayShared?: boolean;
   railwayToken?: string;
   /** "project" (Project-Access-Token) or "account" (Bearer). */
   railwayTokenKind?: "project" | "account";
@@ -220,8 +222,13 @@ export const secrets = {
     // Another workspace: its own Railway account and Claude subscription; the backend's address, router and agent stay shared.
     if (wsContext.isolated()) {
       const c = wsContext.credentials();
+      // Its own Railway when it saved one; else the platform's, shared like any hosting platform's (each workspace is
+      // counted against its own limit: shellSandbox/index.ts).
+      const own = !!(c.railwayToken && c.railwayEnvironmentId);
       return {
-        railwayToken: c.railwayToken, railwayTokenKind: c.railwayTokenKind, railwayEnvironmentId: c.railwayEnvironmentId,
+        ...(own
+          ? { railwayToken: c.railwayToken, railwayTokenKind: c.railwayTokenKind, railwayEnvironmentId: c.railwayEnvironmentId }
+          : { railwayToken: process.env.LC_RAILWAY_TOKEN || saved.railwayToken, railwayTokenKind: kind === "project" || kind === "account" ? kind : saved.railwayTokenKind, railwayEnvironmentId: process.env.LC_RAILWAY_ENVIRONMENT_ID || saved.railwayEnvironmentId, railwayShared: true }),
         publicUrl: process.env.LC_PUBLIC_URL || saved.publicUrl,
         siteRouterUrl: process.env.LC_SITE_ROUTER_URL || saved.siteRouterUrl,
         siteRouterSecret: process.env.LC_SITE_ROUTER_SECRET || saved.siteRouterSecret,

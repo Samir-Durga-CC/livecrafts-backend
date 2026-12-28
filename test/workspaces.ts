@@ -144,7 +144,9 @@ assert.equal(wsContext.run(c.id, () => secrets.providerKey("openai")), "", "a wo
 assert.equal(wsContext.run(c.id, () => secrets.providerSource("openai")), "none");
 assert.equal(wsContext.run(b.id, () => secrets.shellSandboxSettings().railwayToken), "rw-bharat");
 assert.equal(wsContext.run(b.id, () => secrets.shellSandboxSettings().claudeOauthToken), "oat-b");
-assert.equal(wsContext.run(c.id, () => secrets.shellSandboxSettings().railwayToken), undefined, "nor the backend's Railway account");
+assert.equal(wsContext.run(c.id, () => secrets.shellSandboxSettings().railwayToken), "railway-global", "with no Railway of its own, a workspace runs sandboxes on the platform's");
+assert.equal(wsContext.run(c.id, () => secrets.shellSandboxSettings().railwayShared), true);
+assert.equal(wsContext.run(b.id, () => secrets.shellSandboxSettings().railwayShared), undefined, "its own Railway is not shared");
 assert.equal(secrets.shellSandboxSettings().railwayToken, "railway-global");
 // across awaits, as a chat runs
 assert.equal(await wsContext.run(b.id, async () => { await new Promise((r) => setTimeout(r, 5)); return secrets.providerKey("openai"); }), "sk-bharat");
@@ -285,6 +287,20 @@ assert.deepEqual(r.body.events.map((e: any) => [e.title, e.count, e.workspaceId]
 r = await call(tokOwner, "GET", "/workspaces/events");
 assert.equal(r.body.events.length, 2, "the owner hears about every workspace");
 ok("resources: equal default limits the owner changes; failures go to the site's workspace, its admins and the owner");
+
+// sandboxes on the platform's Railway: each counted for the workspace that made it
+{
+  const { mine } = await import("../src/shellSandbox/index.js");
+  const fake = (ids: string[]) => ({ listActive: async () => ids.map((id) => ({ id })) }) as any;
+  wsContext.recordSandbox("sb_a1", asha, "env_p"); wsContext.recordSandbox("sb_a2", asha, "env_p"); wsContext.recordSandbox("sb_gone", asha, "env_p");
+  wsContext.recordSandbox("sb_d1", DEFAULT_WORKSPACE, "env_p");
+  const ids = ["sb_a1", "sb_a2", "sb_d1", "sb_old"];
+  assert.deepEqual((await mine(fake(ids), asha, "env_p", true)).map((x: any) => x.id), ["sb_a1", "sb_a2"]);
+  assert.deepEqual((await mine(fake(ids), DEFAULT_WORKSPACE, "env_p", false)).map((x: any) => x.id), ["sb_d1", "sb_old"], "one made before records were kept is the platform's");
+  assert.equal(wsContext.sandboxOwners("env_p").has("sb_gone"), false, "a record of a sandbox that is gone is dropped");
+  assert.deepEqual((await mine(fake(["sb_x"]), asha, "env_own", false)).map((x: any) => x.id), ["sb_x"], "on its own Railway every sandbox is the workspace's");
+  ok("sandboxes: on the shared platform Railway each workspace counts only its own; its own Railway counts all");
+}
 
 // the server's browser is shared fairly: alone a workspace uses every slot, together each gets an equal share
 {

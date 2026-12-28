@@ -32,8 +32,10 @@ export interface Member { workspaceId: string; accountId: string; role: MemberRo
 export interface Dashboard { id: string; workspaceId: string; name: string; createdAt: string }
 export interface SiteLink { siteId: string; workspaceId: string; dashboardId?: string; host: string }
 interface CredentialRow { workspaceId: string; data: string; updatedAt: string }
+/** Which workspace made a sandbox, at which Railway environment (the platform's, shared, or a workspace's own). */
+export interface SandboxRow { sandboxId: string; workspaceId: string; environmentId: string; createdAt: string }
 
-interface State { workspaces: Workspace[]; members: Member[]; dashboards: Dashboard[]; sites: SiteLink[]; credentials: CredentialRow[]; events: WorkspaceEvent[] }
+interface State { workspaces: Workspace[]; members: Member[]; dashboards: Dashboard[]; sites: SiteLink[]; credentials: CredentialRow[]; events: WorkspaceEvent[]; sandboxes: SandboxRow[] }
 type Table = keyof State;
 
 export class WorkspaceError extends Error {
@@ -54,7 +56,7 @@ export function siteHost(url: string): string {
 
 interface Backend { load(): Promise<State>; upsert(t: Table, row: any): Promise<void>; remove(t: Table, key: Record<string, string>): Promise<void>; close?(): Promise<void> }
 
-const empty = (): State => ({ workspaces: [], members: [], dashboards: [], sites: [], credentials: [], events: [] });
+const empty = (): State => ({ workspaces: [], members: [], dashboards: [], sites: [], credentials: [], events: [], sandboxes: [] });
 
 export class JsonBackend implements Backend {
   private state = empty();
@@ -65,7 +67,7 @@ export class JsonBackend implements Backend {
   async remove(t: Table, key: Record<string, string>) { (this.state as any)[t] = (this.state[t] as any[]).filter((r) => !same(keyOf(t, r), key)); this.save(); }
 }
 
-const KEYS: Record<Table, string[]> = { workspaces: ["id"], members: ["workspaceId", "accountId"], dashboards: ["id"], sites: ["siteId"], credentials: ["workspaceId"], events: ["id"] };
+const KEYS: Record<Table, string[]> = { workspaces: ["id"], members: ["workspaceId", "accountId"], dashboards: ["id"], sites: ["siteId"], credentials: ["workspaceId"], events: ["id"], sandboxes: ["sandboxId"] };
 const keyOf = (t: Table, row: any) => Object.fromEntries(KEYS[t].map((k) => [k, row[k]]));
 const same = (a: Record<string, string>, b: Record<string, string>) => Object.keys(a).every((k) => a[k] === b[k]);
 
@@ -76,6 +78,7 @@ const PG: Record<Table, { table: string; cols: Record<string, string> }> = {
   dashboards: { table: "dashboards", cols: { id: "id", workspaceId: "workspace_id", name: "name", createdAt: "created_at" } },
   sites: { table: "workspace_sites", cols: { siteId: "site_id", workspaceId: "workspace_id", dashboardId: "dashboard_id", host: "host" } },
   credentials: { table: "workspace_credentials", cols: { workspaceId: "workspace_id", data: "data", updatedAt: "updated_at" } },
+  sandboxes: { table: "workspace_sandboxes", cols: { sandboxId: "sandbox_id", workspaceId: "workspace_id", environmentId: "environment_id", createdAt: "created_at" } },
   events: { table: "workspace_events", cols: { id: "id", workspaceId: "workspace_id", at: "at", kind: "kind", title: "title", detail: "detail", siteId: "site_id", jobId: "job_id", count: "count" } },
 };
 export const SCHEMA = `
@@ -97,6 +100,9 @@ CREATE TABLE IF NOT EXISTS workspace_events (
   id text PRIMARY KEY, workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, at text NOT NULL,
   kind text NOT NULL, title text NOT NULL, detail text, site_id text, job_id text, count integer);
 CREATE INDEX IF NOT EXISTS workspace_events_ws_at ON workspace_events (workspace_id, at);
+CREATE TABLE IF NOT EXISTS workspace_sandboxes (
+  sandbox_id text PRIMARY KEY, workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  environment_id text NOT NULL, created_at text NOT NULL);
 `;
 
 export class PgBackend implements Backend {
@@ -199,6 +205,9 @@ export class Workspaces {
       setConnectorHash: (id, hash) => this.setCredentials(id, { connectorTokenHash: hash }),
       limits: (id) => this.limits(id),
       reportFailure: (e) => { try { this.addEvent(e); } catch { /* never let a report break the caller */ } },
+      recordSandbox: (sandboxId, workspaceId, environmentId) => { if (this.get(workspaceId)) this.put("sandboxes", { sandboxId, workspaceId, environmentId, createdAt: new Date().toISOString() }); },
+      forgetSandbox: (sandboxId) => { if (this.s.sandboxes.some((x) => x.sandboxId === sandboxId)) this.drop("sandboxes", { sandboxId }); },
+      sandboxOwners: (environmentId) => new Map(this.s.sandboxes.filter((x) => x.environmentId === environmentId).map((x) => [x.sandboxId, x.workspaceId])),
     });
     await this.flush();
     return this;
@@ -297,6 +306,7 @@ export class Workspaces {
     for (const d of this.dashboards(id)) this.drop("dashboards", { id: d.id });
     this.drop("credentials", { workspaceId: id });
     for (const e of this.s.events.filter((x) => x.workspaceId === id)) this.drop("events", { id: e.id });
+    for (const x of this.s.sandboxes.filter((y) => y.workspaceId === id)) this.drop("sandboxes", { sandboxId: x.sandboxId });
     this.plain.delete(id);
     this.drop("workspaces", { id });
   }

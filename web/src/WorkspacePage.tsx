@@ -272,7 +272,7 @@ function Credentials({ d, admin, reload }: { d: WorkspaceDetail; admin: boolean;
           onRemove={() => void save("codex:remove", { codexAuthJson: "" }, "Codex subscription removed")()} />
       </ServiceCard>
 
-      <ServiceCard icon={<Lu.Server size={18} />} title="Website sandboxes (Railway)" text="New websites and sandbox chats run on your own Railway account. For staging: sandboxes are thrown away." tone={c.railway ? "success" : "default"} state={c.railway ? "Connected" : "Not connected"}>
+      <ServiceCard icon={<Lu.Server size={18} />} title="Website sandboxes (Railway)" text="Optional. Without a token, this workspace's sandboxes run on the platform, within the limit the owner sets. Add your own Railway token to run them on your own account and bill instead." tone={c.railway ? "success" : "default"} state={c.railway ? "Own Railway" : "Platform"}>
         <div className="field">
           <span className="field-label">Token kind</span>
           <Segmented aria-label="Railway token kind" value={kind} onValueChange={(v) => setKind(v)} items={[{ value: "project", label: "Project token" }, { value: "account", label: "Account token" }]} />

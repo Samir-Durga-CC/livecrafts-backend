@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { takePooledBox } from "./sandboxPool.js";
 import { createOpencodeClient, type Config } from "@opencode-ai/sdk/v2/client";
-import { RUN_AS_LC, SANDBOX_PATHS, SHELL_TEMPLATE, shQuote, type ExecResult, type ShellSandbox, type ShellSandboxProvider, type TemplateRecipe } from "../shellSandbox/index.js";
+import { RUN_AS_LC, claimSandbox, SANDBOX_PATHS, SHELL_TEMPLATE, shQuote, type ExecResult, type ShellSandbox, type ShellSandboxProvider, type TemplateRecipe } from "../shellSandbox/index.js";
 import type { OpenCodeHost, StartOpenCodeHost } from "./engine.js";
 import { MCP_NAME, type OpenCodeModel } from "./config.js";
 import { WP_MCP_BIN } from "../wpbox/railwayRecipe.js";
@@ -251,7 +251,7 @@ async function makeBox(o: SandboxHostOptions & { wordpress: SandboxWordPress & {
   // A new website: a fresh box already started and warmed up, when the pool has one (sandboxPool.ts).
   const pooled = !adopted && !keep.disk() ? await takePooledBox(p, template).catch(() => null) : null;
   if (adopted) created = adopted;
-  else if (pooled) { created = pooled; o.onLog?.("info", `Took a fresh, warmed-up box from the pool (${pooled.id.slice(0, 8)})`); keep.setLive?.(created.id); }
+  else if (pooled) { created = pooled; claimSandbox(pooled.id); o.onLog?.("info", `Took a fresh, warmed-up box from the pool (${pooled.id.slice(0, 8)})`); keep.setLive?.(created.id); }
   else {
     const disk = keep.disk();
     created = disk

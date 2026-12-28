@@ -32,7 +32,7 @@ export interface WorkspaceEvent { id: string; workspaceId: string; workspaceName
 export interface WorkspaceResources {
   id: string; name: string; isDefault: boolean; members: number; sites: number;
   limits: { sandboxes: number };
-  sandboxes: { count: number; running: number; error?: string } | null;
+  sandboxes: { count: number; running: number; shared: boolean; error?: string } | null;
   ai: { own?: string; keys?: number; claude?: boolean; codex?: boolean; railway?: boolean };
   computer: { connected: boolean; machine?: string };
   usage: { tokens: number; steps: number };

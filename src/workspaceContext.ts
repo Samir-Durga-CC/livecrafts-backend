@@ -39,6 +39,9 @@ interface Hooks {
   setConnectorHash(workspaceId: string, hash: string): void;
   limits(workspaceId: string): { sandboxes: number };
   reportFailure(e: FailureReport): void;
+  recordSandbox(sandboxId: string, workspaceId: string, environmentId: string): void;
+  forgetSandbox(sandboxId: string): void;
+  sandboxOwners(environmentId: string): Map<string, string>;
 }
 /** A failure to show on the owner's Resources page and in notifications (workspaces.ts keeps it). */
 export interface FailureReport { kind: "failed" | "error" | "limit"; title: string; detail?: string; siteId?: string; jobId?: string; workspaceId?: string }
@@ -64,5 +67,9 @@ export const wsContext = {
   limits(workspaceId = als.getStore() ?? DEFAULT_WORKSPACE) { return hooks ? hooks.limits(workspaceId) : { sandboxes: Infinity }; },
   /** Report a failure; the workspace is the one given, else the site's, else the one running now. */
   reportFailure(e: FailureReport) { hooks?.reportFailure({ ...e, workspaceId: e.workspaceId ?? (e.siteId ? undefined : als.getStore()) }); },
+  /** Sandboxes: which workspace made which (the platform's Railway is shared; each workspace is counted apart). */
+  recordSandbox(sandboxId: string, workspaceId: string, environmentId: string) { hooks?.recordSandbox(sandboxId, workspaceId, environmentId); },
+  forgetSandbox(sandboxId: string) { hooks?.forgetSandbox(sandboxId); },
+  sandboxOwners(environmentId: string): Map<string, string> { return hooks ? hooks.sandboxOwners(environmentId) : new Map(); },
   install(h: Hooks) { hooks = h; },
 };

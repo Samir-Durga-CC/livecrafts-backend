@@ -62,7 +62,7 @@ function ResourcesView() {
 
   return (
     <div className="page route-enter">
-      <PageHeader eyebrow="Platform owner" title="Resources" description="What each workspace uses right now. Every workspace has its own Railway environment, AI credentials and sandbox limit; the server's browser is shared fairly between them." />
+      <PageHeader eyebrow="Platform owner" title="Resources" description="What each workspace uses right now. Sandboxes run on the platform's Railway (or a workspace's own, if it added one), each workspace within its own limit; AI credits are each workspace's own; the server's browser is shared fairly." />
 
       <div className="stats-row">
         <StatTile label="Workspaces" value={<span className="num">{r.workspaces.length}</span>} hint={`${r.workspaces.reduce((n, w) => n + w.sites, 0)} websites`} />
@@ -144,11 +144,12 @@ function WorkspaceCard({ w, browserOpen, browserWaiting, i, onSaved }: { w: Work
         <div>
           <dt>Sandboxes</dt>
           <dd>
-            {!w.sandboxes ? <span className="muted">No Railway token yet</span>
+            {!w.sandboxes ? <span className="muted">Sandboxes are not set up on this server</span>
               : w.sandboxes.error ? <span className="danger-text">Railway did not answer</span>
               : <><span className="num">{used}</span> <span className="muted num">of {w.limits.sandboxes}</span>{full && <Badge tone="warning">Full</Badge>}</>}
           </dd>
         </div>
+        <div><dt>Runs on</dt><dd>{!w.sandboxes ? <span className="muted">—</span> : w.sandboxes.shared || w.isDefault ? "Platform Railway" : "Its own Railway"}</dd></div>
         <div><dt>Browser</dt><dd className="num">{browserOpen} open{browserWaiting ? `, ${browserWaiting} waiting` : ""}</dd></div>
         <div><dt>AI credits</dt><dd>{credits}</dd></div>
         <div><dt>Your computer</dt><dd>{w.computer.connected ? <>Connected <span className="muted">({w.computer.machine})</span></> : <span className="muted">Not connected</span>}</dd></div>
@@ -162,7 +163,7 @@ function WorkspaceCard({ w, browserOpen, browserWaiting, i, onSaved }: { w: Work
           <input id={`lim-${w.id}`} className="input num" type="number" min={0} max={100} value={limit} onChange={(e) => setLimit(e.target.value)} />
           <button type="button" className="btn" disabled={busy || limit === String(w.limits.sandboxes)} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
         </div>
-        <span className="field-hint">Sandboxes this workspace may hold at once, counted at its own Railway environment.</span>
+        <span className="field-hint">Sandboxes this workspace may hold at once.</span>
       </div>
     </Card>
   );
