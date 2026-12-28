@@ -1187,7 +1187,7 @@ export class JobRunner {
             jira: ctx.jira ? { projectKey: ctx.jira.projectKey, site: ctx.jira.connection.siteUrl } : undefined,
             siteContext: ctx.siteContext,
             pageUrl: ctx.pageUrl,
-          }) + "\n\nNATIVE MCP MODE: All Livecrafts WordPress, interactive Playwright browser, mockup, PageSpeed, and CLI tools are exposed directly as `mcp__livecrafts__*` tools in this native session. Call them directly (and use your Agent subagent tool for parallel tasks). Do NOT write <tool_call> tags.";
+          }) + "\n\nNATIVE MCP MODE: All Livecrafts WordPress, interactive Playwright browser, mockup, PageSpeed, and CLI tools are exposed directly as `mcp__livecrafts__*` tools in this native session. Call them directly (and use your Agent subagent tool for parallel tasks). A tool these instructions name without the prefix (make_change, get_page_map, optimize_image ...) is `mcp__livecrafts__<name>`. Never write a call as text (<tool_call>, <invoke>): a call written as text does not run.";
 
           const hist = job.messages.map((m: any) => {
             const c = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n") : JSON.stringify(m.content);

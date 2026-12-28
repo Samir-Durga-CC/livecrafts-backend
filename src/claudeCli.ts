@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { connector } from "./connector.js";
 import type {
   LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4Content, LanguageModelV4FunctionTool,
@@ -880,7 +880,9 @@ export async function runClaudeNativeMcp(o: ClaudeNativeMcpOpts) {
     },
   }), "utf8");
 
-  const args = [
+  // A session of its own (not the person's history): so a reply that only WROTE a tool call can be resumed below.
+  const session = randomUUID();
+  const base = [
     "--print",
     "--model", o.model,
     "--system-prompt-file", sysFile,
@@ -888,7 +890,6 @@ export async function runClaudeNativeMcp(o: ClaudeNativeMcpOpts) {
     "--strict-mcp-config",
     "--permission-mode", "bypassPermissions",
     "--allowedTools", "mcp__livecrafts__*,Agent",
-    "--no-session-persistence",
     "--input-format", "stream-json",
     "--output-format", "stream-json",
     "--verbose",
@@ -903,7 +904,31 @@ export async function runClaudeNativeMcp(o: ClaudeNativeMcpOpts) {
   let errored = "";
 
   try {
-    const out = await run(bin, args, stdinFor([{ type: "text", text: o.prompt }]), {
+    let out = await once([...base, "--session-id", session], o.prompt);
+    // Claude sometimes ends its turn by WRITING a call (<invoke name=…>) instead of making it: nothing ran, and the
+    // run used to stop there (a routine's AI fix step: 0 changes in 11 s). Resume the same session and say so.
+    for (let nudge = 0; nudge < 2 && !errored && TEXT_CALL.test(finalText); nudge++) {
+      const name = /<invoke\s+name\s*=\s*["']([\w.:-]+)/i.exec(finalText)?.[1] ?? "";
+      finalText = "";
+      out = await once([...base, "--resume", session],
+        `Your last message WROTE a tool call as text${name ? ` (${name})` : ""}. It did NOT run and nothing changed. ` +
+        `Call the real tool instead${name && !name.startsWith("mcp__") ? ` (mcp__livecrafts__${name})` : ""}, then carry on with the task until it is done.`);
+    }
+    if (block) o.onTextEnd?.(block);
+    if (errored) throw cliError(errored, out.code);
+    if (out.code !== 0 && !finalText.trim()) throw cliError(out.stderr || "Claude CLI exited with no output", out.code);
+    return {
+      text: finalText || block,
+      usage: usageOf(usage, cost || undefined),
+      costUsd: cost || undefined,
+    };
+  } finally {
+    try { fs.unlinkSync(sysFile); } catch { /* ignore */ }
+    try { fs.unlinkSync(mcpFile); } catch { /* ignore */ }
+  }
+
+  function once(args: string[], text: string) {
+    return run(bin, args, stdinFor([{ type: "text", text }]), {
       timeoutMs: o.timeoutMs ?? DEFAULTS.timeoutMs(),
       abortSignal: o.abortSignal,
     }, (ev) => {
@@ -922,21 +947,13 @@ export async function runClaudeNativeMcp(o: ClaudeNativeMcpOpts) {
         if (ev.message.usage) usage = { ...(usage ?? {}), ...ev.message.usage };
       } else if (ev.type === "result") {
         if (ev.usage) usage = { ...(usage ?? {}), ...ev.usage };
-        if (typeof ev.total_cost_usd === "number") cost = ev.total_cost_usd;
+        if (typeof ev.total_cost_usd === "number") cost += ev.total_cost_usd;
         if (ev.is_error) errored = String(ev.result ?? ev.error ?? "Claude MCP run failed");
         if (typeof ev.result === "string") finalText = ev.result;
       }
     });
-    if (block) o.onTextEnd?.(block);
-    if (errored) throw cliError(errored, out.code);
-    if (out.code !== 0 && !finalText.trim()) throw cliError(out.stderr || "Claude CLI exited with no output", out.code);
-    return {
-      text: finalText || block,
-      usage: usageOf(usage, cost || undefined),
-      costUsd: cost || undefined,
-    };
-  } finally {
-    try { fs.unlinkSync(sysFile); } catch { /* ignore */ }
-    try { fs.unlinkSync(mcpFile); } catch { /* ignore */ }
   }
 }
+
+/** A reply that wrote a tool call as text instead of making it (native MCP mode). */
+export const TEXT_CALL = /<invoke\s+name\s*=|<tool[_-]?call>|<function_calls>/i;
