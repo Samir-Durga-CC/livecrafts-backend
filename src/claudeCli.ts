@@ -285,9 +285,33 @@ function objectAt(s: string, from: number): string | null {
   return null;
 }
 
-export function parseReply(raw: string): { text: string; calls: { name: string; input: unknown }[]; broken: number; reasons: string[] } {
-  const { text } = cutFabricated(raw); // anything the model wrote as if it were a tool result is dropped
+/**
+ * Claude's own calling format, which it sometimes writes instead of the JSON block we asked for:
+ * <invoke name="tool"><parameter name="key">value</parameter></invoke>, often inside <function_calls> or a stray
+ * </tool_call>. Left unparsed it read as the final answer: a routine's AI fix step ended at once with 0 changes.
+ */
+const INVOKE_RE = /<invoke\s+name\s*=\s*["']([\w.:-]+)["']\s*>([\s\S]*?)(?:<\/invoke>|$)/gi;
+const PARAM_RE = /<parameter\s+name\s*=\s*["']([\w.:-]+)["']\s*>([\s\S]*?)<\/parameter>/gi;
+const WRAPPER_RE = /<\/?(?:function_calls|antml:function_calls|tool[_-]?calls?|call)>/gi;
+function invokeCalls(text: string): { text: string; calls: { name: string; input: unknown }[] } {
   const calls: { name: string; input: unknown }[] = [];
+  const rest = text.replace(INVOKE_RE, (_m, name: string, body: string) => {
+    const input: Record<string, unknown> = {};
+    for (const [, key, value] of body.matchAll(PARAM_RE)) {
+      const v = value.trim();
+      try { input[key] = /^[[{"]|^(?:true|false|null|-?\d+(?:\.\d+)?)$/.test(v) ? JSON.parse(v) : v; } catch { input[key] = v; }
+    }
+    calls.push({ name, input });
+    return "";
+  });
+  return calls.length ? { text: rest.replace(WRAPPER_RE, ""), calls } : { text, calls };
+}
+
+export function parseReply(raw: string): { text: string; calls: { name: string; input: unknown }[]; broken: number; reasons: string[] } {
+  const cut = cutFabricated(raw); // anything the model wrote as if it were a tool result is dropped
+  const inv = invokeCalls(cut.text);
+  const text = inv.text;
+  const calls: { name: string; input: unknown }[] = [...inv.calls];
   const reasons: string[] = [];
   let broken = 0;
 

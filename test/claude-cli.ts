@@ -59,6 +59,15 @@ check("fenced JSON inside the block, and other argument names", () => {
   assert.deepEqual(r.calls, [{ name: "find_text", input: { text: "hi" } }]);
 });
 
+check("Claude's own <invoke> format is a real call (seen live: the fix step ended with 0 changes)", () => {
+  const r = parseReply('\n<invoke name="read_target">\n<parameter name="target">acfv:hp_rethink_slides_0_poster:6</parameter>\n</invoke>\n</tool_call>');
+  assert.deepEqual(r.calls, [{ name: "read_target", input: { target: "acfv:hp_rethink_slides_0_poster:6" } }]);
+  assert.equal(r.text, "");
+  const two = parseReply('Checking.\n<function_calls><invoke name="a"><parameter name="n">2</parameter><parameter name="o">{"x":true}</parameter></invoke><invoke name="b"></invoke></function_calls>');
+  assert.deepEqual(two.calls, [{ name: "a", input: { n: 2, o: { x: true } } }, { name: "b", input: {} }]);
+  assert.equal(two.text, "Checking.");
+});
+
 check("stringified arguments are parsed", () => {
   const r = parseReply('<tool_call>{"name":"t","input":"{\\"a\\":1}"}</tool_call>');
   assert.deepEqual(r.calls[0].input, { a: 1 });
