@@ -1,3 +1,4 @@
+import { api } from "../api";
 import { useContext } from "react";
 import { PreviewSite, needsGuest, openExternal } from "../workspace/guest";
 import { Icon } from "../icons";
@@ -43,7 +44,9 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
         remarkPlugins={[remarkGfm]}
         components={{
           pre: CodeBlock,
-          a: ({ node: _n, ...p }) => needsGuest(site, p.href ?? "") ? <span>
+          a: ({ node: _n, ...p })  => /^\/jobs\/[\w-]+\/meshes\/[a-f0-9-]{36}\.glb$/.test(p.href ?? "") ?
+            <button type="button" className="fd-link" onClick={() => void api.downloadMesh(p.href!).catch(() => window.alert("Could not download this mesh. Check your access and try again."))}>{p.children}</button>
+          : needsGuest(site, p.href ?? "") ? <span>
             <button type="button" className="fd-link" onClick={() => linkOpener?.(p.href!)}>{/^https?:/.test(String(p.children)) ? "Draft preview" : p.children} · Open</button>
             <button type="button" className="ghost-icon xs" aria-label="Open in browser" title="Open in browser" onClick={() => openExternal(site, p.href!)}><Icon.External size={13} /></button>
           </span> : <a {...p} target="_blank" rel="noreferrer" onClick={(e) => {

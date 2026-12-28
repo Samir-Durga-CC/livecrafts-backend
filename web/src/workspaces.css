@@ -34,3 +34,24 @@
   .ws-members thead th:nth-child(3), .ws-members td:nth-child(3) { display: none; }
   .ws-sites .select-native { max-width: none; flex: 1 1 100%; }
 }
+
+/* ---- /resources (ResourcesPage.tsx) */
+.res-section { margin-top: 24px; }
+.res-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.res-h { font-family: var(--display); font-weight: 500; font-size: 18px; margin: 0 0 12px; }
+.res-head .res-h { margin: 0; }
+.res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.res-card { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.res-card-head { display: flex; align-items: center; gap: 12px; }
+.res-card-head h3 { margin: 0; font-weight: 500; font-size: 16px; }
+.res-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 0; }
+.res-facts dt { font-size: 12.5px; color: var(--fg-3); }
+.res-facts dd { margin: 2px 0 0; font-size: 14px; color: var(--fg); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.res-limit .input { max-width: 110px; }
+.res-events { padding: 4px 0; }
+.res-event { display: flex; gap: 12px; align-items: flex-start; padding: 12px 20px; border-top: 1px solid var(--line); }
+.res-event:first-child { border-top: 0; }
+.res-event-title { color: var(--fg); font-size: 14px; }
+.res-event-detail { color: var(--fg-3); margin-top: 4px; white-space: pre-wrap; word-break: break-word; max-height: 4.5em; overflow: hidden; }
+.danger-text { color: var(--danger); }
+@media (max-width: 480px) { .res-facts { grid-template-columns: 1fr; } .res-grid { grid-template-columns: 1fr; } }

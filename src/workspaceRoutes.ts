@@ -2,7 +2,10 @@ import type { RouteContext } from "./adminRoutes.js";
 import { accounts, publicAccount } from "./accounts.js";
 import { isStaff, type Caller } from "./auth.js";
 import { readUsage } from "./usage.js";
-import { DEFAULT_WORKSPACE } from "./workspaceContext.js";
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
+import { browserStats } from "./browser.js";
+import { connector } from "./connector.js";
+import { sandboxCount } from "./shellSandbox/index.js";
 import { WorkspaceError, workspaces as defaultWorkspaces, type Actor, type Workspaces } from "./workspaces.js";
 
 /**
@@ -20,6 +23,9 @@ import { WorkspaceError, workspaces as defaultWorkspaces, type Actor, type Works
  *   DELETE /workspaces/:id/dashboards/:dashId        its websites become unassigned   admin
  *   PUT    /workspaces/:id/sites/:siteId             { dashboardId | null }  distribute a website   admin
  *   POST   /workspaces/:id/sites/:siteId/move        { to }  another workspace         global owner
+ *   GET    /workspaces/resources                     the owner's Resources page: every workspace's sandboxes, limits, browser, usage, failures   global owner
+ *   PUT    /workspaces/resources/:id                 { sandboxes }  a workspace's limit       global owner
+ *   GET    /workspaces/events?since=                 failures in the workspaces the caller runs (owner: all; admins: theirs)
  * The app sends the workspace it shows as X-Workspace; server.ts resolves it per request.
  */
 export const actorOf = (c: Caller): Actor =>
@@ -47,6 +53,42 @@ export async function handleWorkspaceRoutes(c: RouteContext, o: { workspaces?: W
       const b = await readJson(req);
       const w = ws.create(String(b.name ?? ""), actor);
       return send(res, 201, w), true;
+    }
+
+    if (route === "GET /workspaces/events") {
+      const mine = actor.globalOwner ? ws.list().map((w) => w.id) : ws.forActor(actor).filter((w) => ws.role(w.id, actor) === "admin").map((w) => w.id);
+      const since = url.searchParams.get("since") ?? undefined;
+      const names = Object.fromEntries(ws.list().map((w) => [w.id, w.name]));
+      return send(res, 200, { events: ws.events(mine, since, 100).map((e) => ({ ...e, workspaceName: names[e.workspaceId], siteName: e.siteId ? o.siteName?.(e.siteId) : undefined })) }), true;
+    }
+    if (url.pathname === "/workspaces/resources" || url.pathname.startsWith("/workspaces/resources/")) {
+      if (!actor.globalOwner) return send(res, 403, { error: "Only the platform owner sees resources." }), true;
+      const rid = url.pathname.split("/")[3];
+      if (rid && req.method === "PUT") {
+        if (!ws.get(rid)) return send(res, 404, { error: "Unknown workspace." }), true;
+        const b = await readJson(req);
+        return send(res, 200, { limits: ws.setLimits(rid, { sandboxes: b.sandboxes }) }), true;
+      }
+      if (rid || req.method !== "GET") return send(res, 404, { error: "Unknown address." }), true;
+      const month = new Date().toISOString().slice(0, 7);
+      const usage = readUsage(month, () => true);
+      const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+      const list = await Promise.all(ws.list().map((w) => wsContext.run(w.id, async () => {
+        const c = ws.publicCredentials(w.id);
+        const rows = usage.filter((r) => (r.workspace ?? DEFAULT_WORKSPACE) === w.id);
+        const con = connector.info();
+        return {
+          id: w.id, name: w.name, isDefault: w.id === DEFAULT_WORKSPACE,
+          members: ws.members(w.id).length, sites: ws.sitesIn(w.id).length,
+          limits: ws.limits(w.id),
+          sandboxes: await sandboxCount(),
+          ai: w.id === DEFAULT_WORKSPACE ? { own: "platform keys" } : { keys: Object.keys(c.providers).length, claude: !!c.claudeSubscription, codex: !!c.codexSubscription, railway: !!c.railway },
+          computer: { connected: !!con.connected, machine: con.machine },
+          usage: { tokens: rows.reduce((n, r) => n + r.total, 0), steps: rows.length },
+          failures24h: ws.events([w.id], dayAgo, 1000).reduce((n, e) => n + (e.count ?? 1), 0),
+        };
+      })));
+      return send(res, 200, { month, workspaces: list, browser: browserStats() }), true;
     }
 
     const m = url.pathname.match(/^\/workspaces\/([\w-]+)(?:\/(credentials|members|dashboards|sites)(?:\/([\w-]+))?(?:\/(move))?)?$/);

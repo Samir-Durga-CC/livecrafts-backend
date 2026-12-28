@@ -291,6 +291,7 @@ export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<Ti
   const i = item.input ?? {};
   const a = item.answer;
   const TITLES: Record<string, string> = {
+    mcp_hunyuan3d_generate_mesh: "Upload image to Tencent Hunyuan3D-2",
     set_content: "Change content", upload_media_from_chat: web ? "Add a picture to the website" : "Upload image to the Media Library", undo_last_change: "Undo the last change",
     edit_file: "Edit a file", restore_file: "Restore a file from its backup", create_file: "Create a new file",
     create_page: "Create a new page", create_post: "Create a new blog post", edit_post_content: "Change page content",
@@ -311,6 +312,7 @@ export function Approval({ item, onAnswer, busy, onBrowser }: { item: Extract<Ti
         <span className="ap-ico">{a ? (a.approved ? <Icon.Check size={15} /> : <Icon.Close size={15} />) : <Icon.Shield size={15} />}</span>
         <div className="ap-titles">
           <div className="ap-title">{title}</div>
+          {item.tool === "mcp_hunyuan3d_generate_mesh" && <div className="ap-sub">Send {String(i.fileId)} to Tencent’s public Hugging Face Space to generate an untextured GLB. Shared ZeroGPU quota applies.</div>}
           {i.reason && <div className="ap-sub">{i.reason}</div>}
         </div>
         <span className="ap-status">{a ? (a.approved ? "Approved" : "Denied") : "Needs approval"}</span>

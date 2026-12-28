@@ -22,13 +22,18 @@ import { DEFAULT_WORKSPACE, wsContext, type WorkspaceCredentials } from "./works
  * held in memory and written through, so the reads that every request makes stay synchronous. One backend process.
  */
 export type MemberRole = "admin" | "member";
-export interface Workspace { id: string; name: string; createdAt: string; createdBy?: string }
+export interface Workspace { id: string; name: string; createdAt: string; createdBy?: string; /** JSON of WorkspaceLimits */ limits?: string }
+/** Resources one workspace may hold at once (the owner sets them on the Resources page; equal by default). */
+export interface WorkspaceLimits { sandboxes: number }
+export const DEFAULT_LIMITS: WorkspaceLimits = { sandboxes: Number(process.env.LC_WORKSPACE_SANDBOXES) || 5 };
+/** Something that went wrong in a workspace: a failed chat or run, an error, a limit reached. */
+export interface WorkspaceEvent { id: string; workspaceId: string; at: string; kind: "failed" | "error" | "limit"; title: string; detail?: string; siteId?: string; jobId?: string; count?: number }
 export interface Member { workspaceId: string; accountId: string; role: MemberRole; addedAt: string }
 export interface Dashboard { id: string; workspaceId: string; name: string; createdAt: string }
 export interface SiteLink { siteId: string; workspaceId: string; dashboardId?: string; host: string }
 interface CredentialRow { workspaceId: string; data: string; updatedAt: string }
 
-interface State { workspaces: Workspace[]; members: Member[]; dashboards: Dashboard[]; sites: SiteLink[]; credentials: CredentialRow[] }
+interface State { workspaces: Workspace[]; members: Member[]; dashboards: Dashboard[]; sites: SiteLink[]; credentials: CredentialRow[]; events: WorkspaceEvent[] }
 type Table = keyof State;
 
 export class WorkspaceError extends Error {
@@ -49,7 +54,7 @@ export function siteHost(url: string): string {
 
 interface Backend { load(): Promise<State>; upsert(t: Table, row: any): Promise<void>; remove(t: Table, key: Record<string, string>): Promise<void>; close?(): Promise<void> }
 
-const empty = (): State => ({ workspaces: [], members: [], dashboards: [], sites: [], credentials: [] });
+const empty = (): State => ({ workspaces: [], members: [], dashboards: [], sites: [], credentials: [], events: [] });
 
 export class JsonBackend implements Backend {
   private state = empty();
@@ -60,17 +65,18 @@ export class JsonBackend implements Backend {
   async remove(t: Table, key: Record<string, string>) { (this.state as any)[t] = (this.state[t] as any[]).filter((r) => !same(keyOf(t, r), key)); this.save(); }
 }
 
-const KEYS: Record<Table, string[]> = { workspaces: ["id"], members: ["workspaceId", "accountId"], dashboards: ["id"], sites: ["siteId"], credentials: ["workspaceId"] };
+const KEYS: Record<Table, string[]> = { workspaces: ["id"], members: ["workspaceId", "accountId"], dashboards: ["id"], sites: ["siteId"], credentials: ["workspaceId"], events: ["id"] };
 const keyOf = (t: Table, row: any) => Object.fromEntries(KEYS[t].map((k) => [k, row[k]]));
 const same = (a: Record<string, string>, b: Record<string, string>) => Object.keys(a).every((k) => a[k] === b[k]);
 
 /** Postgres: one table per kind; columns in snake_case. */
 const PG: Record<Table, { table: string; cols: Record<string, string> }> = {
-  workspaces: { table: "workspaces", cols: { id: "id", name: "name", createdAt: "created_at", createdBy: "created_by" } },
+  workspaces: { table: "workspaces", cols: { id: "id", name: "name", createdAt: "created_at", createdBy: "created_by", limits: "limits" } },
   members: { table: "workspace_members", cols: { workspaceId: "workspace_id", accountId: "account_id", role: "role", addedAt: "added_at" } },
   dashboards: { table: "dashboards", cols: { id: "id", workspaceId: "workspace_id", name: "name", createdAt: "created_at" } },
   sites: { table: "workspace_sites", cols: { siteId: "site_id", workspaceId: "workspace_id", dashboardId: "dashboard_id", host: "host" } },
   credentials: { table: "workspace_credentials", cols: { workspaceId: "workspace_id", data: "data", updatedAt: "updated_at" } },
+  events: { table: "workspace_events", cols: { id: "id", workspaceId: "workspace_id", at: "at", kind: "kind", title: "title", detail: "detail", siteId: "site_id", jobId: "job_id", count: "count" } },
 };
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -86,6 +92,11 @@ CREATE TABLE IF NOT EXISTS workspace_sites (
 CREATE UNIQUE INDEX IF NOT EXISTS workspace_sites_host ON workspace_sites (host) WHERE host <> '';
 CREATE TABLE IF NOT EXISTS workspace_credentials (
   workspace_id text PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE, data text NOT NULL, updated_at text NOT NULL);
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS limits text;
+CREATE TABLE IF NOT EXISTS workspace_events (
+  id text PRIMARY KEY, workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, at text NOT NULL,
+  kind text NOT NULL, title text NOT NULL, detail text, site_id text, job_id text, count integer);
+CREATE INDEX IF NOT EXISTS workspace_events_ws_at ON workspace_events (workspace_id, at);
 `;
 
 export class PgBackend implements Backend {
@@ -151,6 +162,7 @@ export interface PublicCredentials {
   codexSubscription?: string;
   railway?: { token: string; kind?: string; environmentId?: string };
 }
+const EVENTS_KEPT = 300;
 const tail = (s?: string) => (s ? `••••${s.slice(-4)}` : "");
 
 /** Who may do what: a global owner (or the root key) manages every workspace. */
@@ -185,6 +197,8 @@ export class Workspaces {
       credentials: (id) => this.credentials(id), siteWorkspace: (id) => this.siteWorkspace(id),
       connectorHashes: () => this.s.workspaces.filter((w) => w.id !== DEFAULT_WORKSPACE).map((w) => ({ workspaceId: w.id, hash: this.credentials(w.id).connectorTokenHash ?? "" })).filter((x) => x.hash),
       setConnectorHash: (id, hash) => this.setCredentials(id, { connectorTokenHash: hash }),
+      limits: (id) => this.limits(id),
+      reportFailure: (e) => { try { this.addEvent(e); } catch { /* never let a report break the caller */ } },
     });
     await this.flush();
     return this;
@@ -204,6 +218,42 @@ export class Workspaces {
   private drop(t: Table, key: Record<string, string>) {
     (this.s as any)[t] = (this.s[t] as any[]).filter((r) => !same(keyOf(t, r), key));
     this.writes = this.writes.then(() => this.backend.remove(t, key)).catch((e) => console.error(`[workspaces] could not delete from ${t}:`, e?.message ?? e));
+  }
+
+  // limits and failures (the owner's Resources page)
+  limits(id: string): WorkspaceLimits {
+    const w = this.get(id);
+    try { return { ...DEFAULT_LIMITS, ...(w?.limits ? JSON.parse(w.limits) : {}) }; } catch { return { ...DEFAULT_LIMITS }; }
+  }
+  setLimits(id: string, patch: Partial<WorkspaceLimits>) {
+    const w = this.mustGet(id);
+    const next = this.limits(id);
+    if (patch.sandboxes !== undefined) {
+      const n = Math.floor(Number(patch.sandboxes));
+      if (!(n >= 0 && n <= 100)) throw new WorkspaceError(400, "Sandboxes must be a number from 0 to 100.");
+      next.sandboxes = n;
+    }
+    this.put("workspaces", { ...w, limits: JSON.stringify(next) });
+    return next;
+  }
+  /** Keeps the last EVENTS_KEPT per workspace; the same title again within 10 minutes only counts up. */
+  addEvent(e: Omit<WorkspaceEvent, "id" | "at" | "workspaceId"> & { workspaceId?: string }) {
+    const workspaceId = e.workspaceId && this.get(e.workspaceId) ? e.workspaceId : (e.siteId ? this.siteWorkspace(e.siteId) : DEFAULT_WORKSPACE);
+    const at = new Date().toISOString();
+    const title = String(e.title ?? "").slice(0, 200) || "Something failed";
+    const detail = e.detail ? String(e.detail).slice(0, 1000) : undefined;
+    const recent = this.s.events.find((x) => x.workspaceId === workspaceId && x.title === title && x.siteId === e.siteId && Date.now() - Date.parse(x.at) < 10 * 60_000);
+    if (recent) { this.put("events", { ...recent, at, detail: detail ?? recent.detail, count: (recent.count ?? 1) + 1 }); return recent.id; }
+    const ev: WorkspaceEvent = { id: "ev_" + crypto.randomBytes(6).toString("hex"), workspaceId, at, kind: e.kind, title, ...(detail ? { detail } : {}), ...(e.siteId ? { siteId: e.siteId } : {}), ...(e.jobId ? { jobId: e.jobId } : {}), count: 1 };
+    this.put("events", ev);
+    const mine = this.s.events.filter((x) => x.workspaceId === workspaceId).sort((a, b) => a.at.localeCompare(b.at));
+    for (const old of mine.slice(0, Math.max(0, mine.length - EVENTS_KEPT))) this.drop("events", { id: old.id });
+    return ev.id;
+  }
+  /** Newest first; since = an ISO time (only later ones). */
+  events(workspaceIds: string[], since?: string, limit = 100): WorkspaceEvent[] {
+    const ids = new Set(workspaceIds);
+    return this.s.events.filter((x) => ids.has(x.workspaceId) && (!since || x.at > since)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
   }
 
   // workspaces
@@ -246,6 +296,7 @@ export class Workspaces {
     for (const m of this.members(id)) this.drop("members", { workspaceId: id, accountId: m.accountId });
     for (const d of this.dashboards(id)) this.drop("dashboards", { id: d.id });
     this.drop("credentials", { workspaceId: id });
+    for (const e of this.s.events.filter((x) => x.workspaceId === id)) this.drop("events", { id: e.id });
     this.plain.delete(id);
     this.drop("workspaces", { id });
   }

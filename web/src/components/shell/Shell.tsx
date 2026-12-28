@@ -15,6 +15,7 @@ import { InstructionsDialog, PasswordDialog } from "../AccountDialogs";
 import { JiraDialog } from "../JiraDialog";
 import { SiteDialog, WebSiteDialog, TokenDialog } from "../Dialogs";
 import { NotificationBell } from "../NotificationBell";
+import { useFailureAlerts } from "../FailureAlerts";
 import { SignIn } from "../SignIn";
 import { SitesDialog } from "../SitesDialog";
 import { Sheet, Tip, UiRoot, cx, toast, useMediaQuery, useTheme, type ThemePref } from "../ui";
@@ -25,7 +26,7 @@ import { Mark, Wordmark } from "./DoraMark";
 
 const LABEL: Record<RouteKey, string> = {
   dashboard: "Websites", chat: "Chat", chats: "Chats", autopilot: "Automation", run: "Automation run", support: "Support", tasks: "Tasks",
-  admin: "Admin", usage: "Usage", library: "Library", workspace: "Workspace",
+  admin: "Admin", usage: "Usage", library: "Library", workspace: "Workspace", resources: "Resources",
 };
 
 const busy = (j: JobSummary) => j.status === "running" || j.status === "queued";
@@ -74,6 +75,7 @@ const RAIL_KEY = "lc_shell_rail";
  */
 export function Shell({ route, children }: { route: Route; children: ReactNode }) {
   const shell = useShell();
+  useFailureAlerts();
   const wide = useMediaQuery("(min-width: 900px)");
   const sidebar = useSidebarWidth();
   const [rail, setRail] = useState(() => localStorage.getItem(RAIL_KEY) === "1");
@@ -301,6 +303,7 @@ function Workspace() {
                 </MenuItem>
               ))}
               <MenuItem onSelect={() => navigate("/workspace")}><Icon.Settings size={15} />Workspace settings</MenuItem>
+              {(shell.me?.root || shell.me?.account?.role === "owner") && <MenuItem onSelect={() => navigate("/resources")}><Lu.Gauge size={15} />Resources (all workspaces)</MenuItem>}
               {list.canCreate && <MenuItem onSelect={() => setCreating(true)}><Icon.Plus size={15} />New workspace</MenuItem>}
             </MenuGroup>
             <MenuSeparator />

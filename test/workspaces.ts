@@ -263,6 +263,54 @@ r = await call(tokOwner, "GET", "/sites", undefined, DEFAULT_WORKSPACE);
 assert.deepEqual(r.body, []);
 ok("routes: an owner moves a website to another workspace and it changes hands");
 
+// limits, failures and the owner's Resources page
+assert.equal(workspaces.limits(asha).sandboxes, 5, "every workspace gets the same sandbox limit by default");
+r = await call(tokDev, "GET", "/workspaces/resources");
+assert.equal(r.status, 403, "only the platform owner sees resources");
+r = await call(tokOwner, "PUT", `/workspaces/resources/${asha}`, { sandboxes: 2 });
+assert.equal(r.status, 200);
+assert.equal(workspaces.limits(asha).sandboxes, 2);
+assert.equal((await call(tokOwner, "PUT", `/workspaces/resources/${asha}`, { sandboxes: -1 })).status, 400);
+wsContext.reportFailure({ kind: "failed", title: "Chat failed: fix header", siteId: "site_main", detail: "no key" });
+wsContext.reportFailure({ kind: "failed", title: "Chat failed: fix header", siteId: "site_main", detail: "no key" });
+wsContext.run(DEFAULT_WORKSPACE, () => wsContext.reportFailure({ kind: "error", title: "Owner-only error" }));
+r = await call(tokOwner, "GET", "/workspaces/resources");
+assert.equal(r.status, 200);
+const ashaRes = r.body.workspaces.find((w: any) => w.id === asha);
+assert.equal(ashaRes.limits.sandboxes, 2);
+assert.equal(ashaRes.failures24h, 2, "a repeated failure counts up");
+assert.equal(typeof r.body.browser.slots, "number");
+r = await call(tokDev, "GET", "/workspaces/events");
+assert.deepEqual(r.body.events.map((e: any) => [e.title, e.count, e.workspaceId]), [["Chat failed: fix header", 2, asha]], "an admin hears only about the workspace they run (the site's)");
+r = await call(tokOwner, "GET", "/workspaces/events");
+assert.equal(r.body.events.length, 2, "the owner hears about every workspace");
+ok("resources: equal default limits the owner changes; failures go to the site's workspace, its admins and the owner");
+
+// the server's browser is shared fairly: alone a workspace uses every slot, together each gets an equal share
+{
+  process.env.LC_BROWSER_MAX_PAGES = "2";
+  const { takePageSlot, browserStats } = await import("../src/browser.js");
+  const a1 = await wsContext.run("ws_a", () => takePageSlot());
+  const a2 = await wsContext.run("ws_a", () => takePageSlot());
+  let bGot = false;
+  const b = wsContext.run("ws_b", () => takePageSlot()).then((f) => { bGot = true; return f; });
+  let a3Got = false;
+  const a3 = wsContext.run("ws_a", () => takePageSlot()).then((f) => { a3Got = true; return f; });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(bGot, false);
+  assert.deepEqual(browserStats().waiting, { ws_b: 1, ws_a: 1 });
+  a1();
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(bGot, true, "the freed slot goes to the other workspace, not to the one already holding its share");
+  assert.equal(a3Got, false);
+  (await b)(); a2();
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(a3Got, true);
+  (await a3)();
+  delete process.env.LC_BROWSER_MAX_PAGES;
+  ok("browser: one workspace alone uses every page slot; when two want them, each gets its share");
+}
+
 app.close();
 await workspaces.close();
 console.log(`\n${passed} workspace checks passed`);

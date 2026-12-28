@@ -152,7 +152,7 @@ export interface BackgroundLogEntry {
 export interface McpServerConfig {
   id: string;
   name: string;
-  transport: "http" | "sse" | "stdio";
+  transport: "http" | "sse" | "stdio" | "builtin";
   enabled: boolean;
   url?: string;
   headers?: Record<string, string>;
@@ -167,7 +167,7 @@ export interface McpServerConfig {
 export interface McpPreset {
   id: string;
   name: string;
-  transport: "http" | "sse" | "stdio";
+  transport: "http" | "sse" | "stdio" | "builtin";
   description: string;
   url?: string;
   command?: string;

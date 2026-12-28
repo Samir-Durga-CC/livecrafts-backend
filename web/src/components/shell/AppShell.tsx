@@ -7,7 +7,7 @@ import { Sheet, UiRoot, cx, useMediaQuery, useTheme, type ThemePref } from "../u
 import { useShellMaybe } from "./ShellContext";
 import { Mark, Wordmark } from "./Shell";
 
-export type NavKey = "dashboard" | "chats" | "chat" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library" | "workspace";
+export type NavKey = "dashboard" | "chats" | "chat" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library" | "workspace" | "resources";
 type Me = { root: boolean; account: AccountInfo | null } | null;
 
 const NAV: Array<{ key: NavKey; href: string; label: string; icon: ReactNode; staff?: boolean; group?: "library" }> = [

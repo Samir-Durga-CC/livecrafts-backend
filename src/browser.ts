@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
 /// <reference lib="dom" />
 import fs from "node:fs";
 import path from "node:path";
@@ -230,13 +231,39 @@ export const pageSlots = (): number => {
   return cfg && isSingleSessionSteel(cfg.apiUrl) ? 2 : 4;
 };
 let pagesOpen = 0;
-const pageWaiters: Array<() => void> = [];
+/**
+ * Fair between workspaces: while more than one workspace wants pages, each may hold an equal share of the slots
+ * (at least one); a workspace alone may use them all.
+ */
+const openBy = new Map<string, number>();
+const pageWaiters: Array<{ ws: string; go: () => void }> = [];
+const waitStats = { waits: 0, waitedMs: 0, since: Date.now() };
+const shareOf = (ws: string) => {
+  const active = new Set<string>([ws, ...pageWaiters.map((w) => w.ws)]);
+  for (const [w, n] of openBy) if (n > 0) active.add(w);
+  return active.size > 1 ? Math.max(1, Math.floor(pageSlots() / active.size)) : pageSlots();
+};
+const canTake = (ws: string) => pagesOpen < pageSlots() && (openBy.get(ws) ?? 0) < shareOf(ws);
+/** For the owner's Resources page: slots, who holds them, who waits. */
+export function browserStats() {
+  const waiting: Record<string, number> = {};
+  for (const w of pageWaiters) waiting[w.ws] = (waiting[w.ws] ?? 0) + 1;
+  return { slots: pageSlots(), open: pagesOpen, openBy: Object.fromEntries([...openBy].filter(([, n]) => n > 0)), waiting, waits: waitStats.waits, avgWaitMs: waitStats.waits ? Math.round(waitStats.waitedMs / waitStats.waits) : 0, since: new Date(waitStats.since).toISOString() };
+}
 /** Wait for a free page slot; the returned function frees it (once). A slot is freed after 3 min at the latest. */
 export async function takePageSlot(): Promise<() => void> {
-  while (pagesOpen >= pageSlots()) await new Promise<void>((r) => pageWaiters.push(r));
+  const ws = wsContext.current() ?? DEFAULT_WORKSPACE;
+  const t0 = Date.now();
+  let waited = false;
+  while (!canTake(ws)) { waited = true; await new Promise<void>((r) => pageWaiters.push({ ws, go: r })); }
+  if (waited) { waitStats.waits++; waitStats.waitedMs += Date.now() - t0; }
   pagesOpen++;
+  openBy.set(ws, (openBy.get(ws) ?? 0) + 1);
   let freed = false;
-  const free = () => { if (freed) return; freed = true; clearTimeout(cap); pagesOpen--; pageWaiters.shift()?.(); };
+  const free = () => {
+    if (freed) return; freed = true; clearTimeout(cap); pagesOpen--; openBy.set(ws, Math.max(0, (openBy.get(ws) ?? 1) - 1));
+    for (const w of pageWaiters.splice(0)) w.go(); // each looks again: the next allowed one takes the slot
+  };
   const cap = setTimeout(free, 3 * 60_000);
   cap.unref?.();
   return free;

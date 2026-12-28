@@ -163,6 +163,13 @@ export function McpSection() {
     }).catch((e) => setErr((e as Error).message));
   }, []);
 
+  const [query, setQuery] = useState("");
+  const matches = (item: McpPreset | McpServerConfig) =>
+    [item.id, item.name, item.description, item.transport, ...(testResult?.id === item.id ? testResult.tools?.map(t => t.name) ?? [] : [])]
+      .join(" ").toLowerCase().includes(query.toLowerCase().trim());
+  const available = presets.filter(p => matches(p) && !servers.some(s => s.id === p.id));
+  const configured = servers.filter(matches);
+
   const openPreset = (p: McpPreset) => {
     setErr("");
     setTestResult(null);
@@ -235,18 +242,22 @@ export function McpSection() {
       <div className="int-head">
         <span className="int-logo"><Icon.Plug size={18} /></span>
         <div className="grow">
-          <h2>External MCP Servers</h2>
-          <p className="muted small">Plug in Figma MCP, Whisper MCP, Playwright MCP, Steel MCP, Firecrawl, GitHub, or any custom HTTP/SSE/Stdio MCP server. Enabled tools attach automatically to every agent run.</p>
+          <h2>MCP servers</h2>
+          <p className="muted small">Find a preset or connect a custom server. Test a saved server to see its tools.</p>
         </div>
         <button className="btn primary sm" onClick={() => { setEditing({ transport: "http", enabled: true, name: "" }); setArgsText(""); setHeadersJson(""); setEnvJson(""); }}>
           <Icon.Plus size={14} /> Add custom MCP
         </button>
       </div>
 
-      {presets.length > 0 && (
+      <div className="sc-form">
+        <input type="search" aria-label="Find MCP servers" placeholder="Search servers and tools" value={query} onChange={e => setQuery(e.target.value)} />
+      </div>
+      {query && !available.length && !configured.length && <p className="muted small">No matching servers or tools.</p>}
+      {available.length > 0 && (
         <div className="mcp-presets">
           <span className="muted small">Quick presets:</span>
-          {presets.map((p) => (
+          {available.map((p) => (
             <button key={p.id} type="button" className="rbtn" onClick={() => openPreset(p)} title={p.description}>
               + {p.name}
             </button>
@@ -256,6 +267,11 @@ export function McpSection() {
 
       {editing && (
         <form className="sc-form mcp-editor" onSubmit={save}>
+          {editing.transport === "builtin" ? <div>
+            <b>Tencent Hunyuan3D-2</b>
+            <p>Use <code>generate_mesh</code> in DORA chat to turn an attached PNG, JPEG or WebP into an untextured GLB. Each upload to Tencent’s public Hugging Face Space requires approval.</p>
+            <p className="muted small">No local GPU or API key required. Shared ZeroGPU quotas and queues apply. Test checks the API without uploading. Review the <a href="https://huggingface.co/tencent/Hunyuan3D-2/blob/main/LICENSE" target="_blank" rel="noreferrer">license and regional restrictions</a> before use.</p>
+          </div> : <>
           <div className="mcp-row">
             <label>Name <input required value={editing.name ?? ""} onChange={(e) => setEditing({ ...editing, name: e.target.value })} placeholder="Figma MCP" /></label>
             <label>ID <input value={editing.id ?? ""} onChange={(e) => setEditing({ ...editing, id: e.target.value })} placeholder="auto-generated" /></label>
@@ -281,6 +297,7 @@ export function McpSection() {
               <label>Headers JSON (optional) <textarea rows={2} value={headersJson} onChange={(e) => setHeadersJson(e.target.value)} placeholder='{"Authorization": "Bearer ..."}' /></label>
             </>
           )}
+          </>}
           <div className="dialog-actions left">
             <button className="btn primary sm" disabled={busy === "save"}>{busy === "save" ? "Saving…" : "Save MCP"}</button>
             <button type="button" className="btn sm" onClick={() => setEditing(null)}>Cancel</button>
@@ -289,16 +306,16 @@ export function McpSection() {
       )}
 
       <div className="conn-grid" style={{ marginTop: 10 }}>
-        {servers.length === 0 && !editing && (
+        {!query && servers.length === 0 && !editing && (
           <div className="wb-empty">No external MCP servers configured yet. Pick a preset above or click “Add custom MCP”.</div>
         )}
-        {servers.map((s) => (
+        {configured.map((s) => (
           <div key={s.id} className={`conn-card ${s.enabled ? "ready" : ""}`}>
             <div className="conn-top" style={{ cursor: "default" }}>
               <span className={`sc-dot ${s.enabled ? "ok" : "off"}`} />
               <div className="grow">
                 <b>{s.name} <code className="dim small">({s.transport})</code></b>
-                <small>{s.transport === "stdio" ? `${s.command} ${(s.args ?? []).join(" ")}` : s.url}</small>
+                <small>{s.transport === "builtin" ? s.description : s.transport === "stdio" ? `${s.command} ${(s.args ?? []).join(" ")}` : s.url}</small>
               </div>
               <button className="rbtn" disabled={!!busy} onClick={() => void toggleEnabled(s)}>{s.enabled ? "Enabled" : "Disabled"}</button>
               <button className="rbtn" disabled={!!busy} onClick={() => void testOne(s.id)}>{busy === "test:" + s.id ? "Testing…" : "Test"}</button>

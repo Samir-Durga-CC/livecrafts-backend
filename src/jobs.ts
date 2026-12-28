@@ -954,6 +954,13 @@ export class JobRunner {
       job.title = this.deriveTitle(job);
     }
     this.emit(job, "status", { status, ...extra });
+    if (status === "failed") {
+      wsContext.reportFailure({
+        kind: "failed", title: `${job.origin ? "Run" : "Chat"} failed: ${(job.title || job.prompt || "").slice(0, 80)}`,
+        detail: String(job.error ?? extra.error ?? "").slice(0, 600), siteId: job.siteId, jobId: job.id,
+        workspaceId: job.workspaceId ?? (job.siteId ? wsContext.siteWorkspace(job.siteId) : undefined),
+      });
+    }
   }
 
   /** Derive a short, relevant, unique title from the conversation (skipping vague greetings like "hi"). */
@@ -1105,9 +1112,13 @@ export class JobRunner {
       const jiraWho = job.accountId ?? (job.actor ? "" : "_root");
       const jiraConn = project?.jira?.projectKey && jiraWho ? secrets.jira(jiraWho) : null;
       const abortSignal = AbortSignal.any([AbortSignal.timeout(config.jobTimeoutMs), ctl.abort.signal]);
-      // The central agent only reads and delegates: its own tools, never the person's extra MCP servers.
+      // Central chat may only add the built-in mesh adapter.
       const centralKit = central ? await this.centralKit(job, abortSignal) : undefined;
-      mcpBundle = central ? null : await connectEnabledMcpTools({ ...(storedSite ? { site } : {}), abortSignal }).catch(() => null);
+      mcpBundle = await connectEnabledMcpTools({
+        ...(storedSite && !central ? { site } : {}), abortSignal, central: !!central,
+        mesh: { jobId: job.id, signal: abortSignal, fileIds: job.events.flatMap(e =>
+          e.type === "user" && Array.isArray(e.data.fileIds) ? e.data.fileIds.filter((id): id is string => typeof id === "string") : []) },
+      }).catch(() => null);
       if (mcpBundle?.connected.length) {
         this.emit(job, "bg_log", {
           level: "info",
@@ -1127,7 +1138,7 @@ export class JobRunner {
         project: project ? { id: project.id, name: project.name, instructions: project.instructions } : undefined,
         approval: { mode, planApproved: mode === "request" && job.planApprovedFor === (job.requestSeq ?? 1) },
         model: centralKit ? centralKit.model : job.model || project?.model,
-        central: centralKit ? { tools: centralKit.tools, instructions: centralKit.instructions } : undefined,
+        central: centralKit ? { tools: { ...centralKit.tools, ...mcpBundle?.tools }, instructions: centralKit.instructions } : undefined,
         actorToken: job.actorToken,
         pageUrl: job.pageUrl,
         ref: `${job.id}#${job.requestSeq ?? 1}`,

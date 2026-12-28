@@ -1,3 +1,4 @@
+import { openHunyuan, checkSpace, type MeshScope } from "./hunyuan.js";
 import { createMCPClient, type MCPClient } from "@ai-sdk/mcp";
 import { Experimental_StdioMCPTransport } from "@ai-sdk/mcp/mcp-stdio";
 import { secrets, type McpServerConfig } from "./secrets.js";
@@ -14,7 +15,7 @@ import { log } from "./usage.js";
 export interface McpPreset {
   id: string;
   name: string;
-  transport: "http" | "sse" | "stdio";
+  transport: "http" | "sse" | "stdio" | "builtin";
   description: string;
   url?: string;
   command?: string;
@@ -24,6 +25,8 @@ export interface McpPreset {
 }
 
 export const MCP_PRESETS: McpPreset[] = [
+  { id:"hunyuan3d", name:"Tencent Hunyuan3D-2", transport:"builtin",
+    description:"Hugging Face ZeroGPU · image to 3D mesh · GLB · generate_mesh · status" },
   {
     id: "wordpress-mcp-adapter",
     name: "WordPress MCP Adapter",
@@ -91,8 +94,12 @@ export const MCP_PRESETS: McpPreset[] = [
   },
 ];
 
-async function openClient(cfg: McpServerConfig, timeoutMs = 8_000): Promise<MCPClient> {
+async function openClient(cfg: McpServerConfig, timeoutMs = 8_000, mesh?: MeshScope): Promise<MCPClient> {
   const create = async (): Promise<MCPClient> => {
+    if (cfg.transport === "builtin" || cfg.id === "hunyuan3d") {
+      if (cfg.id !== "hunyuan3d" || cfg.transport !== "builtin") throw Error("Invalid built-in MCP configuration");
+      return openHunyuan(mesh);
+    }
     if (cfg.transport === "stdio") {
       if (!cfg.command?.trim()) throw new Error(`MCP "${cfg.name}" is missing a command.`);
       const transport = new Experimental_StdioMCPTransport({
@@ -113,10 +120,17 @@ async function openClient(cfg: McpServerConfig, timeoutMs = 8_000): Promise<MCPC
     });
   };
 
-  return await Promise.race([
-    create(),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Timed out connecting to MCP "${cfg.name}" (${timeoutMs}ms)`)), timeoutMs)),
-  ]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      create(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out connecting to MCP "${cfg.name}" (${timeoutMs}ms)`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function testMcpServer(cfg: McpServerConfig): Promise<{
@@ -129,6 +143,7 @@ export async function testMcpServer(cfg: McpServerConfig): Promise<{
   let client: MCPClient | null = null;
   try {
     client = await openClient(cfg, 10_000);
+    if (cfg.transport === "builtin") await checkSpace();
     const rawTools = await client.tools();
     const tools = Object.entries(rawTools).map(([name, def]: [string, any]) => ({
       name,
@@ -156,9 +171,11 @@ export interface McpToolBundle {
 export async function connectEnabledMcpTools(opts: {
   site?: { url: string; username: string; appPassword: string };
   abortSignal?: AbortSignal;
+  central?: boolean;
+  mesh?: MeshScope;
   timeoutMs?: number;
 } = {}): Promise<McpToolBundle> {
-  const servers = secrets.mcpServers().filter((s) => s.enabled);
+  const servers = secrets.mcpServers().filter((s) => s.enabled && (!opts.central || (s.id === "hunyuan3d" && s.transport === "builtin")));
   const tools: Record<string, any> = {};
   const connected: { id: string; name: string; toolCount: number }[] = [];
   const errors: { id: string; name: string; error: string }[] = [];
@@ -220,7 +237,7 @@ export async function connectEnabledMcpTools(opts: {
     ...siteProbes,
     ...servers.map(async (cfg) => {
       try {
-        const client = await openClient(cfg, opts.timeoutMs ?? 6_000);
+        const client = await openClient(cfg, opts.timeoutMs ?? 6_000, opts.mesh);
         await registerClient(cfg.id, cfg.name, client);
       } catch (e) {
         const msg = String((e as Error).message ?? e).slice(0, 250);

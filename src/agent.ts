@@ -426,6 +426,8 @@ export function buildAgent(files: FileStore, opts: BuildOptions = {}): AgentFact
       };
     }
     // The assistant's own wp-admin browser: a draft save follows the mode, anything that goes live always asks.
+    if (job?.extraTools?.mcp_hunyuan3d_generate_mesh)
+      approval.mcp_hunyuan3d_generate_mesh = bg ? { type:"denied", reason:"Uploading an image requires interactive approval." } : "user-approval";
     if (web) approval.deploy_site = "not-applicable"; // it only shows the person the Deploy button
     const wp = !!(hasSite && !web && job?.wpAdmin && job.jobId && browserState() !== false && opts.wpAdmin !== false);
     if (wp) approval.wp_admin_save = bg ? bgStatus("wp_admin_save") : wpAdminSaveApproval(writeStatus);
@@ -495,6 +497,7 @@ function centralAgent(site: Site, job: JobContext, opts: BuildOptions): AgentBun
   const mode: ApprovalMode = job.approval?.mode ?? "auto";
   const delegate = mode === "auto" ? "approved" : "user-approval";
   const approval: Record<string, any> = {};
+  if (job.central!.tools.mcp_hunyuan3d_generate_mesh) approval.mcp_hunyuan3d_generate_mesh = "user-approval";
   for (const name of CENTRAL_DELEGATE_TOOLS) approval[name] = delegate;
   const modelId = job.model || secrets.defaultModel();
   const agent = new ToolLoopAgent({

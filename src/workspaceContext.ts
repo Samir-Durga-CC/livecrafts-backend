@@ -37,7 +37,11 @@ interface Hooks {
   siteWorkspace(siteId: string): string;
   connectorHashes(): { workspaceId: string; hash: string }[];
   setConnectorHash(workspaceId: string, hash: string): void;
+  limits(workspaceId: string): { sandboxes: number };
+  reportFailure(e: FailureReport): void;
 }
+/** A failure to show on the owner's Resources page and in notifications (workspaces.ts keeps it). */
+export interface FailureReport { kind: "failed" | "error" | "limit"; title: string; detail?: string; siteId?: string; jobId?: string; workspaceId?: string }
 let hooks: Hooks | null = null;
 
 export const wsContext = {
@@ -56,5 +60,9 @@ export const wsContext = {
   /** Every workspace's connector token hash (not the default's, which is in secrets.json). */
   connectorHashes(): { workspaceId: string; hash: string }[] { return hooks ? hooks.connectorHashes() : []; },
   setConnectorHash(workspaceId: string, hash: string) { if (!hooks) throw new Error("Workspaces are not loaded."); hooks.setConnectorHash(workspaceId, hash); },
+  /** What the workspace may hold at once (sandboxes). */
+  limits(workspaceId = als.getStore() ?? DEFAULT_WORKSPACE) { return hooks ? hooks.limits(workspaceId) : { sandboxes: Infinity }; },
+  /** Report a failure; the workspace is the one given, else the site's, else the one running now. */
+  reportFailure(e: FailureReport) { hooks?.reportFailure({ ...e, workspaceId: e.workspaceId ?? (e.siteId ? undefined : als.getStore()) }); },
   install(h: Hooks) { hooks = h; },
 };

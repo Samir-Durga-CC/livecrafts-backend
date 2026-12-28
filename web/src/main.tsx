@@ -7,6 +7,7 @@ import LibraryPage from "./LibraryPage";
 import ComponentsPage from "./ComponentsPage";
 import UsagePage from "./UsagePage";
 import WorkspacePage from "./WorkspacePage";
+import ResourcesPage from "./ResourcesPage";
 import AdminPage from "./AdminPage";
 import TasksPage from "./TasksPage";
 import AutopilotPage from "./AutopilotPage";
@@ -57,6 +58,7 @@ function page(route: Route): ReactNode {
     case "admin": return <AdminPage />;
     case "usage": return <UsagePage />;
     case "workspace": return <WorkspacePage />;
+    case "resources": return <ResourcesPage />;
     case "library": return <LibraryPage />;
     default: return (
       <AppShell active="dashboard">

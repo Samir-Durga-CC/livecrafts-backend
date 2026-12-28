@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
  * catches clicks on links to these pages and moves here instead. Anything else (API downloads, other origins, links
  * with a target, modifier-clicks) is left to the browser.
  */
-export type RouteKey = "dashboard" | "chat" | "chats" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library" | "run" | "workspace";
+export type RouteKey = "dashboard" | "chat" | "chats" | "autopilot" | "support" | "tasks" | "admin" | "usage" | "library" | "run" | "workspace" | "resources";
 
 const PAGES: Array<[RegExp, RouteKey]> = [
   [/^\/chat\/?$/, "chat"],
@@ -19,6 +19,7 @@ const PAGES: Array<[RegExp, RouteKey]> = [
   [/^\/admin\/?$/, "admin"],
   [/^\/model-usage\/?$/, "usage"],
   [/^\/workspace\/?$/, "workspace"],
+  [/^\/resources\/?$/, "resources"],
   // The template list, the component gallery and section usage are tabs of one Library page; the old addresses still work.
   [/^\/(library|templates|section-usage)\/?$/, "library"],
 ];

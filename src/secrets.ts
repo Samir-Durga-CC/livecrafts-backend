@@ -15,7 +15,7 @@ interface JiraSecret { siteUrl: string; email: string; token: string; accountNam
 export interface McpServerConfig {
   id: string;
   name: string;
-  transport: "http" | "sse" | "stdio";
+  transport: "http" | "sse" | "stdio" | "builtin";
   enabled: boolean;
   url?: string;
   headers?: Record<string, string>;

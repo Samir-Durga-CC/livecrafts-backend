@@ -28,6 +28,20 @@ const authHeaders = (extra: Record<string, string> = {}): Record<string, string>
 
 export type WorkspaceRole = "admin" | "member";
 export interface WorkspaceRow { id: string; name: string; role: WorkspaceRole | null; sites: number; members: number; isDefault: boolean }
+export interface WorkspaceEvent { id: string; workspaceId: string; workspaceName?: string; at: string; kind: "failed" | "error" | "limit"; title: string; detail?: string; siteId?: string; siteName?: string; jobId?: string; count?: number }
+export interface WorkspaceResources {
+  id: string; name: string; isDefault: boolean; members: number; sites: number;
+  limits: { sandboxes: number };
+  sandboxes: { count: number; running: number; error?: string } | null;
+  ai: { own?: string; keys?: number; claude?: boolean; codex?: boolean; railway?: boolean };
+  computer: { connected: boolean; machine?: string };
+  usage: { tokens: number; steps: number };
+  failures24h: number;
+}
+export interface ResourcesReport {
+  month: string; workspaces: WorkspaceResources[];
+  browser: { slots: number; open: number; openBy: Record<string, number>; waiting: Record<string, number>; waits: number; avgWaitMs: number; since: string };
+}
 export interface WorkspaceList { current: string; storage: "postgres" | "file"; canCreate: boolean; workspaces: WorkspaceRow[] }
 export interface WorkspaceDashboard { id: string; workspaceId: string; name: string; createdAt: string }
 export interface WorkspaceDetail {
@@ -71,6 +85,9 @@ export interface PluginRelease { ok: boolean; version: string; channel: string; 
 export const api = {
   // workspaces
   workspaces: () => request<WorkspaceList>("GET", "/workspaces"),
+  resources: () => request<ResourcesReport>("GET", "/workspaces/resources"),
+  setWorkspaceLimits: (id: string, limits: { sandboxes: number }) => request<{ limits: { sandboxes: number } }>("PUT", `/workspaces/resources/${id}`, limits),
+  workspaceEvents: (since?: string) => request<{ events: WorkspaceEvent[] }>("GET", `/workspaces/events${since ? `?since=${encodeURIComponent(since)}` : ""}`),
   createWorkspace: (name: string) => request<{ id: string; name: string }>("POST", "/workspaces", { name }),
   workspace: (id: string) => request<WorkspaceDetail>("GET", `/workspaces/${id}`),
   renameWorkspace: (id: string, name: string) => request("PATCH", `/workspaces/${id}`, { name }),
@@ -102,6 +119,15 @@ export const api = {
     const res = await fetch("/integrations/plugin/download", { headers: authHeaders() });
     if (!res.ok) throw new Error("Failed to load livecrafts.zip");
     return URL.createObjectURL(await res.blob());
+  },
+  downloadMesh: async (url: string) => {
+    const res = await fetch(url, { headers: authHeaders(), redirect: "error" });
+    if (!res.ok || res.headers.get("Content-Type") !== "model/gltf-binary") throw Error("Mesh unavailable");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await res.blob());
+    link.download = "mesh.glb";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   },
   downloadPlugin: async () => {
     const res = await fetch("/integrations/plugin/download", { headers: authHeaders() });

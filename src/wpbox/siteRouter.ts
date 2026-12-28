@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { wsContext } from "../workspaceContext.js";
 import type http from "node:http";
 import type { JsonStore } from "../store.js";
 import type { Site } from "../types.js";
@@ -53,7 +54,8 @@ export function wakeSandboxSite(site: Site, sites: JsonStore<Site>, who: string)
   if (site.build?.pending) return { ok: false, error: "This website is not made yet." };
   if (keepSiteBoxAwake(site.id)) return { ok: true, state: siteBoxRoute(site.id).state === "ready" ? "running" : "starting" };
   if (siteBoxRoute(site.id).state === "starting") return { ok: true, state: "starting" };
-  const provider = shellSandboxProvider();
+  // the site's own workspace pays for its sandbox and holds its saved disk
+  const provider = wsContext.run(wsContext.siteWorkspace(site.id), () => shellSandboxProvider());
   const wordpress = sandboxWordPressFor(site, sites, (level, message) => log(level === "error" ? "error" : "info", "site box", { site: site.id, message }));
   if (!provider || !wordpress?.keep) return { ok: false, error: "Sandboxes are not set up on this server." };
   log("info", `site box: ${who} wakes the site`, { site: site.id });

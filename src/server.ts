@@ -57,7 +57,7 @@ import { callerName, canUseJob, canUseSite, isStaff, verifyWidgetToken, type Cal
 import { DEFAULT_WORKSPACE, wsContext } from "./workspaceContext.js";
 import { workspaces } from "./workspaces.js";
 import { actorOf, handleWorkspaceRoutes } from "./workspaceRoutes.js";
-import { log, usageMonths, usageReport } from "./usage.js";
+import { followLog, log, usageMonths, usageReport } from "./usage.js";
 import { eyes } from "./eyes.js";
 import { assistantSettings, forgetAssistantSettings } from "./persona.js";
 import { analyzeDesign, closeBrowser, switchSteel, getInteractiveSessionInfo, screenshotPath, siteThumbnail, subscribeBrowserStream } from "./browser.js";
@@ -109,6 +109,12 @@ export function createApp(runner: JobRunner, sites: JsonStore<Site>, files: File
   const anySite = { get: (id: string) => findSite(sites, id), list: () => everySite(sites) };
   // Workspaces (workspaces.ts): loaded once; every site saved joins the workspace it was made in, a deleted one leaves it.
   const workspacesReady = workspaces.ensure({ accounts: accounts.list(), sites: everySite(sites) });
+  // Every error the server logs becomes a failure of the workspace it happened in (the owner's Resources page, notifications).
+  followLog((row) => {
+    if (row.level !== "error") return;
+    const { msg, level: _l, at: _a, site, job, error, ...rest } = row as Record<string, any>;
+    wsContext.reportFailure({ kind: "error", title: String(msg ?? "Error").slice(0, 160), detail: String(error ?? (Object.keys(rest).length ? JSON.stringify(rest) : "")).slice(0, 600), siteId: typeof site === "string" ? site : undefined, jobId: typeof job === "string" ? job : undefined });
+  });
   for (const st of [sites, webSites] as JsonStore<{ id: string; url: string }>[]) {
     if ((st as any).__ws) continue;
     (st as any).__ws = true;
@@ -1041,7 +1047,7 @@ window.addEventListener('message',function(e){
         const transport = (["http", "sse", "stdio"].includes(String(b.transport)) ? String(b.transport) : "http") as "http" | "sse" | "stdio";
         const list = secrets.mcpServers();
         const existing = list.find((x) => x.id === id);
-        const entry = {
+        const entry = id === "hunyuan3d" ? { ...MCP_PRESETS.find(p => p.id === id)!, enabled: b.enabled !== false } : {
           id,
           name,
           transport,
@@ -1521,6 +1527,16 @@ window.addEventListener('message',function(e){
       }
 
       // ---- jobs
+      m = url.pathname.match(/^\/jobs\/([\w-]+)\/meshes\/([a-f0-9-]{36}\.glb)$/);
+      if (m && req.method === "GET") {
+        const job = runner.get(m[1]);
+        if (!job || !canUseJob(caller, job)) return send(res, 404, { error: "Unknown job" });
+        const mesh = await fs.promises.readFile(path.join(config.dataDir, "meshes", m[1], m[2])).catch(() => null);
+        if (!mesh) return send(res, 404, {error:"Mesh unavailable"});
+        res.writeHead(200, {"Content-Type":"model/gltf-binary","Cache-Control":"private, no-store",
+          "X-Content-Type-Options":"nosniff","Content-Disposition":"attachment; filename=mesh.glb"});
+        return res.end(mesh);
+      }
       if (route === "GET /jobs") return send(res, 200, runner.summaries("public", publicJob).filter((j) => canUseJob(caller, j)));
       if (route === "POST /jobs") {
         const b = await readJson(req);
