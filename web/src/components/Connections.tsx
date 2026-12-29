@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Icon } from "../icons";
 import type { ProviderInfo } from "../types";
 import { YourComputer } from "./YourComputer";
+import { ConnectGuide } from "./ConnectGuide";
 import { confirmAction } from "./ui";
 
 /**
@@ -299,6 +300,7 @@ export function ConnectionsSection() {
       </div>
 
       {msg && !msg.id && <div className="banner error">{msg.text}</div>}
+      <ConnectGuide />
     </>
   );
 }

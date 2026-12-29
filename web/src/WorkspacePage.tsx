@@ -8,6 +8,7 @@ import { useShell } from "./components/shell/ShellContext";
 import { SecretField, ServiceCard } from "./components/HostingSettings";
 import { NameModal } from "./components/NameModal";
 import { YourComputer } from "./components/YourComputer";
+import { ConnectGuide } from "./components/ConnectGuide";
 import { ConnectionsSection } from "./components/Connections";
 import { Badge, Card, EmptyState, PageHeader, Segmented, ShareBar, Skeleton, StatTile, confirmAction, toast } from "./components/ui";
 
@@ -255,6 +256,7 @@ function Credentials({ d, admin, reload }: { d: WorkspaceDetail; admin: boolean;
       <ServiceCard icon={<Lu.Monitor size={18} />} title="Your computer" text="Claude Code and Codex on a computer signed in with this workspace's own subscription. Start the connector there with this workspace's token; it answers only this workspace." tone="default" state={null}>
         <YourComputer onChange={() => void reload()} />
       </ServiceCard>
+      <ConnectGuide />
 
       <ServiceCard icon={<Lu.Bot size={18} />} title="Claude subscription" text="Claude Code on your own Claude plan (staging and testing only)." tone={c.claudeSubscription ? "success" : "default"} state={c.claudeSubscription ? "Connected" : "Not connected"}>
         <SecretField label="Claude Code token" what="Claude Code token" source={c.claudeSubscription ? "saved" : "none"} placeholder="sk-ant-oat01-…"

@@ -55,3 +55,23 @@
 .res-event-detail { color: var(--fg-3); margin-top: 4px; white-space: pre-wrap; word-break: break-word; max-height: 4.5em; overflow: hidden; }
 .danger-text { color: var(--danger); }
 @media (max-width: 480px) { .res-facts { grid-template-columns: 1fr; } .res-grid { grid-template-columns: 1fr; } }
+
+/* Settings › AI connections: step-by-step CLI setup and the shareable text (components/ConnectGuide.tsx) */
+.cg { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
+.cg-head { display: flex; align-items: flex-start; gap: 10px; }
+.cg-head h3 { margin: 0; font-size: 15px; font-weight: 500; }
+.cg-head p { margin: 2px 0 0; }
+.cg-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.cg-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; color: var(--fg-2); }
+.cg-steps li::marker { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.cg-steps b { color: var(--fg); font-weight: 500; }
+.cg-steps p { margin: 2px 0 6px; }
+.cg-steps .yc-cmd { margin-top: 4px; }
+.cg-trouble summary { cursor: pointer; font-size: 13px; color: var(--fg-2); }
+.cg-trouble ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--fg-2); }
+.cg-trouble b { color: var(--fg); font-weight: 500; }
+.cg-share { border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.cg-share-head { display: flex; align-items: center; gap: 8px; }
+.cg-share-head b { font-weight: 500; }
+.cg-share p { margin: 0; }
+.cg-text { width: 100%; font-size: 12px; line-height: 1.5; resize: vertical; min-height: 180px; }
