@@ -98,6 +98,8 @@ export interface ShellSandboxSettings {
 
 interface Secrets {
   hostingerToken?: string;
+  /** `claude setup-token`: Claude Code on THIS server for the default workspace (pasted in Settings › AI connections). */
+  claudeCliToken?: string;
   shellSandbox?: ShellSandboxSettings;
   pagespeedKey?: string;
   connectorTokenHash?: string;
@@ -139,6 +141,10 @@ export const secrets = {
   pagespeedKey(): string { return process.env.LC_PAGESPEED_API_KEY || read().pagespeedKey || ""; },
   pagespeedSource(): "env" | "saved" | "none" { return process.env.LC_PAGESPEED_API_KEY ? "env" : read().pagespeedKey ? "saved" : "none"; },
   setPagespeedKey(k: string) { const s = read(); if (k) s.pagespeedKey = k; else delete s.pagespeedKey; write(s); },
+
+  /** Claude Code on this server, default workspace: only the token pasted in the browser (never shown back). */
+  claudeCliToken(): string { return read().claudeCliToken || ""; },
+  setClaudeCliToken(t: string) { const s = read(); if (t) s.claudeCliToken = t.trim(); else delete s.claudeCliToken; write(s); },
 
   /** SHA-256 (hex) of the token the person's computer connects with (connector.ts). The token itself is shown once, never kept. */
   connectorTokenHash(): string { return read().connectorTokenHash || ""; },

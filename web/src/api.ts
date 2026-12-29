@@ -289,6 +289,8 @@ export const api = {
   /** A short-lived key for ONE realtime voice call (the API key stays on the backend). */
   realtimeSession: (b: { siteId?: string; botName?: string; pageUrl?: string }) =>
     request<{ value: string; model: string; voice: string; expiresAt?: number; tuning?: Record<string, unknown> }>("POST", "/voice/realtime/session", b),
+  claudeCliToken: () => request<{ source: "saved" | "none"; cli?: { ready?: boolean; version?: string; error?: string; fix?: string } }>("GET", "/integrations/claude-cli-token"),
+  setClaudeCliToken: (token: string) => request<{ ok: boolean; source: "saved" | "none"; cli?: { ready?: boolean; version?: string; error?: string; fix?: string } }>("PUT", "/integrations/claude-cli-token", { token }),
   connector: () => request<ConnectorInfo>("GET", "/integrations/connector"),
   newConnectorToken: () => request<ConnectorInfo & { token: string }>("POST", "/integrations/connector/token"),
   revokeConnector: () => request<ConnectorInfo>("DELETE", "/integrations/connector/token"),

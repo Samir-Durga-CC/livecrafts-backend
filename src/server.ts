@@ -1028,8 +1028,25 @@ window.addEventListener('message',function(e){
           });
           return send(res, 200, { ok: true, workspace: true, configured: !!shellSandboxProvider() });
         }
+        if (route === "PUT /integrations/claude-cli-token") {
+          const b = await readJson(req);
+          workspaces.setCredentials(ws, { claudeOauthToken: typeof b.token === "string" ? b.token.trim() : "" });
+          await claudeCliStatus(true);
+          return send(res, 200, { ok: true, source: workspaces.credentials(ws).claudeOauthToken ? "saved" : "none", cli: await claudeCliStatus() });
+        }
         const ok = new Set(["POST /integrations/connector/token", "DELETE /integrations/connector/token", "POST /integrations/models/recheck", "POST /integrations/models/test", "POST /integrations/steel/test", "POST /integrations/hostinger/test"]);
         if (!ok.has(route)) return send(res, 403, { error: "This setting is shared by the whole platform and only changes in the owner's workspace. This workspace's own keys are in Settings › AI connections." });
+      }
+      // Claude Code on this server: the token pasted in the browser (default workspace here; others just above).
+      if (route === "GET /integrations/claude-cli-token") {
+        const has = wsContext.isolated() ? !!wsContext.credentials().claudeOauthToken : !!secrets.claudeCliToken();
+        return send(res, 200, { source: has ? "saved" : "none", cli: await claudeCliStatus() });
+      }
+      if (route === "PUT /integrations/claude-cli-token") {
+        const b = await readJson(req);
+        secrets.setClaudeCliToken(typeof b.token === "string" ? b.token : "");
+        await claudeCliStatus(true);
+        return send(res, 200, { ok: true, source: secrets.claudeCliToken() ? "saved" : "none", cli: await claudeCliStatus() });
       }
       if (route === "PUT /integrations/default-model") {
         const b = await readJson(req);

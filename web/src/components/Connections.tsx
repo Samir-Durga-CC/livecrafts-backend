@@ -4,6 +4,8 @@ import { Icon } from "../icons";
 import type { ProviderInfo } from "../types";
 import { YourComputer } from "./YourComputer";
 import { ConnectGuide } from "./ConnectGuide";
+import { ServiceCard, SecretField } from "./HostingSettings";
+import { Lu } from "../icons";
 import { confirmAction } from "./ui";
 
 /**
@@ -300,7 +302,36 @@ export function ConnectionsSection() {
       </div>
 
       {msg && !msg.id && <div className="banner error">{msg.text}</div>}
+      <ServerClaude />
       <ConnectGuide />
     </>
+  );
+}
+
+/**
+ * Claude Code on DORA's server, on a Claude subscription token pasted here (the default workspace; another workspace
+ * pastes its own in Settings › Workspace). With a token, chats and routines run on the server, no computer needed.
+ */
+function ServerClaude() {
+  const [d, setD] = useState<Awaited<ReturnType<typeof api.claudeCliToken>> | null>(null);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => { api.claudeCliToken().then(setD).catch((e) => setErr((e as Error).message)); }, []);
+  async function put(v: string, what: string) {
+    setBusy(what); setErr("");
+    try { setD(await api.setClaudeCliToken(v)); return true; } catch (e) { setErr((e as Error).message); return false; } finally { setBusy(""); }
+  }
+  const saved = d?.source === "saved";
+  const ready = saved && !!d?.cli?.ready;
+  return (
+    <ServiceCard icon={<Lu.Bot size={18} />} title="Claude Code on DORA's server" text="Paste a Claude subscription token and chats and routines run on the server, even when your computer is off."
+      tone={ready ? "success" : saved ? "warning" : "default"} state={d === null ? null : ready ? "Connected" : saved ? "Not working" : "Not connected"}>
+      <SecretField label="Claude Code token" what="Claude Code token" source={saved ? "saved" : "none"} placeholder="sk-ant-oat01-…"
+        hint={<>Run <code>claude setup-token</code> on your computer and paste the token.</>}
+        busy={busy} saveLabel="Connect" busyLabel="Connecting…"
+        onSave={(v) => put(v, "save")} onRemove={() => void put("", "remove")} />
+      {saved && !ready && d?.cli && <div className="banner error">{d.cli.error ?? "Claude Code cannot answer with this token."}{d.cli.fix ? ` ${d.cli.fix}` : ""}</div>}
+      {err && <div className="banner error">{err}</div>}
+    </ServiceCard>
   );
 }

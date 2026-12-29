@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { connector } from "./connector.js";
+import { secrets } from "./secrets.js";
 import type {
   LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4Content, LanguageModelV4FunctionTool,
   LanguageModelV4GenerateResult, LanguageModelV4Prompt, LanguageModelV4StreamPart, LanguageModelV4Usage,
@@ -441,13 +442,22 @@ function baseArgs(model: string, systemFile: string, effort: string): string[] {
 }
 
 /**
- * In another workspace (workspaces.ts) Claude Code runs on that workspace's Claude subscription only, with a config
- * folder of its own, never this machine's sign-in or the backend's Anthropic key.
+ * The Claude subscription token for Claude Code on THIS server, pasted in the browser: the workspace's own
+ * (Settings › Workspace) or, in the default workspace, the one in Settings › AI connections. "" = none.
+ */
+export function serverClaudeToken(): string {
+  return wsContext.isolated() ? wsContext.credentials().claudeOauthToken ?? "" : secrets.claudeCliToken();
+}
+
+/**
+ * Claude Code runs on the browser token only, with a config folder per workspace: never this machine's sign-in, a
+ * token left in the server's environment or the backend's Anthropic key (in another workspace).
  */
 const childEnv = () => {
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
-  if (!wsContext.isolated()) return env;
-  const token = wsContext.credentials().claudeOauthToken;
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  const token = serverClaudeToken();
+  if (!wsContext.isolated()) { if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token; return env; }
   if (!token) throw new Error("This workspace has no Claude subscription. An admin can add one in Settings › Workspace (claude setup-token).");
   delete env.ANTHROPIC_API_KEY;
   env.CLAUDE_CODE_OAUTH_TOKEN = token;
@@ -455,8 +465,14 @@ const childEnv = () => {
   return env;
 };
 
+/** This server can run Claude Code itself: a browser token for this workspace and the CLI installed here. */
+async function serverBin(): Promise<Bin | null> {
+  if (!serverClaudeToken()) return null;
+  try { return await resolveBin(); } catch { return null; }
+}
+
 export interface Run { stdout: string; stderr: string; code: number | null }
-export interface RunOpts { timeoutMs: number; abortSignal?: AbortSignal }
+export interface RunOpts { timeoutMs: number; abortSignal?: AbortSignal; /** --version only: no token needed to see that the CLI exists. */ plainEnv?: boolean }
 
 /**
  * How to start the CLI on THIS machine. The name is not enough: Claude Code installs as a native `claude.exe`
@@ -488,7 +504,7 @@ export async function resolveBin(force = false): Promise<Bin> {
   for (const bin of candidates()) {
     tried.push(bin.label);
     try {
-      const v = await run(bin, ["--version"], "", { timeoutMs: 20_000 });
+      const v = await run(bin, ["--version"], "", { timeoutMs: 20_000, plainEnv: true });
       if (v.code === 0 && /\d+\.\d+/.test(v.stdout)) { binCache = { at: Date.now(), bin }; return bin; }
     } catch { /* this name is not it: try the next */ }
   }
@@ -501,7 +517,7 @@ function run(bin: Bin, args: string[], stdin: string, o: RunOpts, onEvent?: (ev:
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(bin.cmd, [...bin.prefix, ...args], { cwd: scratch(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() });
+      child = spawn(bin.cmd, [...bin.prefix, ...args], { cwd: scratch(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: o.plainEnv ? { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: undefined } : childEnv() });
     } catch (e) { return reject(cliError(String((e as Error).message), null)); }
 
     let stdout = "", stderr = "", buf = "", done = false;
@@ -563,8 +579,13 @@ export function claudeCliModel(modelId: string, settings: ClaudeCliSettings = {}
   // LC_CLAUDE_BIN) can appear in between.
   const bin = () => (settings.bin ? Promise.resolve(asBin(settings.bin)) : resolveBin());
   // The person's computer, when it is connected (a hosted backend has no CLI of its own); otherwise this machine.
-  const exec = async (job: CliJob, o: RunOpts, onEvent?: (ev: any) => void) =>
-    !settings.bin && connector.connected() ? connector.run(job, o, onEvent) : runLocal(await bin(), job, o, onEvent);
+  // A browser token (and the CLI on this server) runs it here; else the connected computer; else this machine.
+  const exec = async (job: CliJob, o: RunOpts, onEvent?: (ev: any) => void) => {
+    if (settings.bin) return runLocal(await bin(), job, o, onEvent);
+    const here = await serverBin();
+    if (here) return runLocal(here, job, o, onEvent);
+    return connector.connected() ? connector.run(job, o, onEvent) : runLocal(await bin(), job, o, onEvent);
+  };
   const timeoutMs = settings.timeoutMs ?? DEFAULTS.timeoutMs();
   const maxTool = settings.maxToolResultChars ?? DEFAULTS.maxToolResultChars;
 
@@ -784,7 +805,8 @@ export interface CliStatus {
   bin?: string;
 }
 
-let cached: { at: number; status: CliStatus } | null = null;
+/** Per workspace: each one runs on its own token. */
+const cached = new Map<string, { at: number; status: CliStatus }>();
 
 /** The CLI also runs on a key from the environment, with no `claude auth login` at all. */
 function envAuth(): string | null {
@@ -801,15 +823,18 @@ function envAuth(): string | null {
  */
 export async function claudeCliStatus(force = false): Promise<CliStatus> {
   // A connected computer answers instead of this machine (see exec in claudeCliModel), so its CLI is the one that counts.
-  if (wsContext.isolated()) {
+  const here = await serverBin();
+  if (!here && wsContext.isolated()) {
     const viaComputer = connector.cliStatus();
     if (viaComputer) return viaComputer;
     const has = !!wsContext.credentials().claudeOauthToken;
     return has ? { installed: true, loggedIn: true, ready: true } : { installed: true, loggedIn: false, ready: false, error: "This workspace has no Claude subscription.", fix: "Settings › AI connections: connect Your computer, or paste a token from claude setup-token." };
   }
-  const remote = connector.cliStatus();
+  const remote = here ? null : connector.cliStatus();
   if (remote) return remote;
-  if (!force && cached && Date.now() - cached.at < 30_000) return cached.status;
+  const key = wsContext.current() ?? "ws_default";
+  const hit = cached.get(key);
+  if (!force && hit && Date.now() - hit.at < 30_000) return hit.status;
   const status: CliStatus = { installed: false, loggedIn: false, ready: false };
   try {
     const bin = await resolveBin(force);
@@ -832,7 +857,7 @@ export async function claudeCliStatus(force = false): Promise<CliStatus> {
       if (env) { status.loggedIn = true; status.authMethod = env; }
       else {
         status.error = "The Claude CLI is installed but not signed in.";
-        status.fix = 'Run "claude auth login" on the backend machine, then press Check again.';
+        status.fix = "Run claude setup-token on your computer and paste the token in Settings › AI connections.";
       }
     }
   } catch (e) {
@@ -843,7 +868,7 @@ export async function claudeCliStatus(force = false): Promise<CliStatus> {
       : "Connect your computer (Integrations → AI models → Your computer), or install Claude Code on the backend machine.";
   }
   status.ready = status.installed && status.loggedIn;
-  cached = { at: Date.now(), status };
+  cached.set(key, { at: Date.now(), status });
   return status;
 }
 
